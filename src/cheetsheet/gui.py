@@ -29,6 +29,7 @@ QGroupBox { font-weight: bold; margin-top: 1em; padding-top: 0.5em; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; }
 """
 _LABELS = {Speaker.INTERVIEWER: "面接官", Speaker.USER: "自分"}
+_INGCROWD = Path(__file__).resolve().parents[2] / "artifacts" / "ingcrowd"
 
 
 def label(text=""):
@@ -194,10 +195,12 @@ class InterviewPage(QWidget):
         buttons = QHBoxLayout()
         self.start = QPushButton("面接を開始")
         self.end = QPushButton("面接を終了")
+        self.test = QPushButton("テスト（IngCrowd）")
         self.ask = QPushButton("今すぐ回答案を生成")
         self.ask.setObjectName("ask")
         buttons.addWidget(self.start)
         buttons.addWidget(self.end)
+        buttons.addWidget(self.test)
         buttons.addStretch()
         buttons.addWidget(self.ask)
         layout.addLayout(buttons)
@@ -280,6 +283,7 @@ class MainWindow(QMainWindow):
         view = self.interview
         view.start.clicked.connect(self._start)
         view.end.clicked.connect(session.end)
+        view.test.clicked.connect(self._start_test)
         view.ask.clicked.connect(session.ask)
         session.status_changed.connect(view.status.setText)
         session.capabilities_changed.connect(self._buttons)
@@ -293,8 +297,14 @@ class MainWindow(QMainWindow):
     def _buttons(self):
         self.interview.start.setEnabled(self.session.can_start)
         self.interview.end.setEnabled(self.session.capture.running)
+        self.interview.end.setText("停止" if self.session.test_running else "面接を終了")
+        self.interview.test.setEnabled(self.session.can_start)
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
+
+    def _start_test(self):
+        paths = tuple(_INGCROWD / f"japanese-themed-dialogue01_individual_audio{i}.wav" for i in (1, 2))
+        self.session.start_test(paths)
 
     def _start(self):
         try:
