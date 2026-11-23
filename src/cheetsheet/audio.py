@@ -1,0 +1,218 @@
+"""Dual-source PulseAudio/PipeWire capture and the STT flush barrier."""
+
+import json
+import subprocess
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from time import monotonic_ns
+
+from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+
+from .stt_engine import FRAME_NS, SAMPLE_RATE, SPEAKERS
+
+_BLOCK = 640  # 40 ms
+_HOLDBACK = 1_600  # 100 ms
+_STALL = 2 * SAMPLE_RATE
+
+
+@dataclass(frozen=True, slots=True)
+class AudioSource:
+    name: str
+    label: str
+    monitor: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PlaybackStream:
+    index: int
+    label: str
+    monitor: str
+
+
+def list_playback_streams() -> list[PlaybackStream]:
+    raw = subprocess.check_output(["pactl", "--format=json", "list", "sink-inputs"],
+                                  timeout=2, stderr=subprocess.DEVNULL)
+    sinks = subprocess.check_output(["pactl", "--format=json", "list", "sinks"],
+                                    timeout=2, stderr=subprocess.DEVNULL)
+    monitors = {int(sink["index"]): sink["name"] + ".monitor" for sink in json.loads(sinks)}
+    streams = []
+    for stream in json.loads(raw):
+        props = stream.get("properties", {})
+        app = props.get("application.name") or props.get("application.process.binary") or "アプリ"
+        media = props.get("media.name")
+        title = f"{app} — {media}" if media and media != app else app
+        if (monitor := monitors.get(int(stream["sink"]))) is not None:
+            streams.append(PlaybackStream(int(stream["index"]), title, monitor))
+    return streams
+
+
+def list_sources() -> list[AudioSource]:
+    raw = subprocess.check_output(["pactl", "--format=json", "list", "sources"],
+                                  timeout=2, stderr=subprocess.DEVNULL)
+    return [AudioSource(source["name"], source.get("description", source["name"]),
+                        source["name"].endswith(".monitor")) for source in json.loads(raw)]
+
+
+@dataclass(slots=True)
+class _Input:
+    cursor: int | None = None
+    last_arrival: int | None = None
+    raw: bytearray = field(default_factory=bytearray)
+    queue: deque[tuple[int, bytes]] = field(default_factory=deque)
+
+
+class CaptureBarrier:
+    """Map continuous PCM frames onto one monotonic clock and fence two streams.
+
+    parecord provides raw PCM without hardware timestamps; anchor each source at
+    the first received block (an estimate), then advance by its sample count.
+    """
+
+    def __init__(self, send: Callable[[str, int, bytes], bool],
+                 flush: Callable[[int, int], bool]):
+        self._send = send
+        self._flush = flush
+        self._inputs = {speaker: _Input() for speaker in SPEAKERS}
+        self._cut: tuple[int, int] | None = None
+
+    @property
+    def ready(self) -> bool:
+        return all(source.cursor is not None for source in self._inputs.values())
+
+    def feed(self, speaker: str, data: bytes, now: int) -> None:
+        source = self._inputs[speaker]
+        if data:
+            source.last_arrival = now
+        source.raw.extend(data)
+        if source.cursor is None and len(source.raw) >= 2:
+            source.cursor = max(0, now - len(source.raw) // 2)
+        # Preserve incomplete 16-bit samples, not whole blocks. This lets a
+        # cutoff include the last partial block received from the capture pipe.
+        complete = len(source.raw) & ~1
+        if complete > 2 * _STALL:
+            raise RuntimeError("音声キャプチャの処理が追いつきません。")
+        for index in range(0, complete, 2 * _BLOCK):
+            pcm = bytes(source.raw[index:min(index + 2 * _BLOCK, complete)])
+            source.queue.append((source.cursor, pcm))
+            source.cursor += len(pcm) // 2
+        del source.raw[:complete]
+
+    def cut(self, frame: int, request_id: int) -> None:
+        if not self.ready or self._cut is not None:
+            raise RuntimeError("音声入力はまだ区切れません。")
+        self._cut = frame, request_id
+
+    def advance(self, now: int) -> None:
+        for source in self._inputs.values():
+            arrival = source.last_arrival if source.last_arrival is not None else 0
+            if now - arrival > _STALL or (source.queue and source.cursor - source.queue[0][0] > _STALL):
+                raise RuntimeError("音声入力のいずれかが止まったか、処理が追いつきません。")
+        limit = now - _HOLDBACK if self._cut is None else self._cut[0]
+        if not self.ready:
+            return
+        for speaker, source in self._inputs.items():
+            while source.queue and source.queue[0][0] < limit:
+                start, pcm = source.queue.popleft()
+                split = min(len(pcm), 2 * (limit - start))
+                if not self._send(speaker, start, pcm[:split]):
+                    raise RuntimeError("音声を文字起こしサービスに送信できませんでした。")
+                if split < len(pcm):
+                    source.queue.appendleft((limit, pcm[split:]))
+        if self._cut is not None:
+            cutoff, request_id = self._cut
+            if all(source.cursor >= cutoff for source in self._inputs.values()):
+                if not self._flush(cutoff, request_id):
+                    raise RuntimeError("文字起こしの確定を要求できませんでした。")
+                self._cut = None
+            elif now - cutoff > _STALL:
+                raise RuntimeError("区切りまでの音声を両方の入力から受信できませんでした。")
+
+
+class PulseCapture(QObject):
+    ready = Signal()
+    failed = Signal(str)
+
+    def __init__(self, send, flush, parent=None):
+        super().__init__(parent)
+        self._send = send
+        self._flush = flush
+        self._barrier = None
+        self._epoch = 0
+        self._announced = False
+        self._running = False
+        self._timer = QTimer(self, interval=25)
+        self._timer.timeout.connect(self._tick)
+        self._processes = {speaker: QProcess(self) for speaker in SPEAKERS}
+        for speaker, process in self._processes.items():
+            process.readyReadStandardOutput.connect(lambda s=speaker, p=process: self._receive(s, p))
+            process.readyReadStandardError.connect(process.readAllStandardError)
+            process.errorOccurred.connect(lambda *_: self._fail("音声キャプチャを開始または維持できません。入力元と parecord を確認してください。"))
+            process.finished.connect(lambda *_: self._fail("音声キャプチャが停止しました。"))
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    def current_frame(self) -> int:
+        return (monotonic_ns() - self._epoch) // FRAME_NS
+
+    def start(self, monitor: str | PlaybackStream, microphone: str):
+        stream = monitor if isinstance(monitor, PlaybackStream) else None
+        if stream is not None:
+            monitor = stream.monitor
+        if (self.running or (monitor != "@DEFAULT_MONITOR@" and not monitor.endswith(".monitor"))
+                or not microphone or microphone.endswith(".monitor") or microphone == "@DEFAULT_MONITOR@"):
+            raise ValueError("通話出力モニターとマイクを別々に選んでください。")
+        self._epoch = monotonic_ns()
+        self._barrier = CaptureBarrier(self._send, self._flush)
+        self._running = True
+        self._announced = False
+        for speaker, source in zip(SPEAKERS, (monitor, microphone), strict=True):
+            args = [f"--device={source}", "--raw", "--format=s16le",
+                    "--rate=16000", "--channels=1", "--latency-msec=50"]
+            if speaker == "i" and stream is not None:
+                args.append(f"--monitor-stream={stream.index}")
+            self._processes[speaker].start("parecord", args)
+        self._timer.start()
+
+    def request_cut(self, request_id: int) -> int:
+        if not self._running:
+            raise RuntimeError("音声入力が動作していません。")
+        frame = self.current_frame()
+        self._barrier.cut(frame, request_id)
+        # Do not run the barrier synchronously: return the ID and cutoff first.
+        return frame
+
+    def _receive(self, speaker: str, process: QProcess):
+        data = bytes(process.readAllStandardOutput())
+        if not self._running:
+            return
+        try:
+            self._barrier.feed(speaker, data, self.current_frame())
+            if self._barrier.ready and not self._announced:
+                self._announced = True
+                self.ready.emit()
+        except RuntimeError as exc:
+            self._fail(str(exc))
+
+    def _tick(self):
+        if self._running:
+            try:
+                self._barrier.advance(self.current_frame())
+            except RuntimeError as exc:
+                self._fail(str(exc))
+
+    def _fail(self, message: str):
+        if self._running:
+            self.stop()
+            self.failed.emit(message)
+
+    def stop(self):
+        self._running = False
+        self._timer.stop()
+        self._barrier = None
+        for process in self._processes.values():
+            if process.state() != QProcess.ProcessState.NotRunning:
+                process.kill()
+                process.waitForFinished(250)

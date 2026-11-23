@@ -1,0 +1,4 @@
+# Install CUDA PyTorch separately in the STT virtual environment.
+transformers>=4.57,<5
+numpy>=1.26,<3
+safetensors>=0.5,<1

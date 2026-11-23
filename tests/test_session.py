@@ -1,0 +1,247 @@
+import asyncio
+import os
+from pathlib import Path
+from time import monotonic
+
+import pytest
+from PySide6.QtCore import QObject, QSettings, Qt, Signal
+from PySide6.QtGui import QTextCursor
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from cheetsheet.audio import AudioSource, PlaybackStream
+from cheetsheet.core import AnswerDelta, InterviewSettings, Speaker
+from cheetsheet.gui import MainWindow
+from cheetsheet.search import DocumentIndex
+from cheetsheet.session import Session
+
+
+class STT(QObject):
+    ready = Signal()
+    transcript = Signal(object)
+    flushed = Signal(object)
+    failed = Signal(str)
+    is_ready = False
+
+    def start(self):
+        self.is_ready = True
+        self.ready.emit()
+
+    def stop(self):
+        self.is_ready = False
+
+    def turn(self, speaker, start, end, text, kind="final", *, pause=False):
+        self.transcript.emit({"type": kind, "speaker": speaker, "start_frame": start,
+                              "end_frame": end, "text": text, "pause": pause})
+
+    def ack(self, id_, frame):
+        self.flushed.emit({"request_id": id_, "end_frame": frame})
+
+
+class Capture(QObject):
+    ready = Signal()
+    failed = Signal(str)
+    running = False
+
+    def __init__(self):
+        super().__init__()
+        self.cuts = []
+        self.frame = 100
+
+    def start(self, *sources):
+        self.running = True
+        self.ready.emit()
+
+    def request_cut(self, id_):
+        self.cuts.append(id_)
+        return self.frame
+
+    def stop(self):
+        self.running = False
+
+
+def until(condition, timeout=3):
+    deadline = monotonic() + timeout
+    while not condition() and monotonic() < deadline:
+        QTest.qWait(5)
+    assert condition()
+
+
+@pytest.fixture
+def session():
+    app = QApplication.instance() or QApplication([])
+    stt, capture = STT(), Capture()
+    session = Session(stt, capture)
+    try:
+        yield session, stt, capture
+    finally:
+        session.close()
+        assert not stt.is_ready and not capture.running
+        app.processEvents()
+
+
+def test_session_waits_for_matching_flush_and_excludes_generated_answer(session):
+    session, stt, capture = session
+    requests = []
+    views = []
+    timings = []
+
+    class Model:
+        async def stream(self, request):
+            requests.append(request)
+            yield AnswerDelta("AI案A" if len(requests) == 1 else "本人のBに沿った案")
+            await asyncio.sleep(0.02)
+            yield AnswerDelta("です。")
+
+    session.timing_changed.connect(timings.append)
+    session.proposal_changed.connect(lambda proposal: views.append(proposal.text if proposal else None))
+    assert not session.can_start
+    session.boot()
+    session.start("monitor", "mic", InterviewSettings(), DocumentIndex(), Model())
+    stt.turn("i", 10, 100, "未確定の質問", "interim")
+    assert session.interims[Speaker.INTERVIEWER] == "未確定の質問"
+    assert not session.interview.history
+    session.ask()
+    session.ask()
+    stt.ack(99, 100)
+    assert not requests and capture.cuts == [1] and not session.can_ask
+    stt.turn("i", 10, 100, "最近の苦労は何ですか？")
+    stt.ack(1, 100)
+    until(lambda: session.can_ask)
+    assert views == [None, None, "AI案A", "AI案Aです。"]
+    assert 0 <= timings[-1].flush_ms <= timings[-1].first_sentence_ms <= timings[-1].completion_ms
+
+    stt.turn("u", 101, 180, "実際にはBを話しました。")
+    stt.turn("i", 190, 200, "どんな工夫をしましたか？")
+    stt.turn("u", 201, 210, "区切りより後")
+    capture.frame = 200
+    session.ask()
+    stt.ack(2, 200)
+    until(lambda: session.can_ask)
+    assert [turn.text for turn in requests[-1].cutoff.history] == [
+        "最近の苦労は何ですか？", "実際にはBを話しました。", "どんな工夫をしましたか？"]
+    assert len(session.interview.history) == 4
+
+
+def test_session_missing_question_and_input_failure_are_recoverable_states(session):
+    session, stt, capture = session
+    session.boot()
+    session.start("monitor", "mic", InterviewSettings(), DocumentIndex(), None)
+    session.ask()
+    stt.turn("u", 1, 100, "本人だけです。")
+    stt.ack(1, 100)
+    assert session.can_ask and "聞き取れません" in session.status
+    capture.failed.emit("音声入力が停止しました。")
+    assert not session.can_ask and not session.can_start and "起動し直して" in session.status
+
+
+def test_auto_pause_and_manual_cut_share_one_pending_request(session):
+    session, stt, capture = session
+    requests = []
+
+    class Model:
+        async def stream(self, request):
+            requests.append(request)
+            yield AnswerDelta("回答です。")
+
+    session.boot()
+    session.start("monitor", "mic", InterviewSettings(), DocumentIndex(), Model(), auto_answer=True)
+    stt.turn("u", 0, 10, "本人の発言", pause=True)
+    stt.turn("i", 10, 20, "途中の文")
+    assert capture.cuts == []
+    stt.turn("i", 20, 100, "何をしましたか？", pause=True)
+    session.ask()
+    assert capture.cuts == [1]
+    stt.ack(1, 100)
+    until(lambda: session.can_ask)
+    capture.frame = 200
+    session.ask()
+    stt.turn("i", 101, 200, "どんな工夫をしましたか？", pause=True)
+    stt.ack(2, 200)
+    until(lambda: session.can_ask)
+    assert len(requests) == 2 and capture.cuts == [1, 2]
+    assert requests[-1].cutoff.question == "どんな工夫をしましたか？"
+
+
+def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
+    session, stt, capture = session
+    storage = QSettings(str(tmp_path / "test.ini"), QSettings.Format.IniFormat)
+    profile = tmp_path / "実績.md"
+    profile.write_text("# プロジェクトA\n研究用のUIを設計しました。\n\n# プロジェクトB\n新メンバー向けに演習と手順書を用意しました。\n")
+    requests = []
+
+    class Model:
+        async def stream(self, request):
+            requests.append(request)
+            answer = "研究用のUIを設計しました。" if len(requests) == 1 else "演習と手順書を用意しました。"
+            yield AnswerDelta(answer, (request.evidence[0].id,))
+
+    streams = [PlaybackStream(42, "Discord", "desk.monitor")]
+    window = MainWindow(session, storage=storage, model_factory=lambda config: Model(),
+                        playback_streams=lambda: streams,
+                        sources=lambda: [AudioSource("desk.monitor", "通話用出力", True),
+                                         AudioSource("usb-mic", "USB マイク", False)])
+    target = Path(os.getenv("CHEETSHEET_SCREENSHOTS", tmp_path))
+    target.mkdir(parents=True, exist_ok=True)
+    view = window.interview
+    window.show()
+    try:
+        until(lambda: view.start.isEnabled())
+        window.tabs.setCurrentWidget(window.settings)
+        assert window.settings.session_inputs()[:2] == ("@DEFAULT_MONITOR@", "@DEFAULT_SOURCE@")
+        window.settings.monitor.setCurrentIndex(window.settings.monitor.findData(streams[0]))
+        assert window.settings.session_inputs()[0] == streams[0]
+        streams.clear()
+        window.settings.refresh_sources()
+        with pytest.raises(ValueError, match="見つかりません"):
+            window.settings.session_inputs()
+        window.settings.monitor.setCurrentIndex(window.settings.monitor.findData("desk.monitor"))
+        window.settings.mic.setCurrentIndex(1)
+        window.settings._add([str(profile)])
+        window.settings.situation.setText("研究開発職の模擬面接")
+        window.settings.key.setText("never-persist-this-token")
+        window.settings.save()
+        assert "never-persist-this-token" not in (tmp_path / "test.ini").read_text()
+        assert storage.value("audio/monitor") == "desk.monitor"
+        assert window.grab().save(str(target / "settings.png"))
+        window.tabs.setCurrentWidget(view)
+        QTest.mouseClick(view.start, Qt.MouseButton.LeftButton)
+        assert view.ask.isEnabled()
+        stt.turn("i", 0, 90, "プロジェクトAで担当した研究用UIは", "interim")
+        assert view.history.toPlainText() == "面接官：プロジェクトAで担当した研究用UIは"
+        cursor = QTextCursor(view.history.document())
+        cursor.setPosition(1)
+        assert cursor.charFormat().foreground().color().name() == "#9ba1ac"
+        QTest.mouseClick(view.ask, Qt.MouseButton.LeftButton)
+        stt.turn("i", 0, 100, "プロジェクトAで担当した研究用UIは何ですか？")
+        assert view.history.toPlainText() == "面接官：プロジェクトAで担当した研究用UIは何ですか？"
+        cursor = QTextCursor(view.history.document())
+        cursor.setPosition(1)
+        assert cursor.charFormat().foreground().color().name() == "#ffffff"
+        stt.ack(1, 100)
+        until(lambda: view.ask.isEnabled())
+        assert "研究用のUI" in view.answer.toPlainText()
+
+        stt.turn("u", 110, 170, "プロジェクトBで新メンバーの教育をしました。")
+        stt.turn("i", 180, 200, "そのとき、どんな工夫をしましたか？")
+        capture.frame = 200
+        QTest.mouseClick(view.ask, Qt.MouseButton.LeftButton)
+        stt.ack(2, 200)
+        until(lambda: view.ask.isEnabled())
+        assert "演習と手順書" in view.answer.toPlainText()
+        assert "自分：プロジェクトB" in view.history.toPlainText()
+        assert "研究用のUIを設計しました" not in view.history.toPlainText()
+        assert requests[1].cutoff.history[1].speaker is Speaker.USER
+        assert view.sources.count() == 1 and "実績.md" in view.sources.item(0).text()
+        assert "演習と手順書" in view.excerpt.toPlainText()
+        assert "区切りから" in view.timing.text()
+        assert window.grab().save(str(target / "interview.png"))
+        QTest.mouseClick(view.end, Qt.MouseButton.LeftButton)
+        assert not capture.running and not view.ask.isEnabled()
+        assert "自分：プロジェクトB" in view.history.toPlainText()
+        until(lambda: view.start.isEnabled())
+        QTest.mouseClick(view.start, Qt.MouseButton.LeftButton)
+        assert not session.interview.history and view.history.toPlainText() == ""
+        assert view.answer.toPlainText() == "" and view.sources.count() == 0
+    finally:
+        window.close()

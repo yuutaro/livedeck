@@ -1,0 +1,92 @@
+import base64
+import io
+import json
+import struct
+
+import pytest
+
+from cheetsheet.stt_engine import MAX_CHUNK, Segmenter
+from cheetsheet.stt_worker import run_worker
+
+
+def pcm(sample, frames):
+    return struct.pack("<h", sample) * frames
+
+
+def decode(samples):
+    return ",".join(str(item[0]) for item in struct.iter_unpack("<h", samples))
+
+
+def test_flush_splits_audio_and_does_not_replay():
+    events = []
+    engine = Segmenter(decode, events.append, min_frames=1, interim_frames=3)
+    engine.audio("i", 8, pcm(800, 2) + pcm(900, 2))
+    engine.audio("u", 9, pcm(700, 1))
+    engine.flush(10, 1)
+    assert [(e["type"], e.get("speaker"), e.get("text")) for e in events] == [
+        ("interim", "i", "800,800,900,900"), ("final", "i", "800,800"),
+        ("final", "u", "700"), ("flushed", None, None),
+    ]
+    assert events[1]["end_frame"] == events[2]["end_frame"] == 10
+    assert events[-1]["request_id"] == 1
+
+    events.clear()
+    engine.flush(10, 2)
+    engine.audio("i", 12, pcm(600, 1))
+    engine.flush(13, 3)
+    assert [e["text"] for e in events if e["type"] == "final"] == ["900,900,600"]
+    assert [e["start_frame"] for e in events if e["type"] == "final"] == [10]
+
+
+def test_silence_finalizes_once_and_only_voiced_track_decodes():
+    events = []
+    calls = []
+
+    def recognition(samples):
+        calls.append(samples)
+        return "終わり"
+
+    engine = Segmenter(recognition, events.append, min_frames=1, silence_frames=2, interim_frames=3)
+    engine.audio("u", 0, pcm(0, 6))
+    engine.audio("i", 0, pcm(600, 3))
+    engine.audio("i", 3, pcm(0, 2))
+    engine.audio("i", 5, pcm(0, 2))
+    engine.flush(7, 1)
+    assert len(calls) == 2
+    assert [e["type"] for e in events] == ["interim", "final", "flushed"]
+    assert events[1]["speaker"] == "i" and events[1]["end_frame"] == 5
+
+
+def test_protocol_outputs_machine_events_and_does_not_flush_invalid_input(capsys):
+    def make_decoder():
+        print("setup diagnostic")
+        return lambda audio: "質問の末尾"
+
+    def command(frame):
+        return {"type": "audio", "speaker": "i", "start_frame": frame,
+                "pcm": base64.b64encode(pcm(600, MAX_CHUNK)).decode()}
+
+    cmds = [command(0), {"type": "flush", "end_frame": MAX_CHUNK, "request_id": 5},
+            command(1), {"type": "flush", "end_frame": 2 * MAX_CHUNK, "request_id": 6}]
+    out = io.StringIO()
+    assert run_worker(make_decoder, io.StringIO("\n".join(map(json.dumps, cmds))), out) == 1
+    events = list(map(json.loads, out.getvalue().splitlines()))
+    assert [event["type"] for event in events] == ["ready", "final", "flushed", "error"]
+    assert events[1]["text"] == "質問の末尾"
+    assert events[2]["request_id"] == 5
+    assert "setup diagnostic" in capsys.readouterr().err
+
+
+def test_setup_error_is_reported_without_ready(tmp_path):
+    from cheetsheet.stt_worker import load_kotoba
+
+    out = io.StringIO()
+    assert run_worker(lambda: load_kotoba(tmp_path), io.StringIO(), out) == 1
+    assert json.loads(out.getvalue())["code"] == "setup"
+
+
+def test_cannot_flush_behind_already_finalized_speech():
+    engine = Segmenter(decode, lambda event: None, min_frames=1, cap_frames=2)
+    engine.audio("u", 0, pcm(800, 2))
+    with pytest.raises(ValueError, match="committed"):
+        engine.flush(1, 1)

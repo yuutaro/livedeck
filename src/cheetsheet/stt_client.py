@@ -1,0 +1,156 @@
+"""QProcess transport for the local STT adapter."""
+
+import base64
+import json
+import logging
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
+
+from .stt_engine import Event, MAX_CHUNK, SPEAKERS
+
+LOG = logging.getLogger(__name__)
+
+
+class LocalSTT(QObject):
+    ready = Signal()
+    transcript = Signal(object)  # normalized interim/final event
+    flushed = Signal(object)     # request id and cutoff frame
+    failed = Signal(str)
+
+    def __init__(self, root: Path, parent=None, *, command: tuple[str, ...] | None = None):
+        super().__init__(parent)
+        self.root = root
+        self.command = command or (str(root / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
+                                   "--model-dir", str(root / "models/kotoba-whisper-v2.0"))
+        self.process = QProcess(self)
+        self.process.setWorkingDirectory(str(root))
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONPATH", str(root / "src"))
+        self.process.setProcessEnvironment(env)
+        self.process.readyReadStandardOutput.connect(self._read)
+        self.process.readyReadStandardError.connect(self._diagnostics)
+        self.process.finished.connect(self._finished)
+        self.process.errorOccurred.connect(self._process_error)
+        self.timer = QTimer(self, singleShot=True)
+        self.timer.timeout.connect(lambda: self._fail("文字起こしサービスから時間内に応答がありません。"))
+        self.buffer = bytearray()
+        self.is_ready = False
+        self.stopping = False
+        self.broken = False
+        self.pending: tuple[int, int] | None = None
+
+    def start(self):
+        if self.process.state() != QProcess.ProcessState.NotRunning:
+            raise RuntimeError("STT is already running")
+        self.buffer.clear()
+        self.stopping = self.broken = self.is_ready = False
+        self.pending = None
+        self.timer.start(60_000)
+        self.process.start(self.command[0], list(self.command[1:]))
+
+    def _fail(self, message: str):
+        if self.stopping or self.broken:
+            return
+        self.broken = True
+        self.is_ready = False
+        self.pending = None
+        self.timer.stop()
+        self.process.kill()
+        self.failed.emit(message)
+
+    def _process_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self._fail("文字起こし用 Python を起動できません。セットアップ手順を確認してください。")
+        else:
+            self._fail("文字起こしサービスとの接続が切れました。")
+
+    def _finished(self, *_):
+        self._read()
+        self._fail("文字起こしサービスが終了しました。")
+
+    def _diagnostics(self):
+        data = bytes(self.process.readAllStandardError())
+        if data:
+            LOG.debug("STT stderr: %s", data.decode("utf-8", errors="replace").rstrip())
+
+    def _read(self):
+        self.buffer.extend(bytes(self.process.readAllStandardOutput()))
+        while not self.stopping and not self.broken and (index := self.buffer.find(b"\n")) >= 0:
+            line = bytes(self.buffer[:index])
+            del self.buffer[:index + 1]
+            try:
+                if len(line) > 16_384:
+                    raise ValueError("oversize event")
+                self._event(json.loads(line))
+            except (ValueError, TypeError, KeyError):
+                self._fail("文字起こしサービスの応答形式が不正です。")
+        if len(self.buffer) > 16_384:
+            self._fail("文字起こしサービスの応答形式が不正です。")
+
+    def _event(self, event: Event):
+        if not isinstance(event, dict):
+            raise ValueError("expected an object")
+        kind = event["type"]
+        if kind == "error":
+            self._fail(event["message"] if isinstance(event["message"], str) else "文字起こしエラー")
+        elif kind == "ready" and not self.is_ready:
+            self.timer.stop()
+            self.is_ready = True
+            self.ready.emit()
+        elif kind in {"interim", "final"} and self.is_ready:
+            start, end = event["start_frame"], event["end_frame"]
+            if (event["speaker"] not in SPEAKERS or type(start) is not int or type(end) is not int
+                    or not 0 <= start < end or not isinstance(event["text"], str)):
+                raise ValueError("invalid transcript")
+            self.transcript.emit(event)
+        elif kind == "flushed" and self.is_ready:
+            if self.pending != (event["request_id"], event["end_frame"]):
+                raise ValueError("unexpected flush")
+            self.timer.stop()
+            self.pending = None
+            self.flushed.emit(event)
+        else:
+            raise ValueError("unexpected STT event")
+
+    def _write(self, event: Event) -> bool:
+        if self.process.bytesToWrite() > 384 * 1024:
+            self._fail("文字起こしの処理が音声入力に追いつきません。")
+            return False
+        data = (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8")
+        if self.process.write(data) != len(data):
+            self._fail("文字起こしサービスへの送信に失敗しました。")
+            return False
+        return True
+
+    def audio(self, speaker: str, start: int, pcm: bytes) -> bool:
+        if not self.is_ready:
+            return False
+        if not 0 < len(pcm) <= MAX_CHUNK * 2 or len(pcm) % 2:
+            raise ValueError("invalid PCM length")
+        return self._write({"type": "audio", "speaker": speaker, "start_frame": start,
+                            "pcm": base64.b64encode(pcm).decode("ascii")})
+
+    def flush(self, cutoff: int, request_id: int) -> bool:
+        if not self.is_ready or self.pending is not None:
+            return False
+        self.pending = request_id, cutoff
+        if self._write({"type": "flush", "end_frame": cutoff, "request_id": request_id}):
+            self.timer.start(8_000)
+            return True
+        return False
+
+    def stop(self):
+        self.timer.stop()
+        self.stopping = True
+        self.is_ready = False
+        self.pending = None
+        if self.process.state() == QProcess.ProcessState.NotRunning:
+            return
+        self.process.write(b'{"type":"shutdown"}\n')
+        self.process.closeWriteChannel()
+        if not self.process.waitForFinished(250):
+            self.process.terminate()
+            if not self.process.waitForFinished(250):
+                self.process.kill()
+                self.process.waitForFinished(500)
