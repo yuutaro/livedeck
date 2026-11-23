@@ -218,14 +218,20 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
             assert transcript.count('プロジェクトAで担当した研究用UIは') == 1
             cursor = view.history.document().find('プロジェクトA')
             assert cursor.charFormat().foreground().color().name() == '#b1bac7'
+            assert cursor.charFormat().fontItalic()
             assert len(view.history._interim_ends) == 1
         view.history_mode.setCurrentIndex(0)
+        if QApplication.cursorFlashTime() > 0:
+            assert view.history._caret_timer.isActive()
+            until(lambda: not view.history._caret_visible)
         QTest.mouseClick(view.ask, Qt.MouseButton.LeftButton)
         stt.turn("i", 0, 100, "プロジェクトAで担当した研究用UIは何ですか？")
         assert view.history.toPlainText().count('プロジェクトAで担当した研究用UIは何ですか？') == 1
         cursor = view.history.document().find('プロジェクトA')
         assert cursor.charFormat().foreground().color().name() == '#ffffff'
+        assert not cursor.charFormat().fontItalic()
         assert not view.history._interim_ends
+        assert not view.history._caret_timer.isActive()
         history = view.history
         point = history.cursorRect(cursor).center()
         QTest.mouseMove(history.viewport(), point)

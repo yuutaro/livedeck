@@ -1,12 +1,12 @@
 """Switchable visual layouts for the same chronological transcript."""
 
 from bunkai import Bunkai
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
 from PySide6.QtGui import (
     QColor, QPainter, QPen, QTextBlockFormat, QTextCharFormat, QTextCursor,
     QTextLength, QTextTableFormat,
 )
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QTextEdit, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QTextEdit, QWidget
 
 from .core import Speaker
 from .transcript_layout import display_runs, sentence_offsets
@@ -58,10 +58,25 @@ class TranscriptView(QTextEdit):
         self._splitter = Bunkai()
         self._markers = []
         self._interim_ends = []
+        self._caret_visible = True
+        self._caret_timer = QTimer(self)
+        self._caret_timer.timeout.connect(self._blink_caret)
         self._timeline_table = None
         self._hover_enabled = True
         self._hover_row = None
         self.viewport().setMouseTracking(True)
+
+    def _blink_caret(self):
+        self._caret_visible = not self._caret_visible
+        self.viewport().update()
+
+    def _sync_caret_timer(self):
+        period = QApplication.cursorFlashTime()
+        if not self._interim_ends or period <= 0:
+            self._caret_timer.stop()
+            self._caret_visible = True
+        elif not self._caret_timer.isActive():
+            self._caret_timer.start(max(1, period // 2))
 
     def set_hover_enabled(self, enabled):
         self._hover_enabled = enabled
@@ -113,6 +128,7 @@ class TranscriptView(QTextEdit):
         position = 0
         for turn in run:
             fmt = _ink("#ffffff" if turn.final else _INTERIM_COLOR)
+            fmt.setFontItalic(not turn.final)
             end = position + len(turn.text)
             left = position
             for boundary in sorted(b for b in breaks if position <= b < end):
@@ -154,9 +170,9 @@ class TranscriptView(QTextEdit):
                                  else self.palette().base())
                 painter.drawEllipse(point, 4, 4)
         # Paint instead of inserting a glyph: no extra wrapping or copied text.
-        for anchor in self._interim_ends:
-            rect = self.cursorRect(anchor)
-            painter.fillRect(rect.left() + 2, rect.center().y() - 5, 2, 10, QColor(_INTERIM_COLOR))
+        if self._caret_visible:
+            for anchor in self._interim_ends:
+                painter.fillRect(self.cursorRect(anchor), QColor(_INTERIM_COLOR))
         painter.end()
 
     def _render(self):
@@ -219,6 +235,7 @@ class TranscriptView(QTextEdit):
                 body.insertBlock(QTextBlockFormat())
             self._body(body, run)
         cursor.endEditBlock()
+        self._sync_caret_timer()
         if timeline and table is not None:
             self._timeline_table = table
             if hovered is not None and hovered < len(runs):
