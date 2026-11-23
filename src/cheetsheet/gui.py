@@ -16,6 +16,7 @@ from .audio import PlaybackStream, list_playback_streams, list_sources
 from .core import InterviewSettings, Speaker
 from .llm import LLMConfig, OpenAIAnswerModel
 from .search import DocumentIndex
+from .transcript_layout import Bunkai, Fragment, display_runs, sentence_offsets
 
 
 _STYLE = """
@@ -214,6 +215,7 @@ class InterviewPage(QWidget):
         self.history.setPalette(palette)
         history_layout.addWidget(self.history, 1)
         self._turns = ()
+        self._splitter = Bunkai()
         answer_layout = QVBoxLayout(answer)
         self.question = label("対象の質問：—")
         self.question.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -305,10 +307,12 @@ class MainWindow(QMainWindow):
 
     def _transcript(self):
         view = self.interview
-        turns = [(turn.start_ns, turn.speaker, turn.text, True) for turn in self.session.interview.history]
-        turns.extend((self.session.interim_starts[speaker], speaker, text, False)
-                     for speaker, text in self.session.interims.items() if text)
-        ordered = tuple(sorted(turns, key=lambda turn: turn[0]))
+        turns = [Fragment(turn.speaker, turn.start_ns, turn.end_ns, turn.text)
+                 for turn in self.session.interview.history]
+        turns.extend(Fragment(speaker, start, start, text, False)
+                     for speaker, text in self.session.interims.items() if text
+                     for start in (self.session.interim_starts[speaker],))
+        ordered = tuple(sorted(turns, key=lambda turn: turn.start_ns))
         if ordered == view._turns:
             return
         view._turns = ordered
@@ -317,13 +321,27 @@ class MainWindow(QMainWindow):
         follow = position == scrollbar.maximum()
         view.history.clear()
         cursor = QTextCursor(view.history.document())
-        for index, (_, speaker, text, final) in enumerate(ordered):
+        for index, (continuation, run) in enumerate(display_runs(ordered)):
             if index:
                 cursor.insertBlock()
-                cursor.insertBlock()
-            fmt = QTextCharFormat()
-            fmt.setForeground(QColor("#ffffff" if final else "#9ba1ac"))
-            cursor.insertText(f"{_LABELS[speaker]}：{text}", fmt)
+                if not continuation:
+                    cursor.insertBlock()
+            confirmed = ''.join(turn.text for turn in run if turn.final)
+            breaks = set(sentence_offsets(confirmed, view._splitter))
+            position_in_run = 0
+            for turn_index, turn in enumerate(run):
+                fmt = QTextCharFormat()
+                fmt.setForeground(QColor("#ffffff" if turn.final else "#9ba1ac"))
+                if turn_index == 0:
+                    cursor.insertText(f"{_LABELS[turn.speaker]}：", fmt)
+                end = position_in_run + len(turn.text)
+                left = position_in_run
+                for boundary in sorted(b for b in breaks if left <= b < end):
+                    cursor.insertText(turn.text[left - position_in_run:boundary - position_in_run], fmt)
+                    cursor.insertBlock()
+                    left = boundary
+                cursor.insertText(turn.text[left - position_in_run:], fmt)
+                position_in_run = end
         scrollbar.setValue(scrollbar.maximum() if follow else position)
 
     def showEvent(self, event):
