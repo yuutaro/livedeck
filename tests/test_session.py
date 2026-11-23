@@ -207,16 +207,17 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         window.tabs.setCurrentWidget(view)
         QTest.mouseClick(view.start, Qt.MouseButton.LeftButton)
         assert view.ask.isEnabled()
+        assert view.sources.isHidden() and view.question.isHidden()
         stt.turn("i", 0, 90, "プロジェクトAで担当した研究用UIは", "interim")
         assert view.history.toPlainText() == "面接官：プロジェクトAで担当した研究用UIは"
         cursor = QTextCursor(view.history.document())
-        cursor.setPosition(1)
+        cursor.setPosition(len("面接官：プ"))
         assert cursor.charFormat().foreground().color().name() == "#9ba1ac"
         QTest.mouseClick(view.ask, Qt.MouseButton.LeftButton)
         stt.turn("i", 0, 100, "プロジェクトAで担当した研究用UIは何ですか？")
         assert view.history.toPlainText() == "面接官：プロジェクトAで担当した研究用UIは何ですか？"
         cursor = QTextCursor(view.history.document())
-        cursor.setPosition(1)
+        cursor.setPosition(len("面接官：プ"))
         assert cursor.charFormat().foreground().color().name() == "#ffffff"
         stt.ack(1, 100)
         until(lambda: view.ask.isEnabled())
@@ -232,6 +233,7 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert "自分：プロジェクトB" in view.history.toPlainText()
         assert "研究用のUIを設計しました" not in view.history.toPlainText()
         assert requests[1].cutoff.history[1].speaker is Speaker.USER
+        assert view.sources.isVisible() and view.question.isVisible()
         assert view.sources.count() == 1 and "実績.md" in view.sources.item(0).text()
         assert "演習と手順書" in view.excerpt.toPlainText()
         assert "区切りから" in view.timing.text()

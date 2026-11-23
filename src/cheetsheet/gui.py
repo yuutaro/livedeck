@@ -20,13 +20,43 @@ from .transcript_layout import Bunkai, Fragment, display_runs, sentence_offsets
 
 
 _STYLE = """
-QWidget { font-size: 14px; }
+QWidget { font-size: 14px; color: #f1f3f6; }
+QMainWindow, QTabWidget::pane { background: #1d232a; }
+QTabWidget::pane { border: 0; border-top: 1px solid #343d48; }
+QTabBar::tab { color: #aab3bf; padding: 12px 28px; border-bottom: 2px solid transparent; }
+QTabBar::tab:hover { background: #262e38; color: white; }
+QTabBar::tab:selected { color: white; border-bottom-color: #605dff; }
 QLabel#headline { font-size: 24px; font-weight: bold; }
-QLabel#status { padding: 8px; background: palette(alternate-base); }
-QPushButton#ask { font-weight: bold; padding: 10px 20px; }
-QPlainTextEdit#answer { font-size: 19px; }
-QGroupBox { font-weight: bold; margin-top: 1em; padding-top: 0.5em; }
-QGroupBox::title { subcontrol-origin: margin; left: 8px; }
+QLabel[section="true"] { font-size: 16px; font-weight: bold; }
+QLabel[muted="true"] { color: #aab3bf; }
+QLabel#status { background: #191e24; border-radius: 6px; padding: 7px 11px; }
+QLabel[severity="warning"] { color: #fcb700; }
+QLabel[severity="error"] { color: #ff627d; }
+QPushButton { background: #262e38; border: 1px solid #424d5b; border-radius: 7px; padding: 7px 13px; }
+QPushButton:hover { background: #303b49; }
+QPushButton:pressed { background: #191e24; }
+QPushButton[primary="true"] { background: #605dff; border-color: #605dff; color: white; font-weight: bold; }
+QPushButton[primary="true"]:hover { background: #5754ea; }
+QPushButton[primary="true"]:pressed { background: #4c49d6; }
+QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus { border-color: #8f8dff; }
+QPushButton:disabled { background: #232a33; border-color: #343d48; color: #858f9e; }
+QLineEdit, QComboBox, QListWidget {
+    background: #191e24; border: 1px solid #424d5b; border-radius: 6px; padding: 5px 8px;
+    selection-background-color: #403d91; selection-color: white;
+}
+QComboBox QAbstractItemView { background: #191e24; border: 1px solid #424d5b; selection-background-color: #403d91; }
+QGroupBox { background: #191e24; border: 1px solid #343d48; border-radius: 10px; }
+QSplitter::handle { background: #1d232a; }
+QSplitter::handle:hover { background: #424d5b; }
+QPlainTextEdit { background: #191e24; border: 0; selection-background-color: #403d91; selection-color: white; }
+QPlainTextEdit#answer { color: white; font-size: 20px; }
+QPlainTextEdit#excerpt { background: #1d232a; border-radius: 6px; color: #c5ccd6; font-size: 13px; }
+QLabel#timing { font-size: 12px; }
+QScrollBar:vertical { background: transparent; width: 9px; margin: 0; }
+QScrollBar::handle:vertical { background: #454f5d; min-height: 26px; border-radius: 4px; }
+QScrollBar::handle:vertical:hover { background: #647186; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 """
 _LABELS = {Speaker.INTERVIEWER: "面接官", Speaker.USER: "自分"}
 _INGCROWD = Path(__file__).resolve().parents[2] / "artifacts" / "ingcrowd"
@@ -37,6 +67,14 @@ def label(text=""):
     widget.setTextFormat(Qt.TextFormat.PlainText)
     widget.setWordWrap(True)
     return widget
+
+
+def tone(widget, name, value):
+    if widget.property(name) != value:
+        widget.setProperty(name, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+        widget.update()
 
 
 def text_view():
@@ -50,7 +88,11 @@ class SettingsPage(QWidget):
         super().__init__()
         self.storage, self.sources, self.playback_streams = storage, sources, playback_streams
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 18, 24, 16)
+        layout.setSpacing(9)
         form = QFormLayout()
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(6)
         layout.addLayout(form)
         self.monitor, self.mic = QComboBox(), QComboBox()
         form.addRow("相手の音声", self.monitor)
@@ -90,9 +132,12 @@ class SettingsPage(QWidget):
             actions.addWidget(button)
         actions.addStretch()
         save = QPushButton("設定を保存")
+        save.setProperty("primary", True)
         save.clicked.connect(self.save)
         actions.addWidget(save)
-        layout.addWidget(label("回答生成時に、実際の会話と関連資料の抜粋を指定した API に送信します。音声はローカル処理です。"))
+        disclosure = label("回答生成時に、実際の会話と関連資料の抜粋を指定した API に送信します。音声はローカル処理です。")
+        disclosure.setProperty("muted", True)
+        layout.addWidget(disclosure)
         self.notice = label()
         layout.addWidget(self.notice)
         self.refresh_sources()
@@ -101,7 +146,7 @@ class SettingsPage(QWidget):
         try:
             sources = self.sources()
         except (ValueError, OSError, SubprocessError):
-            self.notice.setText("音声入力元を取得できません。PipeWire と pactl を確認してください。")
+            self.show_notice("音声入力元を取得できません。PipeWire と pactl を確認してください。", "warning")
             return
         try:
             streams = self.playback_streams()
@@ -123,7 +168,12 @@ class SettingsPage(QWidget):
             if isinstance(selected, PlaybackStream) and combo.findData(selected) < 0:
                 combo.addItem(f"{selected.label}（未接続）", selected)
             combo.setCurrentIndex(max(0, combo.findData(selected)))
-        self.notice.clear()
+        self.show_notice("")
+
+    def show_notice(self, message, severity="normal"):
+        tone(self.notice, "severity", severity)
+        self.notice.setText(message)
+        self.notice.setVisible(bool(message))
 
     def add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "参照資料を選択", filter="テキスト資料 (*.md *.txt)")
@@ -161,8 +211,10 @@ class SettingsPage(QWidget):
         }.items():
             self.storage.setValue(key, value)
         self.storage.sync()
-        self.notice.setText("設定を保存しました。" if self.storage.status() == QSettings.Status.NoError
-                            else "設定をディスクに保存できませんでした。")
+        if self.storage.status() == QSettings.Status.NoError:
+            self.show_notice("設定を保存しました。")
+        else:
+            self.show_notice("設定をディスクに保存できませんでした。", "error")
 
     def session_inputs(self):
         monitor, mic = self.monitor.currentData(), self.mic.currentData()
@@ -186,6 +238,8 @@ class InterviewPage(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 18)
+        layout.setSpacing(12)
         title = label("面接セッション")
         title.setObjectName("headline")
         layout.addWidget(title)
@@ -194,6 +248,7 @@ class InterviewPage(QWidget):
         layout.addWidget(self.status)
         buttons = QHBoxLayout()
         self.start = QPushButton("面接を開始")
+        self.start.setProperty("primary", True)
         self.end = QPushButton("面接を終了")
         self.test = QPushButton("テスト（IngCrowd）")
         self.ask = QPushButton("今すぐ回答案を生成")
@@ -206,36 +261,57 @@ class InterviewPage(QWidget):
         layout.addLayout(buttons)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         layout.addWidget(splitter, 1)
-        conversation, answer = QGroupBox("会話"), QGroupBox("回答案")
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(10)
+        conversation, answer = QGroupBox(), QGroupBox()
         splitter.addWidget(conversation)
         splitter.addWidget(answer)
         splitter.setSizes([440, 540])
         history_layout = QVBoxLayout(conversation)
+        history_layout.setContentsMargins(16, 14, 16, 14)
+        history_title = label("会話")
+        history_title.setProperty("section", True)
+        history_layout.addWidget(history_title)
         self.history = text_view()
-        palette = self.history.palette()
-        palette.setColor(QPalette.ColorRole.Base, QColor("#1c1e22"))
-        palette.setColor(QPalette.ColorRole.Text, QColor("#ffffff"))
-        self.history.setPalette(palette)
         history_layout.addWidget(self.history, 1)
         self._turns = ()
         self._splitter = Bunkai()
         answer_layout = QVBoxLayout(answer)
-        self.question = label("対象の質問：—")
+        answer_layout.setContentsMargins(16, 14, 16, 14)
+        answer_title = label("回答案")
+        answer_title.setProperty("section", True)
+        answer_layout.addWidget(answer_title)
+        self.question = label()
+        self.question.setProperty("muted", True)
+        self.question.hide()
         self.question.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         answer_layout.addWidget(self.question)
         self.answer = text_view()
         self.answer.setObjectName("answer")
         answer_layout.addWidget(self.answer, 3)
-        answer_layout.addWidget(label("出典"))
+        self.sources_title = label("出典")
+        self.sources_title.setProperty("section", True)
+        answer_layout.addWidget(self.sources_title)
         self.sources = QListWidget()
         self.sources.setMaximumHeight(85)
         self.sources.currentRowChanged.connect(self._show_source)
         answer_layout.addWidget(self.sources)
         self.excerpt = text_view()
-        answer_layout.addWidget(self.excerpt, 2)
+        self.excerpt.setObjectName("excerpt")
+        self.excerpt.setMaximumHeight(110)
+        answer_layout.addWidget(self.excerpt)
+        for widget in (self.sources_title, self.sources, self.excerpt):
+            widget.hide()
         self.timing = label()
+        self.timing.setObjectName("timing")
+        self.timing.setProperty("muted", True)
+        self.timing.hide()
         answer_layout.addWidget(self.timing)
         self._citations = ()
+
+    def show_question(self, text):
+        self.question.setText(text)
+        self.question.setVisible(bool(text))
 
     def show_proposal(self, proposal):
         self.answer.setPlainText(proposal.text.lstrip() if proposal else "")
@@ -244,9 +320,13 @@ class InterviewPage(QWidget):
             selection = self.sources.currentRow()
             self._citations = citations
             self.sources.clear()
+            for widget in (self.sources_title, self.sources, self.excerpt):
+                widget.setVisible(bool(citations))
             for source in citations:
                 self.sources.addItem(f"{Path(source.path).name} · {source.first_line}–{source.last_line} 行")
             if citations:
+                row_height = self.sources.sizeHintForRow(0)
+                self.sources.setFixedHeight(min(85, row_height * len(citations) + 14))
                 self.sources.setCurrentRow(max(0, selection))
             else:
                 self.excerpt.clear()
@@ -257,6 +337,7 @@ class InterviewPage(QWidget):
             self.excerpt.setPlainText(f"{source.path}\n{source.first_line}–{source.last_line} 行\n\n{source.text}")
 
     def show_timing(self, timing):
+        self.timing.setVisible(timing is not None)
         if timing is None:
             self.timing.clear()
             return
@@ -272,6 +353,16 @@ class MainWindow(QMainWindow):
         self.model_factory = model_factory
         self.setWindowTitle("面接チートシート")
         self.resize(1040, 720)
+        palette = self.palette()
+        for role, color in {
+            QPalette.ColorRole.Window: "#1d232a", QPalette.ColorRole.Base: "#191e24",
+            QPalette.ColorRole.Button: "#262e38", QPalette.ColorRole.WindowText: "#f1f3f6",
+            QPalette.ColorRole.Text: "#f1f3f6", QPalette.ColorRole.ButtonText: "#f1f3f6",
+            QPalette.ColorRole.PlaceholderText: "#aab3bf", QPalette.ColorRole.Highlight: "#403d91",
+            QPalette.ColorRole.HighlightedText: "#ffffff",
+        }.items():
+            palette.setColor(role, QColor(color))
+        self.setPalette(palette)
         self.setStyleSheet(_STYLE)
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
@@ -285,14 +376,18 @@ class MainWindow(QMainWindow):
         view.end.clicked.connect(session.end)
         view.test.clicked.connect(self._start_test)
         view.ask.clicked.connect(session.ask)
-        session.status_changed.connect(view.status.setText)
+        session.status_changed.connect(self._show_status)
         session.capabilities_changed.connect(self._buttons)
         session.transcript_changed.connect(self._transcript)
-        session.question_changed.connect(lambda text: view.question.setText(f"対象の質問：{text or '—'}"))
+        session.question_changed.connect(view.show_question)
         session.proposal_changed.connect(view.show_proposal)
         session.timing_changed.connect(view.show_timing)
-        view.status.setText(session.status)
+        self._show_status(session.status)
         self._buttons()
+
+    def _show_status(self, text):
+        tone(self.interview.status, "severity", self.session.status_severity)
+        self.interview.status.setText(text)
 
     def _buttons(self):
         self.interview.start.setEnabled(self.session.can_start)
@@ -313,7 +408,7 @@ class MainWindow(QMainWindow):
                                auto_answer=self.settings.auto.isChecked())
         except (ValueError, OSError) as exc:
             self.tabs.setCurrentWidget(self.settings)
-            self.settings.notice.setText(str(exc))
+            self.settings.show_notice(str(exc), "error")
 
     def _transcript(self):
         view = self.interview
@@ -343,7 +438,10 @@ class MainWindow(QMainWindow):
                 fmt = QTextCharFormat()
                 fmt.setForeground(QColor("#ffffff" if turn.final else "#9ba1ac"))
                 if turn_index == 0:
-                    cursor.insertText(f"{_LABELS[turn.speaker]}：", fmt)
+                    speaker_format = QTextCharFormat()
+                    speaker_format.setForeground(QColor("#b4b3ff" if turn.speaker is Speaker.INTERVIEWER else "#c4cbd5"))
+                    speaker_format.setFontWeight(600)
+                    cursor.insertText(f"{_LABELS[turn.speaker]}：", speaker_format)
                 end = position_in_run + len(turn.text)
                 left = position_in_run
                 for boundary in sorted(b for b in breaks if left <= b < end):

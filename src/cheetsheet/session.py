@@ -108,6 +108,7 @@ class Session(QObject):
         self.interims: dict[Speaker, str] = {}
         self.interim_starts: dict[Speaker, int] = {}
         self.status = "文字起こしを準備しています…"
+        self.status_severity = "normal"
         self._capture_ready = False
         self._auto_answer = False
         self._test_mode = False
@@ -140,8 +141,9 @@ class Session(QObject):
         return (not self._closing and not self._test_mode and self._capture_ready and self._pending is None
                 and self._generation is None)
 
-    def _status(self, label):
+    def _status(self, label, severity="normal"):
         self.status = label
+        self.status_severity = severity
         self.status_changed.emit(label)
         self.capabilities_changed.emit()
 
@@ -161,7 +163,7 @@ class Session(QObject):
         try:
             self.capture.start(monitor, microphone)
         except (ValueError, RuntimeError) as exc:
-            self._status(str(exc))
+            self._status(str(exc), "error")
         self.capabilities_changed.emit()
 
     def start_test(self, paths):
@@ -174,7 +176,7 @@ class Session(QObject):
             self.capture.start_replay(paths)
         except (FileNotFoundError, EOFError, OSError, ValueError, RuntimeError) as exc:
             self._test_mode = False
-            self._status(f"テストを開始できません: {exc}")
+            self._status(f"テストを開始できません: {exc}", "error")
         else:
             self._reset_transcript()
 
@@ -196,7 +198,7 @@ class Session(QObject):
         try:
             frame = self.capture.request_cut(self._seen_requests)
         except RuntimeError as exc:
-            self._status(str(exc))
+            self._status(str(exc), "error")
             return
         self._pending = _Request(self._seen_requests, frame, started)
         self.question_changed.emit("")
@@ -227,7 +229,7 @@ class Session(QObject):
         self.stt.stop()  # a fresh capture clock cannot reuse an old STT stream
         if self._generation is not None:
             self._generation.cancel()
-        self._status(f"{message} 再開するにはアプリを起動し直してください。")
+        self._status(f"{message} 再開するにはアプリを起動し直してください。", "error")
 
     @Slot(object)
     def _transcript(self, event):
@@ -261,7 +263,7 @@ class Session(QObject):
         self._pending = None
         cutoff = self.interview.snapshot(pending.frame * FRAME_NS, after_ns=self._previous_cut_ns)
         if cutoff is None:
-            self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。")
+            self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
             return
         self.question_changed.emit(cutoff.question)
         generation = _Generation(self.interview, cutoff, self._settings, self._search, self._model, pending, self)
@@ -283,7 +285,10 @@ class Session(QObject):
             if not error and self._generation is not None:
                 self._previous_cut_ns = self._generation.cutoff.time_ns
             self.timing_changed.emit(timing)
-            self._status(error or "回答案を表示しました。引き続き聞き取り中です。")
+            if error:
+                self._status(error, "error")
+            else:
+                self._status("回答案を表示しました。引き続き聞き取り中です。")
 
     @Slot()
     def _finished(self):
