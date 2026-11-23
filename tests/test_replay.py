@@ -55,7 +55,9 @@ def test_ingcrowd_replay_feeds_independent_tracks_and_flushes_eof(tmp_path, monk
         assert {item.speaker: item.text for item in session.interview.history} == {
             Speaker.INTERVIEWER: '16', Speaker.USER: '32',
         }
-        assert '面接官：16' in view.history.toPlainText() and '自分：32' in view.history.toPlainText()
+        transcript = view.history.toPlainText()
+        assert transcript.index('16') < transcript.index('32')
+        assert '面接官' not in transcript and '自分' not in transcript
     finally:
         window.close()
         app.processEvents()

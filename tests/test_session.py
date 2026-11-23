@@ -4,8 +4,7 @@ from pathlib import Path
 from time import monotonic
 
 import pytest
-from PySide6.QtCore import QObject, QSettings, Qt, Signal
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import QObject, QPoint, QSettings, Qt, Signal
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -209,16 +208,33 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert view.ask.isEnabled()
         assert view.sources.isHidden() and view.question.isHidden()
         stt.turn("i", 0, 90, "プロジェクトAで担当した研究用UIは", "interim")
-        assert view.history.toPlainText() == "面接官：プロジェクトAで担当した研究用UIは"
-        cursor = QTextCursor(view.history.document())
-        cursor.setPosition(len("面接官：プ"))
-        assert cursor.charFormat().foreground().color().name() == "#9ba1ac"
+        for mode in ('timeline', 'log', 'blocks'):
+            view.history_mode.setCurrentIndex(view.history_mode.findData(mode))
+            assert storage.value('ui/transcript_layout', 'timeline') == mode
+            transcript = view.history.toPlainText()
+            assert '00:00' in transcript
+            assert ('面接官' in transcript) == (mode != 'timeline')
+            assert view.timeline_legend.isVisible() == (mode == 'timeline')
+            assert transcript.count('プロジェクトAで担当した研究用UIは') == 1
+            cursor = view.history.document().find('プロジェクトA')
+            assert cursor.charFormat().foreground().color().name() == '#b1bac7'
+            assert len(view.history._interim_ends) == 1
+        view.history_mode.setCurrentIndex(0)
         QTest.mouseClick(view.ask, Qt.MouseButton.LeftButton)
         stt.turn("i", 0, 100, "プロジェクトAで担当した研究用UIは何ですか？")
-        assert view.history.toPlainText() == "面接官：プロジェクトAで担当した研究用UIは何ですか？"
-        cursor = QTextCursor(view.history.document())
-        cursor.setPosition(len("面接官：プ"))
-        assert cursor.charFormat().foreground().color().name() == "#ffffff"
+        assert view.history.toPlainText().count('プロジェクトAで担当した研究用UIは何ですか？') == 1
+        cursor = view.history.document().find('プロジェクトA')
+        assert cursor.charFormat().foreground().color().name() == '#ffffff'
+        assert not view.history._interim_ends
+        history = view.history
+        point = history.cursorRect(cursor).center()
+        QTest.mouseMove(history.viewport(), point)
+        until(lambda: history._hover_row == 0)
+        assert history._timeline_table.cellAt(0, 1).format().background().color().name() == '#262e38'
+        window.settings.timeline_hover.setChecked(False)
+        assert storage.value('ui/timeline_hover', type=bool) is False and history._hover_row is None
+        QTest.mouseMove(history.viewport(), point + QPoint(2, 0))
+        assert history._hover_row is None
         stt.ack(1, 100)
         until(lambda: view.ask.isEnabled())
         assert "研究用のUI" in view.answer.toPlainText()
@@ -230,7 +246,7 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         stt.ack(2, 200)
         until(lambda: view.ask.isEnabled())
         assert "演習と手順書" in view.answer.toPlainText()
-        assert "自分：プロジェクトB" in view.history.toPlainText()
+        assert "プロジェクトBで新メンバーの教育" in view.history.toPlainText()
         assert "研究用のUIを設計しました" not in view.history.toPlainText()
         assert requests[1].cutoff.history[1].speaker is Speaker.USER
         assert view.sources.isVisible() and view.question.isVisible()
@@ -238,9 +254,12 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert "演習と手順書" in view.excerpt.toPlainText()
         assert "区切りから" in view.timing.text()
         assert window.grab().save(str(target / "interview.png"))
+        for mode in ('log', 'blocks'):
+            view.history_mode.setCurrentIndex(view.history_mode.findData(mode))
+            assert window.grab().save(str(target / f'interview-{mode}.png'))
         QTest.mouseClick(view.end, Qt.MouseButton.LeftButton)
         assert not capture.running and not view.ask.isEnabled()
-        assert "自分：プロジェクトB" in view.history.toPlainText()
+        assert "プロジェクトBで新メンバーの教育" in view.history.toPlainText()
         until(lambda: view.start.isEnabled())
         QTest.mouseClick(view.start, Qt.MouseButton.LeftButton)
         assert not session.interview.history and view.history.toPlainText() == ""

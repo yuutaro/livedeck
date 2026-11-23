@@ -5,7 +5,7 @@ from subprocess import SubprocessError
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtGui import QColor, QCloseEvent, QPalette, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QPlainTextEdit, QPushButton,
@@ -16,7 +16,8 @@ from .audio import PlaybackStream, list_playback_streams, list_sources
 from .core import InterviewSettings, Speaker
 from .llm import LLMConfig, OpenAIAnswerModel
 from .search import DocumentIndex
-from .transcript_layout import Bunkai, Fragment, display_runs, sentence_offsets
+from .transcript_layout import Fragment
+from .transcript_view import LAYOUTS, TimelineLegend, TranscriptView
 
 
 _STYLE = """
@@ -48,7 +49,7 @@ QComboBox QAbstractItemView { background: #191e24; border: 1px solid #424d5b; se
 QGroupBox { background: #191e24; border: 1px solid #343d48; border-radius: 10px; }
 QSplitter::handle { background: #1d232a; }
 QSplitter::handle:hover { background: #424d5b; }
-QPlainTextEdit { background: #191e24; border: 0; selection-background-color: #403d91; selection-color: white; }
+QPlainTextEdit, QTextEdit#transcript { background: #191e24; border: 0; selection-background-color: #403d91; selection-color: white; }
 QPlainTextEdit#answer { color: white; font-size: 20px; }
 QPlainTextEdit#excerpt { background: #1d232a; border-radius: 6px; color: #c5ccd6; font-size: 13px; }
 QLabel#timing { font-size: 12px; }
@@ -58,7 +59,6 @@ QScrollBar::handle:vertical:hover { background: #647186; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 """
-_LABELS = {Speaker.INTERVIEWER: "面接官", Speaker.USER: "自分"}
 _INGCROWD = Path(__file__).resolve().parents[2] / "artifacts" / "ingcrowd"
 
 
@@ -116,6 +116,10 @@ class SettingsPage(QWidget):
         self.auto = QCheckBox("相手の発話が約0.9秒止まったら回答案を生成する")
         self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
         form.addRow("自動生成", self.auto)
+        self.timeline_hover = QCheckBox("マウスを重ねた発言を強調する")
+        self.timeline_hover.setChecked(storage.value("ui/timeline_hover", True, type=bool))
+        self.timeline_hover.toggled.connect(lambda enabled: storage.setValue("ui/timeline_hover", enabled))
+        form.addRow("タイムライン", self.timeline_hover)
         form.addRow("面接の設定", self.situation)
         form.addRow("回答方針", self.policy)
         self.docs = QListWidget()
@@ -271,11 +275,20 @@ class InterviewPage(QWidget):
         history_layout.setContentsMargins(16, 14, 16, 14)
         history_title = label("会話")
         history_title.setProperty("section", True)
-        history_layout.addWidget(history_title)
-        self.history = text_view()
+        history_header = QHBoxLayout()
+        history_header.addWidget(history_title)
+        history_header.addStretch()
+        self.timeline_legend = TimelineLegend()
+        history_header.addWidget(self.timeline_legend)
+        self.history_mode = QComboBox()
+        self.history_mode.setAccessibleName("会話の表示形式")
+        for mode, title in LAYOUTS:
+            self.history_mode.addItem(title, mode)
+        history_header.addWidget(self.history_mode)
+        history_layout.addLayout(history_header)
+        self.history = TranscriptView()
+        self.history_mode.currentIndexChanged.connect(self._change_history_mode)
         history_layout.addWidget(self.history, 1)
-        self._turns = ()
-        self._splitter = Bunkai()
         answer_layout = QVBoxLayout(answer)
         answer_layout.setContentsMargins(16, 14, 16, 14)
         answer_title = label("回答案")
@@ -308,6 +321,11 @@ class InterviewPage(QWidget):
         self.timing.hide()
         answer_layout.addWidget(self.timing)
         self._citations = ()
+
+    def _change_history_mode(self, _index):
+        mode = self.history_mode.currentData()
+        self.timeline_legend.setVisible(mode == "timeline")
+        self.history.set_mode(mode)
 
     def show_question(self, text):
         self.question.setText(text)
@@ -367,8 +385,14 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         self.interview = InterviewPage()
-        self.settings = SettingsPage(storage if storage is not None else QSettings("Cheetsheet", "Interview"),
-                                     sources, playback_streams)
+        storage = storage if storage is not None else QSettings("Cheetsheet", "Interview")
+        self.settings = SettingsPage(storage, sources, playback_streams)
+        hover = self.settings.timeline_hover
+        self.interview.history.set_hover_enabled(hover.isChecked())
+        hover.toggled.connect(self.interview.history.set_hover_enabled)
+        mode = self.interview.history_mode
+        mode.setCurrentIndex(max(0, mode.findData(storage.value("ui/transcript_layout", "timeline"))))
+        mode.currentIndexChanged.connect(lambda _: storage.setValue("ui/transcript_layout", mode.currentData()))
         self.tabs.addTab(self.interview, "面接")
         self.tabs.addTab(self.settings, "設定")
         view = self.interview
@@ -417,40 +441,7 @@ class MainWindow(QMainWindow):
         turns.extend(Fragment(speaker, start, start, text, False)
                      for speaker, text in self.session.interims.items() if text
                      for start in (self.session.interim_starts[speaker],))
-        ordered = tuple(sorted(turns, key=lambda turn: turn.start_ns))
-        if ordered == view._turns:
-            return
-        view._turns = ordered
-        scrollbar = view.history.verticalScrollBar()
-        position = scrollbar.value()
-        follow = position == scrollbar.maximum()
-        view.history.clear()
-        cursor = QTextCursor(view.history.document())
-        for index, (continuation, run) in enumerate(display_runs(ordered)):
-            if index:
-                cursor.insertBlock()
-                if not continuation:
-                    cursor.insertBlock()
-            confirmed = ''.join(turn.text for turn in run if turn.final)
-            breaks = set(sentence_offsets(confirmed, view._splitter))
-            position_in_run = 0
-            for turn_index, turn in enumerate(run):
-                fmt = QTextCharFormat()
-                fmt.setForeground(QColor("#ffffff" if turn.final else "#9ba1ac"))
-                if turn_index == 0:
-                    speaker_format = QTextCharFormat()
-                    speaker_format.setForeground(QColor("#b4b3ff" if turn.speaker is Speaker.INTERVIEWER else "#c4cbd5"))
-                    speaker_format.setFontWeight(600)
-                    cursor.insertText(f"{_LABELS[turn.speaker]}：", speaker_format)
-                end = position_in_run + len(turn.text)
-                left = position_in_run
-                for boundary in sorted(b for b in breaks if left <= b < end):
-                    cursor.insertText(turn.text[left - position_in_run:boundary - position_in_run], fmt)
-                    cursor.insertBlock()
-                    left = boundary
-                cursor.insertText(turn.text[left - position_in_run:], fmt)
-                position_in_run = end
-        scrollbar.setValue(scrollbar.maximum() if follow else position)
+        view.history.set_turns(tuple(sorted(turns, key=lambda turn: turn.start_ns)))
 
     def showEvent(self, event):
         super().showEvent(event)
