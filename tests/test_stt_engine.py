@@ -5,7 +5,7 @@ import struct
 
 import pytest
 
-from cheetsheet.stt_engine import MAX_CHUNK, Segmenter
+from cheetsheet.stt_engine import MAX_CHUNK, VAD_WINDOW, Segmenter
 from cheetsheet.stt_worker import run_worker
 
 
@@ -83,6 +83,31 @@ def test_setup_error_is_reported_without_ready(tmp_path):
     out = io.StringIO()
     assert run_worker(lambda: load_kotoba(tmp_path), io.StringIO(), out) == 1
     assert json.loads(out.getvalue())["code"] == "setup"
+
+
+def test_vad_uses_fixed_windows_and_flushes_partial_audio_without_future_samples():
+    events = []
+    calls = []
+
+    def vad(speaker, samples):
+        assert len(samples) == VAD_WINDOW * 2
+        calls.append(speaker)
+        return samples.startswith(pcm(7, 1))
+
+    decoded = []
+    engine = Segmenter(lambda data: decoded.append(data) or 'ごめん', events.append, min_frames=1, vad=vad)
+    engine.audio('i', 0, pcm(99, 100))
+    engine.audio('u', 0, pcm(99, VAD_WINDOW * 3))
+    engine.audio('i', 100, pcm(99, VAD_WINDOW - 100))
+    engine.audio('i', VAD_WINDOW, pcm(7, VAD_WINDOW * 2 + 100) + pcm(42, 20))
+    cutoff = VAD_WINDOW * 3 + 100
+    engine.flush(cutoff, 3)
+    assert calls.count('u') == 3
+    assert decoded == [pcm(99, VAD_WINDOW) + pcm(7, VAD_WINDOW * 2 + 100)]
+    assert [e['type'] for e in events] == ['final', 'flushed']
+    assert events[0]['end_frame'] == cutoff and events[0]['text'] == 'ごめん'
+    engine.flush(cutoff + 20, 4)
+    assert len(decoded) == 1
 
 
 def test_cannot_flush_behind_already_finalized_speech():

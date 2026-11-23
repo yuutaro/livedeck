@@ -2,3 +2,4 @@
 transformers>=4.57,<5
 numpy>=1.26,<3
 safetensors>=0.5,<1
+silero-vad==6.3

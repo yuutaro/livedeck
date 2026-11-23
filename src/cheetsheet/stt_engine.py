@@ -18,6 +18,9 @@ FRAME_NS = 1_000_000_000 // SAMPLE_RATE
 MAX_CHUNK = SAMPLE_RATE // 5  # 200 ms
 AUTO_PAUSE_FRAMES = 14_400  # 900 ms
 SPEAKERS = ("i", "u")
+VAD_WINDOW = 512  # Silero's 32 ms input at 16 kHz
+VAD_PREROLL = 5 * VAD_WINDOW
+VAD_MIN_VOICED = 2 * VAD_WINDOW
 Event = dict[str, Any]
 
 
@@ -36,6 +39,10 @@ class _Track:
     last_final: int = 0
     decoded_at: int = 0
     decoded_text: str = ""
+    pending: bytearray = field(default_factory=bytearray)
+    pending_start: int = 0
+    preroll: bytearray = field(default_factory=bytearray)
+    voiced_ranges: list[tuple[int, int]] = field(default_factory=list)
 
     @property
     def frames(self) -> int:
@@ -46,13 +53,15 @@ class _Track:
         self.silence = 0
         self.decoded_at = 0
         self.decoded_text = ""
+        self.voiced_ranges.clear()
 
 
 class Segmenter:
     def __init__(self, decode: Callable[[bytes], str], emit: Callable[[Event], None], *,
                  min_frames: int = 1920, silence_frames: int = 8800,
                  interim_frames: int = 19200, cap_frames: int = 12 * SAMPLE_RATE,
-                 rms_threshold: int = 140, interviewer_silence_frames: int | None = None) -> None:
+                 rms_threshold: int = 140, interviewer_silence_frames: int | None = None,
+                 vad: Callable[[str, bytes], bool] | None = None) -> None:
         self.decode = decode
         self.emit = emit
         self.min_frames = min_frames
@@ -61,12 +70,17 @@ class Segmenter:
         self.interim_frames = interim_frames
         self.cap_frames = cap_frames
         self.rms_threshold = rms_threshold
+        self.vad = vad
         self.tracks = {speaker: _Track() for speaker in SPEAKERS}
         self.flushed_through = 0
 
     def _recognize(self, track: _Track, count: int) -> str:
         if count < self.min_frames:
             return ""
+        if self.vad is not None:
+            voiced = sum(max(0, min(count, end) - start) for start, end in track.voiced_ranges)
+            if voiced < VAD_MIN_VOICED:
+                return ""
         if count != track.decoded_at:
             track.decoded_text = self.decode(bytes(track.audio[:count * BYTES_PER_FRAME])).strip()
             track.decoded_at = count
@@ -89,16 +103,50 @@ class Segmenter:
         track = self.tracks[speaker]
         if start < max(track.expected, self.flushed_through):
             raise ValueError("overlapping audio or audio older than the flushed cutoff")
-        if track.audio and start != track.expected:
-            self._result(speaker, track, track.frames, final=True)
-            track.reset_segment()
+        if start != track.expected:
+            self._drain_vad(speaker, track, track.expected, partial=True)
+            if track.audio:
+                self._result(speaker, track, track.frames, final=True)
+                track.reset_segment()
+            track.preroll.clear()
+            if self.vad is not None and (reset := getattr(self.vad, 'reset', None)) is not None:
+                reset(speaker)
         track.expected = start + count
-        power = sum(sample * sample for (sample,) in iter_unpack("<h", pcm)) / count
-        voiced = math.sqrt(power) >= self.rms_threshold
+        if self.vad is not None:
+            if not track.pending:
+                track.pending_start = start
+            track.pending.extend(pcm)
+            self._drain_vad(speaker, track, track.expected)
+        else:
+            power = sum(sample * sample for (sample,) in iter_unpack("<h", pcm)) / count
+            self._consume(speaker, track, start, pcm, math.sqrt(power) >= self.rms_threshold)
+
+    def _drain_vad(self, speaker: str, track: _Track, limit: int, *, partial: bool = False):
+        while track.pending:
+            count = min(VAD_WINDOW, len(track.pending) // BYTES_PER_FRAME, limit - track.pending_start)
+            if count <= 0 or (count < VAD_WINDOW and not partial):
+                break
+            size = count * BYTES_PER_FRAME
+            pcm = bytes(track.pending[:size])
+            del track.pending[:size]
+            start = track.pending_start
+            track.pending_start += count
+            voiced = self.vad(speaker, pcm.ljust(VAD_WINDOW * BYTES_PER_FRAME, b'\0'))
+            self._consume(speaker, track, start, pcm, voiced)
+
+    def _consume(self, speaker: str, track: _Track, start: int, pcm: bytes, voiced: bool):
+        count = len(pcm) // BYTES_PER_FRAME
         if not track.audio:
             if not voiced:
+                if self.vad is not None:
+                    track.preroll.extend(pcm)
+                    del track.preroll[:-VAD_PREROLL * BYTES_PER_FRAME]
                 return
-            track.start = start
+            track.start = start - len(track.preroll) // BYTES_PER_FRAME
+            track.audio.extend(track.preroll)
+            track.preroll.clear()
+        if self.vad is not None and voiced:
+            track.voiced_ranges.append((track.frames, track.frames + count))
         track.audio.extend(pcm)
         track.silence = 0 if voiced else track.silence + count
         silence_limit = self.interviewer_silence_frames if speaker == "i" else self.silence_frames
@@ -113,11 +161,16 @@ class Segmenter:
         if cutoff < self.flushed_through or any(t.last_final > cutoff for t in self.tracks.values()):
             raise ValueError("cutoff precedes committed audio")
         for speaker, track in self.tracks.items():
+            self._drain_vad(speaker, track, cutoff, partial=True)
+            track.preroll.clear()
             if track.audio and track.start < cutoff:
                 count = min(track.frames, cutoff - track.start)
                 self._result(speaker, track, count, final=True)
                 remainder = track.audio[count * BYTES_PER_FRAME:]
+                remainder_voiced = [(max(0, start - count), end - count)
+                                    for start, end in track.voiced_ranges if end > count]
                 track.reset_segment()
+                track.voiced_ranges.extend(remainder_voiced)
                 track.start += count
                 if remainder:
                     track.audio = remainder
