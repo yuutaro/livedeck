@@ -12,3 +12,4 @@ __pycache__/
 **/sessions/*/evaluations.json
 /models/
 /.ralph/*.state.json
+/META-REQUIREMENTS.md

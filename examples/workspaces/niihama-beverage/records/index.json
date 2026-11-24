@@ -1,0 +1,275 @@
+{
+  "version": 1,
+  "documents": {
+    "ES.md": "6e30eecd4f33df982a84cb3de4bf393fd5c25ae2bb077425844ecffb17a289a7",
+    "会社資料.md": "02927cdc82177d3693c00c92d9f6d0740268d4e6ad4c8b3074f03f5e32062fd9",
+    "実績.md": "73066d2e061217b3a4126887a59545a8c0d584f81fe63e91924c0ff79d4e83f9",
+    "志望動機.md": "05e88e35f81630c11338a187996fdb45914b4f78c38700a1987748dfc0eb770b",
+    "研究.md": "58257c6b14b73673f73561cc3c5b532470ec379d7a0cc76d2dab3229b1771309",
+    "自己紹介.md": "071432ecc8770a84a8cf0b9c9fdb0dbc71516de94c2a9aa48ffac817b950e379"
+  },
+  "records": [
+    {
+      "id": "profile",
+      "kind": "profile",
+      "target_id": "",
+      "title": "プロフィール",
+      "summary": "",
+      "mode": "fixed",
+      "path": "自己紹介.md",
+      "first_line": 2,
+      "last_line": 2,
+      "headings": [
+        "プロフィール"
+      ],
+      "sha256": "071432ecc8770a84a8cf0b9c9fdb0dbc71516de94c2a9aa48ffac817b950e379",
+      "text": "水野遥（みずの はるか）。新浜国立大学 経営学部4年（2028年3月卒業予定）。ゼミでは学内の生協購買での飲料選択を題材に、価格や陳列と購入理由の関係を調べた。普通自動車第一種免許（AT限定）取得済み。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "self-intro",
+      "kind": "self_intro",
+      "target_id": "",
+      "title": "自己紹介の方針",
+      "summary": "",
+      "mode": "fixed",
+      "path": "自己紹介.md",
+      "first_line": 5,
+      "last_line": 5,
+      "headings": [
+        "自己紹介の方針"
+      ],
+      "sha256": "071432ecc8770a84a8cf0b9c9fdb0dbc71516de94c2a9aa48ffac817b950e379",
+      "text": "大学・学部、ゼミでの調査、地域の駅前スーパーでの品出しアルバイトで売場の案内POPを提案した経験を簡潔に紹介する。成果の詳細は、聞かれたら答える。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "exp-festival-queue",
+      "kind": "experience",
+      "target_id": "",
+      "title": "受付の行列改善",
+      "summary": "",
+      "mode": "searchable",
+      "path": "実績.md",
+      "first_line": 4,
+      "last_line": 4,
+      "headings": [
+        "学園祭実行委員会",
+        "受付の行列改善"
+      ],
+      "sha256": "73066d2e061217b3a4126887a59545a8c0d584f81fe63e91924c0ff79d4e83f9",
+      "text": "会場運営局の受付班で、来場者がパンフレット受け取りと同時に会場案内も聞くため列が伸びると混雑時間帯の観察で気づいた。私が案内係を受付から分ける案を出し、当日の担当4人で配置を変更した。観察したピーク時の待ち時間は約12分から約7分になった。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "exp-festival-training",
+      "kind": "experience",
+      "target_id": "",
+      "title": "新人への引き継ぎ",
+      "summary": "",
+      "mode": "searchable",
+      "path": "実績.md",
+      "first_line": 7,
+      "last_line": 7,
+      "headings": [
+        "学園祭実行委員会",
+        "新人への引き継ぎ"
+      ],
+      "sha256": "73066d2e061217b3a4126887a59545a8c0d584f81fe63e91924c0ff79d4e83f9",
+      "text": "同じ受付班で、1年生が当日の作業を順番どおりに確認できるよう、手順をA4・1枚のチェックリストにまとめた。1年生と一緒に受付の事前練習も行った。前年の行列改善とは別の取り組みである。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "exp-supermarket-display",
+      "kind": "experience",
+      "target_id": "",
+      "title": "飲料棚の案内POP",
+      "summary": "",
+      "mode": "searchable",
+      "path": "実績.md",
+      "first_line": 12,
+      "last_line": 12,
+      "headings": [
+        "駅前スーパーのアルバイト",
+        "飲料棚の案内POP"
+      ],
+      "sha256": "73066d2e061217b3a4126887a59545a8c0d584f81fe63e91924c0ff79d4e83f9",
+      "text": "地域の駅前スーパーの品出しで、複数の棚に分かれた無糖飲料を探す客をたびたび見かけ、加工食品担当の社員チーフに相談した。店舗規定のフォーマットで私が案内POPを作成し、品出しとあわせて設置した。売上データは確認できないため効果は測っていない。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "exp-supermarket-stock",
+      "kind": "experience",
+      "target_id": "",
+      "title": "飲料の欠品対応",
+      "summary": "",
+      "mode": "searchable",
+      "path": "実績.md",
+      "first_line": 15,
+      "last_line": 15,
+      "headings": [
+        "駅前スーパーのアルバイト",
+        "飲料の欠品対応"
+      ],
+      "sha256": "73066d2e061217b3a4126887a59545a8c0d584f81fe63e91924c0ff79d4e83f9",
+      "text": "問屋便の納品と夕方の混雑が重なって補充が遅れやすい曜日を整理し、シフトの引き継ぎノートに優先して前出し・補充する時刻と対象を追記した。対象は在庫・補充運用であり、陳列棚の配置や商品の案内は変更していない。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "exp-club-failure",
+      "kind": "experience",
+      "target_id": "",
+      "title": "新歓広報での相談の遅れ",
+      "summary": "",
+      "mode": "searchable",
+      "path": "実績.md",
+      "first_line": 20,
+      "last_line": 20,
+      "headings": [
+        "サークル",
+        "新歓広報での相談の遅れ"
+      ],
+      "sha256": "73066d2e061217b3a4126887a59545a8c0d584f81fe63e91924c0ff79d4e83f9",
+      "text": "新歓SNS投稿の準備で、完成度を気にして先輩への連絡と相談を後回しにし、締切直前に初稿を出して修正が重なった。反省を踏まえ、次の企画告知では5割程度のラフの段階で共有するように変えた。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "res-survey",
+      "kind": "research",
+      "target_id": "",
+      "title": "飲料選択のアンケート設計",
+      "summary": "",
+      "mode": "searchable",
+      "path": "研究.md",
+      "first_line": 4,
+      "last_line": 4,
+      "headings": [
+        "経営学ゼミ",
+        "飲料選択のアンケート設計"
+      ],
+      "sha256": "58257c6b14b73673f73561cc3c5b532470ec379d7a0cc76d2dab3229b1771309",
+      "text": "学内の生協購買で飲料を選ぶ理由をグループで調べ、私は設問設計を担当した。「価格が安いから買うのか」のような単一の聞き方は誘導になると指導教員から指摘され、価格・棚位置・商品の説明などを並べて尋ねる設問に見直した。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "res-analysis",
+      "kind": "research",
+      "target_id": "",
+      "title": "集計と一般化の限界",
+      "summary": "",
+      "mode": "searchable",
+      "path": "研究.md",
+      "first_line": 7,
+      "last_line": 7,
+      "headings": [
+        "経営学ゼミ",
+        "集計と一般化の限界"
+      ],
+      "sha256": "58257c6b14b73673f73561cc3c5b532470ec379d7a0cc76d2dab3229b1771309",
+      "text": "生協購買の出口付近でQRコード回答を募ったため、回答者（118件）は普段から購買を使う学生に偏り、水筒持参などで購買に立ち寄らない層が標本に入りにくかった。また自己申告のため無意識の陳列効果までは測れない限界を踏まえ、購買利用者の回答傾向として報告した。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "company-overview",
+      "kind": "company",
+      "target_id": "niihama-beverage",
+      "title": "会社概要",
+      "summary": "",
+      "mode": "fixed",
+      "path": "会社資料.md",
+      "first_line": 4,
+      "last_line": 4,
+      "headings": [
+        "新浜飲料株式会社",
+        "会社概要"
+      ],
+      "sha256": "02927cdc82177d3693c00c92d9f6d0740268d4e6ad4c8b3074f03f5e32062fd9",
+      "text": "新浜県に本社を置く、国内飲料業界4位の大企業。無糖茶や果汁飲料などを扱い、全国に販売網を持つ。順位はこの評価用の架空設定であり、実在企業の情報ではない。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "job-sales",
+      "kind": "job",
+      "target_id": "niihama-beverage",
+      "title": "新卒採用：営業・販促職",
+      "summary": "",
+      "mode": "fixed",
+      "path": "会社資料.md",
+      "first_line": 7,
+      "last_line": 7,
+      "headings": [
+        "新浜飲料株式会社",
+        "新卒採用：営業・販促職"
+      ],
+      "sha256": "02927cdc82177d3693c00c92d9f6d0740268d4e6ad4c8b3074f03f5e32062fd9",
+      "text": "総合職（全国転勤あり、入社時までに普通自動車第一種免許・AT限定可の取得必須）。地域スーパーの担当営業は、店舗担当者と売場を見ながら、陳列や試飲・特売提案を店舗単位で小さく試し、結果を次の提案に反映する。若手も担当店舗の提案と売場づくりに参加する。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "company-competitor",
+      "kind": "company",
+      "target_id": "niihama-beverage",
+      "title": "競合の公開資料",
+      "summary": "",
+      "mode": "fixed",
+      "path": "会社資料.md",
+      "first_line": 10,
+      "last_line": 10,
+      "headings": [
+        "新浜飲料株式会社",
+        "競合の公開資料"
+      ],
+      "sha256": "02927cdc82177d3693c00c92d9f6d0740268d4e6ad4c8b3074f03f5e32062fd9",
+      "text": "峰川ビバレッジも地域スーパーと取引しており、公開資料ではチェーン横断のキャンペーンを紹介している。店舗単位で施策を試す裁量や若手の担当範囲は、手元の資料では分からない。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "motivation-sales",
+      "kind": "motivation",
+      "target_id": "niihama-beverage",
+      "title": "新浜飲料への志望動機",
+      "summary": "",
+      "mode": "fixed",
+      "path": "志望動機.md",
+      "first_line": 2,
+      "last_line": 2,
+      "headings": [
+        "新浜飲料への志望動機"
+      ],
+      "sha256": "05e88e35f81630c11338a187996fdb45914b4f78c38700a1987748dfc0eb770b",
+      "text": "地域の駅前スーパーで客の動きを観察し、担当社員に相談して案内POPを設置した経験から、実際の売場を見て改善する仕事に関心を持った。新浜飲料の募集要項で、若手も店舗担当者と売場を見ながら、陳列や試飲を店舗単位で小さく試し、結果を次の提案に反映できる点に魅力を感じた。全国に販路を持つ企業で、地域や店舗ごとの客層やPB商品との兼ね合いを踏まえた提案を学びたい。",
+      "locked": true,
+      "generated_hash": ""
+    },
+    {
+      "id": "values-work",
+      "kind": "values",
+      "target_id": "",
+      "title": "仕事で大切にしたいこと",
+      "summary": "",
+      "mode": "fixed",
+      "path": "志望動機.md",
+      "first_line": 5,
+      "last_line": 5,
+      "headings": [
+        "仕事で大切にしたいこと"
+      ],
+      "sha256": "05e88e35f81630c11338a187996fdb45914b4f78c38700a1987748dfc0eb770b",
+      "text": "現場で観察した事実と自分の推測を分け、関係者に早い段階で相談し、小さく試してから次の判断をする。",
+      "locked": true,
+      "generated_hash": ""
+    }
+  ]
+}
