@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from . import core, intent, llm, search
+from . import core, generation, intent, llm, search
 from .workspace import Strict, atomic_json
 
 
@@ -28,7 +28,7 @@ class Conditions(Strict):
 
     @classmethod
     def capture(cls, config, llm_config, records):
-        logic = b'\0'.join(Path(module.__file__).read_bytes() for module in (core, intent, llm, search))
+        logic = b'\0'.join(Path(module.__file__).read_bytes() for module in (core, generation, intent, llm, search))
         return cls(model=llm_config.model, temperature=llm_config.temperature,
                    qwen_thinking_disabled=llm_config.disable_qwen_thinking,
                    logic_sha256=sha256(logic).hexdigest(), workspace_sha256=digest(config.model_dump(mode='json')),
@@ -42,6 +42,7 @@ class Attempt(Strict):
     conditions: Conditions
     predicted_intents: tuple[intent.Intent, ...] = ()
     answer: str = ''
+    ranked_record_ids: tuple[str, ...] | None = None  # None for attempts predating retrieval tracking.
     cited_record_ids: list[str] = Field(default_factory=list)
     citations: list[dict] = Field(default_factory=list)
     status: Literal['completed', 'no_action', 'failed']
@@ -60,7 +61,8 @@ class Attempt(Strict):
         answer = proposal.text if proposal else ''
         return cls(conditions=conditions, batch_id=batch_id,
                    predicted_intents=tuple(intent.Intent(i) for i in (proposal.intents if proposal else ())),
-                   answer=answer, cited_record_ids=[s.document_id for s in sources],
+                   answer=answer, ranked_record_ids=proposal.ranked_record_ids if proposal else None,
+                   cited_record_ids=[s.document_id for s in sources],
                    citations=[asdict(s) for s in sources], status='failed' if error else 'completed' if answer else 'no_action',
                    completion_ms=timing.completion_ms if timing else None, error=error)
 

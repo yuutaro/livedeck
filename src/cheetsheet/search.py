@@ -122,11 +122,15 @@ class DocumentIndex:
                 or (bool(target_id) and source.target_id == target_id))
 
     def for_route(self, cutoff, fixed, searchable, target_id):
+        injected, ranked = self.route_sources(cutoff, fixed, searchable, target_id)
+        return injected + ranked
+
+    def route_sources(self, cutoff, fixed, searchable, target_id):
         selected = tuple(source for source in self.sources
                          if source.kind in fixed and source.mode != 'searchable' and self._in_scope(source, target_id))
         if not searchable:
-            return selected
-        return selected + self.search(cutoff, 3, kinds=searchable, target_id=target_id,
+            return selected, ()
+        return selected, self.search(cutoff, 3, kinds=searchable, target_id=target_id,
                                       use_history='knowledge' not in searchable, searchable_only=True)
 
     def search(self, cutoff: Cutoff, limit: int = 4, *, kinds=None, target_id='',

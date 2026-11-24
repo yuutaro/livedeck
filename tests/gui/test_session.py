@@ -103,11 +103,8 @@ def test_main_navigation_shares_workspace_and_keeps_reports_read_only(session, t
         window.replay_sessions.setCurrentIndex(window.replay_sessions.findData('2026-01-15_02-30-00-aoba2'))
         window.replay_open.click()
         assert window.replay.conversation.id == '2026-01-15_02-30-00-aoba2'
-        window.review_mode.setCurrentIndex(1)
-        assert window.review_stack.currentWidget() is window.evaluation
-        assert window.evaluation.open_report.isVisible() and not window.replay_open.isVisible()
-        window.review_mode.setCurrentIndex(0)
-        assert window.replay.conversation.id == '2026-01-15_02-30-00-aoba2'
+        assert window.replay.run_eval.isVisible() and window.replay.run_eval.isEnabled()
+        assert window.replay_open.isVisible()
         window.workspace_buttons[1].click()
         window.workspace_page.clear()
         tabs.setCurrentWidget(window.review)

@@ -107,12 +107,13 @@ class IntentPlanner:
             else:
                 answer_settings = settings
             if isinstance(search, DocumentIndex):
-                evidence = search.for_route(sub, route.fixed, route.searchable, settings.target_id)
+                injected, ranked = search.route_sources(sub, route.fixed, route.searchable, settings.target_id)
+                evidence = injected + ranked
             else:
-                evidence = search.search(sub)[:3] if part.intent == Intent.EXPERIENCE else ()
+                evidence = ranked = search.search(sub)[:3] if part.intent == Intent.EXPERIENCE else ()
             style = (' 必要なら説明を段階に分ける。' if route.effort == 'detailed'
                      else ' 最大3項目、短い箇条書きか短文。')
             jobs.append(AnswerJob(AnswerRequest(sub, answer_settings, evidence),
-                                  self.model_for_prompt(_GUIDE + route.instruction + style)))
+                                  self.model_for_prompt(_GUIDE + route.instruction + style), ranked=ranked))
         return AnswerPlan(tuple(jobs), tuple(dict.fromkeys(p.intent.value for p in parts
                                 if not (p.intent == Intent.GREETING and actionable))))

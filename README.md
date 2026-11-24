@@ -51,7 +51,11 @@ uv pip install --python .venv-stt/bin/python 'torch==2.9.1' -r stt/requirements.
 
 結果は `sessions/<session-id>/attempts.json` 1つに保存し、`attempts` 内の発言 ID ごとの配列に試行を追記します。一括生成した試行には共通の `batch_id` が付きます。元の `conversation.jsonl` と評価用の `checkpoints.json` は変更しません。旧 `runs/`・`replays/` は読み込みません。
 
-同じタブの「評価レポート」では、外部の eval が出力した JSON を「結果を開く」から閲覧できます。ここでは生成を行わず、レポートと手動試行は互いの保存データに影響しません。
+### 通し面接の評価
+
+会話リプレイで評価用の `checkpoints.json` がある会話を開き、**評価を実行**を押すと、ラベル付きの面接官発言だけを順に生成・採点します。タイムライン上部に集計が出ます。各発言を選ぶと、種別の判定と正解、正解レコード、検索上位3件、実際の引用と回答案を確認できます。回答文そのものは自動採点しません。
+
+試行は `attempts.json` に、評価時点の正解・指標・試行 ID・モデル設定等は同じセッションの `evaluations.json` に保存します。履歴のセレクターで過去の評価や手動試行に切り替えられます。会話やラベルの原本は書き換えません。GUI と CLI は同じ生成・採点処理を使います。実行例と指標の定義は [通し面接の評価データ](eval/datasets/full-interview/README.md) を参照してください。
 
 ## 模擬面接と動作確認
 

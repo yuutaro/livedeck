@@ -9,5 +9,6 @@ __pycache__/
 **/sessions/*/runs/
 **/sessions/*/replays/
 **/sessions/*/attempts.json
+**/sessions/*/evaluations.json
 /models/
 /.ralph/*.state.json

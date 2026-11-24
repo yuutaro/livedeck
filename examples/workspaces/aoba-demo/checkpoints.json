@@ -1,11 +1,11 @@
 {
   "version": 1,
   "checkpoints": [
-    {"session_id":"2026-01-15_01-00-00-intro","turn_id":"t0001","intents":["self_intro"]},
-    {"session_id":"2026-01-15_01-00-00-intro","turn_id":"t0003","intents":["experience"]},
-    {"session_id":"2026-01-15_01-00-00-intro","turn_id":"t0005","intents":["experience"]},
-    {"session_id":"2026-01-15_02-30-00-aoba2","turn_id":"t0001","intents":["motivation"]},
-    {"session_id":"2026-01-15_02-30-00-aoba2","turn_id":"t0003","intents":["motivation"]},
-    {"session_id":"2026-01-15_02-30-00-aoba2","turn_id":"t0005","intents":["reverse_question"]}
+    {"session_id":"2026-01-15_01-00-00-intro","turn_id":"t0001","intents":["self_intro"],"relevant_record_ids":[]},
+    {"session_id":"2026-01-15_01-00-00-intro","turn_id":"t0003","intents":["experience"],"relevant_record_ids":["r-33e09cc17f911fdea96b"]},
+    {"session_id":"2026-01-15_01-00-00-intro","turn_id":"t0005","intents":["experience"],"relevant_record_ids":["r-33e09cc17f911fdea96b"]},
+    {"session_id":"2026-01-15_02-30-00-aoba2","turn_id":"t0001","intents":["motivation"],"relevant_record_ids":[]},
+    {"session_id":"2026-01-15_02-30-00-aoba2","turn_id":"t0003","intents":["motivation"],"relevant_record_ids":[]},
+    {"session_id":"2026-01-15_02-30-00-aoba2","turn_id":"t0005","intents":["reverse_question"],"relevant_record_ids":[]}
   ]
 }

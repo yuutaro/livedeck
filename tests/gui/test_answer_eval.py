@@ -1,5 +1,4 @@
 import asyncio
-import json
 from pathlib import Path
 from shutil import copytree
 
@@ -8,7 +7,7 @@ from PySide6.QtTest import QTest
 
 from cheetsheet.core import AnswerDelta, Cutoff, Proposal, Speaker, Utterance
 from cheetsheet.conversations import ConversationStore
-from cheetsheet.gui import EvaluationPage, InterviewPage, ReplayPage
+from cheetsheet.gui import InterviewPage, ReplayPage
 from cheetsheet.intent import Intent, IntentPart, IntentPlanner
 from cheetsheet.llm import LLMConfig
 from cheetsheet.workspace import Workspace
@@ -63,26 +62,6 @@ def click_timeline_record(view, row):
     cursor = view.history._timeline_table.cellAt(row, 1).firstCursorPosition()
     QTest.mouseClick(view.history.viewport(), Qt.MouseButton.LeftButton,
                      pos=view.history.cursorRect(cursor).center())
-
-
-def test_report_gui(tmp_path, qt_app):
-    path = tmp_path / 'r.json'
-    path.write_text(json.dumps(report()), encoding='utf-8')
-    view = EvaluationPage()
-    view.resize(1000, 720)
-    view.load_report(path)
-    view.show()
-    qt_app.processEvents()
-    assert 'baselineAの提案' in view.answer.toPlainText()
-    click_timeline_record(view, 2)
-    assert 'baselineBへの言及' in view.answer.toPlainText()
-    view.variant.setCurrentIndex(1)
-    assert 'guidanceBへの言及' in view.answer.toPlainText()
-    assert '基準を満たす' in view.timing.text()
-    assert '全項目合格 2/2' in view.status.text()
-    view.close()
-    view.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_live_history_not_overwritten_by_incoming_stream(qt_app):
@@ -199,6 +178,26 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     assert 'テストBへの言及' in view.answer.toPlainText()
     assert view.attempts.currentData() == history[turn_id][-1].id
     assert len(classifier_input) == 5  # No API activity on restore.
+    QTest.mouseClick(view.run_eval, Qt.MouseButton.LeftButton)
+    wait_for_generation()
+    assert '評価完了：3件' in view.status.text()
+    evaluation, = view.eval_store.load()
+    assert evaluation.summary()['intent_accuracy'] == 0
+    score = evaluation.turns[turn_id]
+    assert score.recall == 1 and score.precision == 1 / 3
+    assert score.ranked == ('r-33e09cc17f911fdea96b',)
+    assert view.eval_picker.currentData() == evaluation
+    view.select_answer(3)
+    assert '学園祭受付' in view.eval_detail.toPlainText()
+    assert 'Recall@3 100.0%' in view.eval_detail.toPlainText()
+    view.generate_row(3)
+    wait_for_generation()
+    assert view.eval_picker.currentIndex() == 0
+    view.load_conversation(ws, saved)
+    view.eval_picker.setCurrentIndex(1)
+    view.select_answer(3)
+    assert view._chosen[3] == score.attempt_id
+    assert view._chosen[3] != view.attempt_store.load()[turn_id][-1].id
     assert (ws.root / 'checkpoints.json').read_bytes() == (example / 'checkpoints.json').read_bytes()
     relative = Path('sessions') / saved.id / 'conversation.jsonl'
     assert (ws.root / relative).read_bytes() == (example / relative).read_bytes()

@@ -1,39 +1,33 @@
 """The two-screen PySide6 desktop interface."""
 
 from dataclasses import replace
-import json
 import os
 from subprocess import SubprocessError
 from pathlib import Path
-from statistics import median
 from time import monotonic_ns
 from uuid import uuid4
 
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QPlainTextEdit, QPushButton,
-    QScrollArea, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .audio import PlaybackStream, list_playback_streams, list_sources
-from .core import Cutoff, Interview, InterviewSettings, Proposal, Source, Speaker
-from .intent import IntentPlanner
+from .core import Interview, InterviewSettings, Proposal, Speaker
+from .full_eval import EvaluationBatch, EvaluationStore
+from .generation import routed_model
 from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
 from .attempts import Attempt, AttemptStore, Conditions
 from .session import AnswerGeneration
-from .llm import LLMConfig, OpenAIAnswerModel, classify_intent
+from .llm import LLMConfig
 from .search import DocumentIndex
 from .transcript_layout import Fragment
 from .transcript_view import LAYOUTS, TimelineLegend, TranscriptView
 from .workspace_view import WorkspacePage
-
-
-def routed_model(config):
-    return IntentPlanner(lambda question, history: classify_intent(config, question, history),
-                         lambda prompt: OpenAIAnswerModel(config, prompt=prompt))
 
 
 DESIGN_WINDOW_SIZE = (1280, 800)
@@ -481,102 +475,7 @@ class InterviewPage(QWidget):
         self.timing.setText(f"区切りから：確定 {timing.flush_ms / 1000:.2f} 秒 ／ 一文 {first} ／ 完了 {timing.completion_ms / 1000:.2f} 秒")
 
 
-class EvaluationPage(InterviewPage):
-    def __init__(self):
-        super().__init__(review=True)
-        self.latest_button.setText("選択解除")
-        self.timing.setWordWrap(True)
-        self.timing.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.open_report = QPushButton("結果を開く")
-        self.open_report.clicked.connect(self._choose_report)
-        self.variant = QComboBox()
-        for name, title in (("baseline", "現行：回答案"), ("guidance", "比較：回答方針")):
-            self.variant.addItem(title, name)
-        self.variant.currentIndexChanged.connect(self._load_variant)
-        self.controls.addWidget(self.open_report)
-        self.controls.addWidget(self.variant)
-        self.controls.addStretch()
-        self._report = None
-        self._latest = ("", None, None)
-        self.status.setText("評価結果の JSON を開いてください。")
-        path = Path(__file__).resolve().parents[2] / "artifacts" / "interview-transcripts" / "answer-eval.json"
-        if path.is_file():
-            self.load_report(path)
 
-    def _choose_report(self):
-        path, _ = QFileDialog.getOpenFileName(self, "評価結果を開く", "", "JSON (*.json)")
-        if path:
-            self.load_report(Path(path))
-
-    def load_report(self, path):
-        try:
-            report = json.loads(path.read_text(encoding="utf-8"))
-            if report["version"] != 1:
-                raise ValueError("unknown version")
-            # Parse both variants before replacing the displayed report.
-            turns = tuple(Fragment(**t) for t in report["turns"])
-            if any(t.speaker not in (Speaker.INTERVIEWER, Speaker.USER) for t in turns):
-                raise ValueError("unknown speaker")
-            marked = {t.end_ns for t in turns if t.speaker == Speaker.INTERVIEWER}
-            if not all(case["end_ns"] in marked for case in report["cases"]):
-                raise ValueError("case does not refer to an interviewer turn")
-            variants = {self.variant.itemData(i): self._report_entries(report, self.variant.itemData(i))
-                        for i in range(self.variant.count())}
-        except (OSError, TypeError, ValueError, KeyError, AttributeError):
-            self.status.setText("評価結果を開けませんでした。")
-            return
-        self._report = (report["title"], variants)
-        self._selected = None
-        self.history.set_turns(turns)
-        self._load_variant()
-
-    @staticmethod
-    def _report_entries(report, variant):
-        answers = {}
-        passed = ungrounded = scored = found = expected = 0
-        usable_times = []
-        for case in report["cases"]:
-            key, question = case["end_ns"], case["question"]
-            result = case["outputs"][variant]
-            grade = result.get("grade")
-            elapsed = f"完了 {result['completion_ms'] / 1000:.2f} 秒"
-            expected += len(result["expected_sources"])
-            found += len(result["expected_sources"]) - len(result["missing_sources"])
-            if grade:
-                flags = (("relevant", "質問への適合"), ("coverage", "要点"),
-                         ("grounded", "根拠"), ("glanceable", "読みやすさ"))
-                scored += 1
-                passed += all(grade[k] for k, _ in flags)
-                ungrounded += not grade["grounded"]
-                first = result["first_unit_ms"]
-                usable_first = grade["first_usable"] and first is not None
-                if usable_first:
-                    usable_times.append(first)
-                first_label = f"{first / 1000:.2f} 秒" if usable_first else "—"
-                elapsed = f"最初の有用な要点 {first_label} ／ {elapsed}"
-                elapsed += "\n" + " ／ ".join(f"{label} {'○' if grade[k] else '×'}" for k, label in flags)
-                elapsed += f"\n{grade['reason']}"
-            if result["error"]:
-                elapsed += f"\n{result['error']}"
-            if result["missing_sources"]:
-                elapsed += "\n検索漏れ: " + ", ".join(result["missing_sources"])
-            proposal = Proposal(Cutoff(key, (), question), result["text"],
-                                tuple(Source(**s) for s in result["citations"]))
-            answers[key] = (question, proposal, elapsed)
-        search = f" ／ 根拠の取得 {found}/{expected}" if expected else ""
-        speed = f"（中央値 {median(usable_times) / 1000:.2f} 秒）" if usable_times else ""
-        return answers, (f"全項目合格 {passed}/{scored} ／ 根拠の問題 {ungrounded}/{scored} ／ 未採点 {len(answers)-scored}{search}"
-                         f"\n最初の要点が有用 {len(usable_times)}/{scored}{speed}")
-
-    def _load_variant(self, _index=None):
-        if self._report is None:
-            return
-        title, variants = self._report
-        self._answers, summary = variants[self.variant.currentData()]
-        self.status.setText(f"{title}\n{summary}")
-        if self._selected is None:
-            self._selected = next(iter(self._answers), None)
-        self._refresh_answer()
 
 
 class ReplayPage(InterviewPage):
@@ -612,13 +511,29 @@ class ReplayPage(InterviewPage):
         self.attempt_store = None
         self._history = {}
         self._chosen = {}
-        self._refresh_answer()
+        self.eval_store = self._eval_batch = self._evaluation = None
+        self.run_eval = QPushButton('評価を実行')
+        self.run_eval.clicked.connect(self.start_evaluation)
+        self.controls.insertWidget(self.controls.count() - 1, self.run_eval)
+        self.eval_picker = QComboBox()
+        self.eval_picker.setAccessibleName('表示する評価')
+        self.eval_picker.currentIndexChanged.connect(self._choose_evaluation)
+        self.controls.insertWidget(self.controls.count() - 1, self.eval_picker)
+        self.eval_summary = label()
+        self.eval_summary.setWordWrap(True)
+        self.layout().insertWidget(self.layout().indexOf(self.session_splitter), self.eval_summary)
+        self.eval_detail = text_view()
+        self.eval_detail.setFixedHeight(94)
+        self.timing.parentWidget().layout().insertWidget(
+            self.timing.parentWidget().layout().indexOf(self.timing), self.eval_detail)
         self.history.set_inline_generate(True)
         self.history.generate_requested.connect(self.generate_row)
         self.clear_conversation()
 
     def clear_conversation(self):
-        self.workspace = self.conversation = self.attempt_store = None
+        self.workspace = self.conversation = self.attempt_store = self.eval_store = None
+        self._evaluation = None
+        self._set_evaluations([])
         self.turns = ()
         self.gold, self._history, self._chosen, self._answers = {}, {}, {}, {}
         self._selected = None
@@ -634,6 +549,7 @@ class ReplayPage(InterviewPage):
         self.turns = replay_turns(conversation)
         self.gold = {i: gold[t.id] for i, t in enumerate(conversation.turns, 1) if t.id in gold}
         self.attempt_store = AttemptStore(workspace, conversation)
+        self.eval_store = EvaluationStore(self.attempt_store)
         self._history = {}
         self._chosen = {}
         self._answers = {i: (t.text, None, None) for i, t in enumerate(self.turns, 1)
@@ -649,7 +565,72 @@ class ReplayPage(InterviewPage):
                     self._show_attempt(key, rows[-1])
         except (ValueError, OSError, TypeError):
             self.status.setText('試行履歴を読み込めません。')
+        try:
+            self._set_evaluations(self.eval_store.load())
+        except (ValueError, OSError):
+            self._set_evaluations([])
+            self.status.setText('評価履歴を読み込めません。')
         self._refresh_answer()
+
+    def _set_evaluations(self, evaluations, selected=None):
+        self.eval_picker.blockSignals(True)
+        try:
+            self.eval_picker.clear()
+            self.eval_picker.addItem('手動試行', None)
+            for i, evaluation in reversed(list(enumerate(evaluations, 1))):
+                self.eval_picker.addItem(f'評価 {i} · {evaluation.created_at.astimezone():%m/%d %H:%M}', evaluation)
+                if evaluation.id == selected:
+                    self.eval_picker.setCurrentIndex(self.eval_picker.count() - 1)
+        finally:
+            self.eval_picker.blockSignals(False)
+        self._evaluation = self.eval_picker.currentData()
+
+    def _choose_evaluation(self, _index=None):
+        self._evaluation = self.eval_picker.currentData()
+        for key in self._answers:
+            turn_id = self._turn_id(key)
+            self._answers[key] = (cutoff_at(self.turns, key).question, None, None)
+            self._chosen.pop(key, None)
+            rows = self._history.get(turn_id, ())
+            if self._evaluation is None:
+                row = rows[-1] if rows else None
+            else:
+                score = self._evaluation.turns.get(turn_id)
+                row = next((a for a in rows if score and a.id == score.attempt_id), None)
+            if row is not None:
+                self._show_attempt(key, row)
+        self._refresh_answer()
+
+    @staticmethod
+    def _pct(value):
+        return '—' if value is None else f'{value:.1%}'
+
+    def _show_evaluation(self):
+        evaluation = self._evaluation
+        self.eval_summary.setVisible(evaluation is not None)
+        score = None
+        if evaluation is not None:
+            s = evaluation.summary()
+            self.eval_summary.setText(
+                f"種別一致 {self._pct(s['intent_accuracy'])}（{s['intent_count']}件）   "
+                f"Recall@3 {self._pct(s['recall_at_3'])}   Precision@3 {self._pct(s['precision_at_3'])}"
+                f"（{s['retrieval_count']}件）   不要な検索 {s['unexpected_retrieval']}/{s['no_retrieval_count']}   "
+                f"失敗 {s['failed']}/{s['total']}")
+            if self._selected in self._answers:
+                score = evaluation.turns.get(self._turn_id(self._selected))
+        self.eval_detail.setVisible(score is not None)
+        if score is not None:
+            def records(ids):
+                if ids is None:
+                    return '未計測／未付与'
+                return '、'.join(f'{evaluation.record_titles[record_id]} [{record_id}]'
+                                if record_id in evaluation.record_titles else record_id for record_id in ids) or 'なし'
+            self.eval_detail.setPlainText(
+                f'正解レコード：{records(score.gold.relevant_record_ids)}\n'
+                f'検索上位3件：{records(score.ranked)}\n引用：{records(score.cited)}\n'
+                f'Recall@3 {self._pct(score.recall)} ／ Precision@3 {self._pct(score.precision)}'
+                + (f'\n{score.error}' if score.error else ''))
+        return score
 
     def _turn_id(self, key):
         return self.conversation.turns[key - 1].id
@@ -703,10 +684,18 @@ class ReplayPage(InterviewPage):
         available = self.job is None and not self.queue
         self.generate_all.setEnabled(available and bool(self._answers))
         self.temperature.setEnabled(available and bool(self._answers))
-        self._refresh_attempts(available)
+        self.run_eval.setEnabled(available and bool(self.gold))
+        self.eval_picker.setVisible(self.eval_picker.count() > 1)
+        self.eval_picker.setEnabled(available)
+        self._refresh_attempts(available and self._evaluation is None)
+        self.attempts.setVisible(self.attempts.count() > 0 and self._evaluation is None)
         self.history.set_inline_generate(True, available)
+        score = self._show_evaluation()
         proposal = self._answers.get(self._selected, ('', None, None))[1]
-        self.intent_badges.show_intents(proposal.intents if proposal else (), self.gold.get(self._selected))
+        predicted = score.predicted_intents if score else proposal.intents if proposal else ()
+        gold = (tuple(i.value for i in score.gold.intents) if score else
+                self.gold.get(self._selected) if self._evaluation is None else None)
+        self.intent_badges.show_intents(predicted, gold)
 
     def generate_row(self, key):
         if self.job is None and key in self._answers:
@@ -717,7 +706,11 @@ class ReplayPage(InterviewPage):
         if self.job is None and self._answers:
             self._begin(list(self._answers), batch=True)
 
-    def _begin(self, keys, *, batch):
+    def start_evaluation(self):
+        if self.job is None and self.gold:
+            self._begin([], batch=True, evaluate=True)
+
+    def _begin(self, keys, *, batch, evaluate=False):
         try:
             config = self.workspace.config()
             self._settings = config.settings()
@@ -728,10 +721,15 @@ class ReplayPage(InterviewPage):
                 llm_config = replace(llm_config, temperature=self.temperature.value())
             self._conditions = Conditions.capture(config, llm_config, records)
             self._model = self.model_factory(llm_config)
+            eval_batch = EvaluationBatch(self.workspace, self.conversation, records, self._conditions) if evaluate else None
+            if eval_batch:
+                keys = [key for key in self._answers if self._turn_id(key) in eval_batch.points]
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return
-        self._batch_id = uuid4().hex if batch else None
+        self.eval_picker.setCurrentIndex(0)
+        self._eval_batch = eval_batch
+        self._batch_id = eval_batch.id if eval_batch else uuid4().hex if batch else None
         self.batch_size = len(keys) if batch else 0
         self.batch_errors = 0
         self.queue = keys
@@ -747,7 +745,8 @@ class ReplayPage(InterviewPage):
         self.job.update.connect(self._update)
         self.job.outcome.connect(self._outcome)
         self.job.finished.connect(self._finished)
-        self.status.setText(f'一括生成中：{self.batch_size - len(self.queue)} / {self.batch_size}'
+        batch_label = '評価中' if self._eval_batch else '一括生成中'
+        self.status.setText(f'{batch_label}：{self.batch_size - len(self.queue)} / {self.batch_size}'
                             if self.batch_size else '回答案を生成中…')
         self._refresh_answer()
         self.job.start()
@@ -783,7 +782,16 @@ class ReplayPage(InterviewPage):
         if self.queue:
             self._next_job()
             return
-        if self.batch_size:
+        eval_batch, self._eval_batch = self._eval_batch, None
+        if eval_batch:
+            result = eval_batch.score(self._history)
+            try:
+                self._set_evaluations(self.eval_store.append(result), selected=result.id)
+                self._choose_evaluation()
+                self.status.setText(f'評価完了：{self.batch_size}件（失敗 {self.batch_errors}件）')
+            except (ValueError, OSError):
+                self.status.setText('評価履歴に保存できませんでした。')
+        elif self.batch_size:
             self.status.setText(f'一括生成完了：{self.batch_size}件（失敗 {self.batch_errors}件）')
         self._refresh_answer()
         self.busy_changed.emit()
@@ -869,16 +877,8 @@ class MainWindow(QMainWindow):
         self.review = QWidget()
         layout = QVBoxLayout(self.review)
         bar = QHBoxLayout()
-        self.review_mode = QComboBox()
-        self.review_mode.setAccessibleName('検証モード')
-        self.review_mode.addItems(['保存済み会話', '評価レポート'])
-        bar.addWidget(self.review_mode)
-        self.review_workspace = QWidget()
-        self.review_workspace.setLayout(self._workspace_bar())
-        bar.addWidget(self.review_workspace, 1)
+        bar.addLayout(self._workspace_bar(), 1)
         layout.addLayout(bar)
-        self.review_stack = QStackedWidget()
-        layout.addWidget(self.review_stack, 1)
         self.replay = ReplayPage(self.settings.llm_config, self.model_factory)
         self.replay.heading.hide()
         self.replay_sessions = QComboBox()
@@ -887,12 +887,7 @@ class MainWindow(QMainWindow):
         self.replay_open.clicked.connect(self._open_replay)
         self.replay.controls.insertWidget(0, self.replay_sessions, 1)
         self.replay.controls.insertWidget(1, self.replay_open)
-        self.evaluation = EvaluationPage()
-        self.evaluation.heading.hide()
-        self.review_stack.addWidget(self.replay)
-        self.review_stack.addWidget(self.evaluation)
-        self.review_mode.currentIndexChanged.connect(self.review_stack.setCurrentIndex)
-        self.review_mode.currentIndexChanged.connect(lambda index: self.review_workspace.setVisible(index == 0))
+        layout.addWidget(self.replay, 1)
         self.replay.busy_changed.connect(self._buttons)
         self.tabs.addTab(self.review, '会話リプレイ')
 

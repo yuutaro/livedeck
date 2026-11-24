@@ -11,6 +11,7 @@ class Checkpoint(Strict):
     session_id: str
     turn_id: str
     intents: list[Intent]
+    relevant_record_ids: list[str] | None = None  # [] means no ranked evidence expected.
 
 
 class Checkpoints(Strict):
@@ -18,7 +19,7 @@ class Checkpoints(Strict):
     checkpoints: list[Checkpoint]
 
 
-def gold_labels(workspace, conversation):
+def checkpoints_for(workspace, conversation):
     path = workspace.root / 'checkpoints.json'
     if not path.is_file():
         return {}
@@ -29,8 +30,13 @@ def gold_labels(workspace, conversation):
             continue
         if point.turn_id not in valid or point.turn_id in result or not point.intents:
             raise ValueError('チェックポイントの発言 ID または種別を確認してください。')
-        result[point.turn_id] = tuple(i.value for i in point.intents)
+        result[point.turn_id] = point
     return result
+
+
+def gold_labels(workspace, conversation):
+    return {key: tuple(i.value for i in point.intents)
+            for key, point in checkpoints_for(workspace, conversation).items()}
 
 
 def replay_turns(conversation):

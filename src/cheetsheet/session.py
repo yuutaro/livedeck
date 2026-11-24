@@ -1,26 +1,15 @@
 """Qt session orchestration; STT and LLM adapters can be replaced in tests."""
 
 import asyncio
-import re
-from contextlib import aclosing
 from dataclasses import dataclass
 from time import monotonic_ns
-from typing import NamedTuple
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from .audio import REPLAY_EOF_ID
 from .core import AnswerModel, AnswerPlanner, Cutoff, Interview, InterviewSettings, Search, Speaker, Utterance
-from .llm import LLMError
+from .generation import Timing, generate_answer
 from .stt_engine import FRAME_NS
-
-_SENTENCE = re.compile(r"[。！？!?]|[^\s]\n")
-
-
-class Timing(NamedTuple):
-    flush_ms: int
-    first_sentence_ms: int | None
-    completion_ms: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,41 +48,22 @@ class AnswerGeneration(QThread):
     async def _generate(self):
         self._loop = asyncio.get_running_loop()
         self._task = asyncio.current_task()
-        first_sentence = None
-        seen = False
-
-        def elapsed(now):
-            return (now - self.started_ns) // 1_000_000
-
         if self.isInterruptionRequested():
             return
-        async with asyncio.timeout(30), aclosing(self.interview.propose(
-            self.cutoff, self.settings, self.search, self.model
-        )) as proposals:
-            async for proposal in proposals:
-                seen = True
-                if not proposal.text.strip():
-                    self.update.emit(proposal)
-                    continue
-                self.has_answer = True
-                if first_sentence is None and _SENTENCE.search(proposal.text):
-                    first_sentence = elapsed(monotonic_ns())
-                self.update.emit(proposal)
-        if not seen:
-            raise LLMError("回答案が返りませんでした。")
-        self.outcome.emit(Timing(elapsed(self.flush_ns), first_sentence, elapsed(monotonic_ns())), "")
+
+        def update(proposal):
+            self.has_answer |= bool(proposal.text.strip())
+            self.update.emit(proposal)
+
+        timing, error = await generate_answer(self.interview, self.cutoff, self.settings, self.search,
+                                              self.model, self.started_ns, self.flush_ns, update)
+        self.outcome.emit(timing, error)
 
     def run(self):
         try:
             asyncio.run(self._generate())
         except asyncio.CancelledError:
             pass
-        except TimeoutError:
-            self.outcome.emit(None, "回答案の生成がタイムアウトしました。")
-        except LLMError as exc:
-            self.outcome.emit(None, str(exc))
-        except Exception:
-            self.outcome.emit(None, "回答案を生成できませんでした。設定と接続先を確認してください。")
         finally:
             self._task = self._loop = None
 

@@ -72,6 +72,7 @@ class Proposal:
     text: str = ""
     citations: tuple[Source, ...] = ()
     intents: tuple[str, ...] = ()
+    ranked_record_ids: tuple[str, ...] = ()
 
 
 class Search(Protocol):
@@ -87,6 +88,7 @@ class AnswerJob:
     request: AnswerRequest
     model: AnswerModel | None = None
     text: str = ""
+    ranked: tuple[Source, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,9 +138,15 @@ class Interview:
     async def propose(
         self, cutoff: Cutoff, settings: InterviewSettings, search: Search, model: AnswerModel | AnswerPlanner
     ) -> AsyncIterator[Proposal]:
-        plan = (await model.prepare(cutoff, settings, search) if isinstance(model, AnswerPlanner)
-                else AnswerPlan((AnswerJob(AnswerRequest(cutoff, settings, search.search(cutoff)), model),), ()))
-        proposal = Proposal(cutoff, intents=plan.intents)
+        if isinstance(model, AnswerPlanner):
+            plan = await model.prepare(cutoff, settings, search)
+        else:
+            ranked = search.search(cutoff)
+            plan = AnswerPlan((AnswerJob(AnswerRequest(cutoff, settings, ranked), model, ranked=ranked),), ())
+        # Compound turns concatenate per-route results in question order, deduplicating record IDs.
+        ranked_ids = tuple(dict.fromkeys(source.document_id for job in plan.jobs
+                                        for source in job.ranked if source.document_id))
+        proposal = Proposal(cutoff, intents=plan.intents, ranked_record_ids=ranked_ids)
         citations: dict[str, Source] = {}
         if plan.intents:
             yield proposal  # Show the classifier result before the answer arrives.
