@@ -1,8 +1,10 @@
 """The two-screen PySide6 desktop interface."""
 
+import json
 import os
 from subprocess import SubprocessError
 from pathlib import Path
+from statistics import median
 
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QCloseEvent, QPalette
@@ -13,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .audio import PlaybackStream, list_playback_streams, list_sources
-from .core import InterviewSettings, Speaker
+from .core import Cutoff, InterviewSettings, Proposal, Source, Speaker
 from .llm import LLMConfig, OpenAIAnswerModel
 from .search import DocumentIndex
 from .transcript_layout import Fragment
@@ -239,12 +241,12 @@ class SettingsPage(QWidget):
 
 
 class InterviewPage(QWidget):
-    def __init__(self):
+    def __init__(self, *, review=False):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 18)
         layout.setSpacing(12)
-        title = label("面接セッション")
+        title = label("回答の評価結果" if review else "面接セッション")
         title.setObjectName("headline")
         layout.addWidget(title)
         self.status = label()
@@ -263,6 +265,11 @@ class InterviewPage(QWidget):
         buttons.addStretch()
         buttons.addWidget(self.ask)
         layout.addLayout(buttons)
+        if review:
+            for widget in (self.start, self.end, self.test, self.ask):
+                widget.hide()
+        self.controls = QHBoxLayout()
+        layout.addLayout(self.controls)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         layout.addWidget(splitter, 1)
         splitter.setChildrenCollapsible(False)
@@ -286,14 +293,21 @@ class InterviewPage(QWidget):
             self.history_mode.addItem(title, mode)
         history_header.addWidget(self.history_mode)
         history_layout.addLayout(history_header)
-        self.history = TranscriptView()
+        self.history = TranscriptView(turn_numbers=review)
         self.history_mode.currentIndexChanged.connect(self._change_history_mode)
         history_layout.addWidget(self.history, 1)
         answer_layout = QVBoxLayout(answer)
         answer_layout.setContentsMargins(16, 14, 16, 14)
         answer_title = label("回答案")
         answer_title.setProperty("section", True)
-        answer_layout.addWidget(answer_title)
+        answer_header = QHBoxLayout()
+        answer_header.addWidget(answer_title)
+        answer_header.addStretch()
+        self.latest_button = QPushButton("最新に戻る")
+        self.latest_button.hide()
+        self.latest_button.clicked.connect(self.clear_answer_selection)
+        answer_header.addWidget(self.latest_button)
+        answer_layout.addLayout(answer_header)
         self.question = label()
         self.question.setProperty("muted", True)
         self.question.hide()
@@ -321,6 +335,58 @@ class InterviewPage(QWidget):
         self.timing.hide()
         answer_layout.addWidget(self.timing)
         self._citations = ()
+        self._answers = {}
+        self._selected = None
+        self._latest = ("", None, None)
+        self._latest_key = None
+        self.history.question_selected.connect(self.select_answer)
+
+    def clear_answer_selection(self):
+        self.select_answer(None)
+
+    def select_answer(self, key):
+        self._selected = key
+        self._refresh_answer()
+
+    def _refresh_answer(self):
+        self.history.set_answers(self._answers, self._selected)
+        self.latest_button.setVisible(self._selected is not None)
+        question, proposal, timing = self._answers.get(self._selected, self._latest)
+        self.show_question(question)
+        self.show_proposal(proposal)
+        if isinstance(timing, str):
+            self.timing.setText(timing)
+            self.timing.setVisible(bool(timing))
+        else:
+            self.show_timing(timing)
+
+    def live_question(self, question):
+        if not question:
+            self._answers.clear()
+            self._selected = None
+        self._latest = (question, None, None)
+        self._latest_key = None
+        if self._selected is None:
+            self._refresh_answer()
+
+    def live_proposal(self, proposal):
+        if proposal is None or not proposal.text.strip():
+            return
+        key = next(t.end_ns for t in reversed(proposal.cutoff.history) if t.speaker == Speaker.INTERVIEWER)
+        self._latest_key = key
+        self._latest = (proposal.cutoff.question, proposal, self._latest[2])
+        self._answers[key] = self._latest
+        if self._selected in (None, key):
+            self._refresh_answer()
+        else:
+            self.history.set_answers(self._answers, self._selected)
+
+    def live_timing(self, timing):
+        self._latest = (*self._latest[:2], timing)
+        if self._latest_key is not None:
+            self._answers[self._latest_key] = self._latest
+        if self._selected in (None, self._latest_key):
+            self._refresh_answer()
 
     def _change_history_mode(self, _index):
         mode = self.history_mode.currentData()
@@ -363,6 +429,104 @@ class InterviewPage(QWidget):
         self.timing.setText(f"区切りから：確定 {timing.flush_ms / 1000:.2f} 秒 ／ 一文 {first} ／ 完了 {timing.completion_ms / 1000:.2f} 秒")
 
 
+class EvaluationPage(InterviewPage):
+    def __init__(self):
+        super().__init__(review=True)
+        self.latest_button.setText("選択解除")
+        self.timing.setWordWrap(True)
+        self.timing.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.open_report = QPushButton("結果を開く")
+        self.open_report.clicked.connect(self._choose_report)
+        self.variant = QComboBox()
+        for name, title in (("baseline", "現行：回答案"), ("guidance", "比較：回答方針")):
+            self.variant.addItem(title, name)
+        self.variant.currentIndexChanged.connect(self._load_variant)
+        self.controls.addWidget(self.open_report)
+        self.controls.addWidget(self.variant)
+        self.controls.addStretch()
+        self._report = None
+        self._latest = ("", None, None)
+        self.status.setText("評価結果の JSON を開いてください。")
+        path = Path(__file__).resolve().parents[2] / "artifacts" / "interview-transcripts" / "answer-eval.json"
+        if path.is_file():
+            self.load_report(path)
+
+    def _choose_report(self):
+        path, _ = QFileDialog.getOpenFileName(self, "評価結果を開く", "", "JSON (*.json)")
+        if path:
+            self.load_report(Path(path))
+
+    def load_report(self, path):
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+            if report["version"] != 1:
+                raise ValueError("unknown version")
+            # Parse both variants before replacing the displayed report.
+            turns = tuple(Fragment(**t) for t in report["turns"])
+            if any(t.speaker not in (Speaker.INTERVIEWER, Speaker.USER) for t in turns):
+                raise ValueError("unknown speaker")
+            marked = {t.end_ns for t in turns if t.speaker == Speaker.INTERVIEWER}
+            if not all(case["end_ns"] in marked for case in report["cases"]):
+                raise ValueError("case does not refer to an interviewer turn")
+            variants = {self.variant.itemData(i): self._report_entries(report, self.variant.itemData(i))
+                        for i in range(self.variant.count())}
+        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            self.status.setText("評価結果を開けませんでした。")
+            return
+        self._report = (report["title"], variants)
+        self._selected = None
+        self.history.set_turns(turns)
+        self._load_variant()
+
+    @staticmethod
+    def _report_entries(report, variant):
+        answers = {}
+        passed = ungrounded = scored = found = expected = 0
+        usable_times = []
+        for case in report["cases"]:
+            key, question = case["end_ns"], case["question"]
+            result = case["outputs"][variant]
+            grade = result.get("grade")
+            elapsed = f"完了 {result['completion_ms'] / 1000:.2f} 秒"
+            expected += len(result["expected_sources"])
+            found += len(result["expected_sources"]) - len(result["missing_sources"])
+            if grade:
+                flags = (("relevant", "質問への適合"), ("coverage", "要点"),
+                         ("grounded", "根拠"), ("glanceable", "読みやすさ"))
+                scored += 1
+                passed += all(grade[k] for k, _ in flags)
+                ungrounded += not grade["grounded"]
+                first = result["first_unit_ms"]
+                usable_first = grade["first_usable"] and first is not None
+                if usable_first:
+                    usable_times.append(first)
+                first_label = f"{first / 1000:.2f} 秒" if usable_first else "—"
+                elapsed = f"最初の有用な要点 {first_label} ／ {elapsed}"
+                elapsed += "\n" + " ／ ".join(f"{label} {'○' if grade[k] else '×'}" for k, label in flags)
+                elapsed += f"\n{grade['reason']}"
+            if result["error"]:
+                elapsed += f"\n{result['error']}"
+            if result["missing_sources"]:
+                elapsed += "\n検索漏れ: " + ", ".join(result["missing_sources"])
+            proposal = Proposal(Cutoff(key, (), question), result["text"],
+                                tuple(Source(**s) for s in result["citations"]))
+            answers[key] = (question, proposal, elapsed)
+        search = f" ／ 根拠の取得 {found}/{expected}" if expected else ""
+        speed = f"（中央値 {median(usable_times) / 1000:.2f} 秒）" if usable_times else ""
+        return answers, (f"全項目合格 {passed}/{scored} ／ 根拠の問題 {ungrounded}/{scored} ／ 未採点 {len(answers)-scored}{search}"
+                         f"\n最初の要点が有用 {len(usable_times)}/{scored}{speed}")
+
+    def _load_variant(self, _index=None):
+        if self._report is None:
+            return
+        title, variants = self._report
+        self._answers, summary = variants[self.variant.currentData()]
+        self.status.setText(f"{title}\n{summary}")
+        if self._selected is None:
+            self._selected = next(iter(self._answers), None)
+        self._refresh_answer()
+
+
 class MainWindow(QMainWindow):
     def __init__(self, session, *, storage=None, sources=list_sources,
                  playback_streams=list_playback_streams, model_factory=OpenAIAnswerModel):
@@ -394,6 +558,8 @@ class MainWindow(QMainWindow):
         mode.setCurrentIndex(max(0, mode.findData(storage.value("ui/transcript_layout", "timeline"))))
         mode.currentIndexChanged.connect(lambda _: storage.setValue("ui/transcript_layout", mode.currentData()))
         self.tabs.addTab(self.interview, "面接")
+        self.evaluation = EvaluationPage()
+        self.tabs.addTab(self.evaluation, "評価結果")
         self.tabs.addTab(self.settings, "設定")
         view = self.interview
         view.start.clicked.connect(self._start)
@@ -403,9 +569,9 @@ class MainWindow(QMainWindow):
         session.status_changed.connect(self._show_status)
         session.capabilities_changed.connect(self._buttons)
         session.transcript_changed.connect(self._transcript)
-        session.question_changed.connect(view.show_question)
-        session.proposal_changed.connect(view.show_proposal)
-        session.timing_changed.connect(view.show_timing)
+        session.question_changed.connect(view.live_question)
+        session.proposal_changed.connect(view.live_proposal)
+        session.timing_changed.connect(view.live_timing)
         self._show_status(session.status)
         self._buttons()
 

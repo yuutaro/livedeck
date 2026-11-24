@@ -1,7 +1,7 @@
 """Switchable visual layouts for the same chronological transcript."""
 
 from bunkai import Bunkai
-from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QPainter, QPen, QTextBlockFormat, QTextCharFormat, QTextCursor,
     QTextLength, QTextTableFormat,
@@ -48,12 +48,18 @@ class TimelineLegend(QWidget):
 
 
 class TranscriptView(QTextEdit):
-    def __init__(self):
+    question_selected = Signal(object)
+
+    def __init__(self, *, turn_numbers=False):
         super().__init__()
+        self._turn_numbers = turn_numbers
         self.setObjectName("transcript")
         self.setReadOnly(True)
         self.setUndoRedoEnabled(False)
         self._turns = ()
+        self._answer_keys = frozenset()
+        self._selected_key = None
+        self._row_keys = []
         self._mode = LAYOUTS[0][0]
         self._splitter = Bunkai()
         self._markers = []
@@ -92,13 +98,41 @@ class TranscriptView(QTextEdit):
             for column in range(3):
                 cell = self._timeline_table.cellAt(target, column)
                 fmt = cell.format()
-                if active:
+                if self._row_keys[target] is not None and self._row_keys[target] == self._selected_key:
+                    fmt.setBackground(QColor('#343266'))
+                elif active:
                     fmt.setBackground(QColor('#262e38'))
                 else:
                     fmt.clearBackground()
                 cell.setFormat(fmt)
         self._hover_row = row
         self.viewport().update()
+
+    def set_answers(self, keys, selected):
+        keys = frozenset(keys)
+        if (keys, selected) != (self._answer_keys, self._selected_key):
+            self._answer_keys, self._selected_key = keys, selected
+            self._render()
+
+    def _activate(self, cursor):
+        row = cursor.block().userState()
+        table = cursor.currentTable()
+        if table is not None:
+            row = table.cellAt(cursor).row()
+        if 0 <= row < len(self._row_keys) and self._row_keys[row] is not None:
+            self.question_selected.emit(self._row_keys[row])
+            return True
+        return False
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and not self.textCursor().hasSelection():
+            self._activate(self.cursorForPosition(event.position().toPoint()))
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._activate(self.textCursor()):
+            return
+        super().keyPressEvent(event)
 
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
@@ -189,7 +223,18 @@ class TranscriptView(QTextEdit):
         cursor.select(QTextCursor.SelectionType.Document)
         cursor.removeSelectedText()
         cursor.setBlockFormat(QTextBlockFormat())
-        runs = display_runs(self._turns)
+        runs = []
+        for continuation, run in display_runs(self._turns):
+            group = []
+            for turn in run:
+                group.append(turn)
+                if turn.final and turn.speaker == Speaker.INTERVIEWER and turn.end_ns in self._answer_keys:
+                    runs.append((continuation, group))
+                    group, continuation = [], True
+            if group:
+                runs.append((continuation, group))
+        self._row_keys = [run[-1].end_ns if run[-1].final and run[-1].speaker == Speaker.INTERVIEWER
+                          and run[-1].end_ns in self._answer_keys else None for _, run in runs]
         if runs and self._mode in {"timeline", "log"}:
             table_format = QTextTableFormat()
             table_format.setBorder(0)
@@ -203,10 +248,13 @@ class TranscriptView(QTextEdit):
             table = cursor.insertTable(len(runs), 3, table_format)
         else:
             table = None
+        turn_number = 1
         for row, (continuation, run) in enumerate(runs):
             first = run[0]
             accent = _SPEAKER_COLORS[first.speaker]
-            role, time = _LABELS[first.speaker], elapsed(first.start_ns)
+            role = _LABELS[first.speaker]
+            time = f'#{turn_number:02d}' if self._turn_numbers else elapsed(first.start_ns)
+            turn_number += len(run)
             if timeline:
                 line = QTextBlockFormat()
                 line.setTopMargin(6 if row else 0)
@@ -233,7 +281,21 @@ class TranscriptView(QTextEdit):
                 body.insertText(time + "  ", _ink("#aab3bf", small=True))
                 body.insertText(role, _ink(accent, small=True, bold=True))
                 body.insertBlock(QTextBlockFormat())
+            start = body.block()
             self._body(body, run)
+            while start.isValid() and start.position() <= body.block().position():
+                start.setUserState(row)
+                start = start.next()
+            key = self._row_keys[row]
+            if table is not None and key is not None:
+                if key == self._selected_key:
+                    for column in range(3):
+                        cell = table.cellAt(row, column)
+                        fmt = cell.format()
+                        fmt.setBackground(QColor('#343266'))
+                        cell.setFormat(fmt)
+                if timeline:
+                    clock.insertText(' ↗', _ink(accent, small=True, bold=True))
         cursor.endEditBlock()
         self._sync_caret_timer()
         if timeline and table is not None:
