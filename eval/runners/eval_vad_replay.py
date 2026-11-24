@@ -12,10 +12,10 @@ import subprocess
 import tempfile
 import wave
 
-from eval_stt import normalize, distance
-from label_sentence_boundaries import read_eaf
+from .eval_stt import normalize, distance
+from tools.label_sentence_boundaries import read_eaf
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 WORD = re.compile('ごめん|ゴメン|御免')
 
 

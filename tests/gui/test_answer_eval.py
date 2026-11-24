@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 from cheetsheet.core import AnswerDelta, Cutoff, Proposal, Speaker, Utterance
 from cheetsheet.gui import EvaluationPage, InterviewPage
 from cheetsheet.transcript_layout import Fragment
-from tools.eval_answers import FLAGS, evaluate
+from eval.runners.eval_answers import FLAGS, evaluate
 
 
 class Model:

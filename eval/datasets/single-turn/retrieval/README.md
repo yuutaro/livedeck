@@ -5,7 +5,7 @@
 プロジェクトルートから実行：
 
 ```sh
-.venv/bin/python -m tools.eval_retrieval --output artifacts/retrieval-eval.json
+.venv/bin/python -m eval.runners.eval_retrieval --output artifacts/eval/retrieval.json
 ```
 
 実アプリの `DocumentIndex.load` と `search` を使う。毎回、全見出しが実際に1見出し1チャンクになったことを検証する（長文・空行を含む文書にも一般化した分割保証ではない）。生成・LLM採点・API接続は行わない。この評価でいう上位3件は**根拠候補**であり、3個の回答案やLLMが最終的に選んだ出典ではない。

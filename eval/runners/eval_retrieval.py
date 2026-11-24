@@ -69,7 +69,7 @@ def evaluate(directory, questions, k=3):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--dataset', type=Path, default=Path('eval/retrieval'))
+    parser.add_argument('--dataset', type=Path, default=Path('eval/datasets/single-turn/retrieval'))
     parser.add_argument('-k', type=int, default=3)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()

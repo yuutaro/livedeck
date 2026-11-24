@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 from cheetsheet.stt_engine import SAMPLE_RATE
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def normalize(text):

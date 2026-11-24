@@ -42,7 +42,7 @@ def test_capture_stalls_without_claiming_a_flush():
 
 
 def test_qprocess_streams_transcript_then_flushes_and_exits(qt_app):
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     code = ("from cheetsheet.stt_worker import run_worker; import sys; "
             "raise SystemExit(run_worker(lambda: lambda _pcm: '質問末尾', sys.stdin, sys.stdout))")
     client = LocalSTT(root, command=(sys.executable, "-c", code))

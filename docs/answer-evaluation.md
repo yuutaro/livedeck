@@ -11,7 +11,7 @@
 プロジェクトルートから、接続できる大学 API の環境で実行します。このコマンドは音声、個人の面接資料、STT ワーカーを使いません。
 
 ```sh
-.venv/bin/python -m tools.eval_answers \
+.venv/bin/python -m eval.runners.eval_answers \
   artifacts/interview-transcripts/interviewai-F1-ja.json \
   artifacts/interview-transcripts/answer-eval.json \
   --base-url http://127.0.0.1:8000/v1 \

@@ -35,7 +35,7 @@ def test_ingcrowd_replay_feeds_independent_tracks_and_flushes_eof(tmp_path, monk
         with wave.open(str(tmp_path / f'japanese-themed-dialogue01_individual_audio{i}.wav'), 'wb') as wav:
             wav.setparams((1, 2, 16000, 0, 'NONE', ''))
             wav.writeframes(pcm * 4000)
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     code = ('from cheetsheet.stt_worker import run_worker; import sys; '
             'raise SystemExit(run_worker(lambda: lambda pcm: str(pcm[1]), sys.stdin, sys.stdout))')
     stt = LocalSTT(root, command=(sys.executable, '-c', code))
