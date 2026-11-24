@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from shutil import copytree
 
-from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QPoint, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -134,11 +134,11 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
     for col in range(table.columns()):
         assert len({view.history.cursorRect(table.cellAt(row, col).firstCursorPosition()).x()
                     for row in range(table.rows())}) == 1
-    cursor = table.cellAt(2, 4).firstCursorPosition()
-    rect = view.history.cursorRect(cursor)
-    pos = next(QPoint(x, y) for y in range(rect.y(), rect.y() + rect.height() + 22)
-               for x in range(rect.x() - 10, view.history.viewport().width())
-               if view.history.anchorAt(QPoint(x, y)) == 'generate:3')
+    pos = view.history._generate_button_rect(2).center()
+    first = view.history.cursorRect(table.cellAt(2, 1).firstCursorPosition())
+    last = view.history.cursorRect(table.cellAt(2, 1).lastCursorPosition())
+    assert pos.y() == (first.top() + last.bottom()) // 2
+    assert view.history._generate_at(pos) == 3
     QTest.mouseClick(view.history.viewport(), Qt.MouseButton.LeftButton, pos=pos)
     job = view.job
     loop = QEventLoop()

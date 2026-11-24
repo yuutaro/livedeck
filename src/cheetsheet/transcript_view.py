@@ -1,7 +1,7 @@
 """Switchable visual layouts for the same chronological transcript."""
 
 from bunkai import Bunkai
-from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QPainter, QPen, QTextBlockFormat, QTextCharFormat, QTextCursor,
     QTextFrameFormat, QTextLength, QTextTableFormat,
@@ -135,15 +135,15 @@ class TranscriptView(QTextEdit):
             self._inline_generate, self._generate_enabled = enabled, available
             self._render()
 
-    def _actions(self, cursor, key, accent, *, generate_cursor=None):
+    def _actions(self, cursor, key, accent, *, painted_button=False):
         for intent in self._intent_marks.get(key, ()):
             name, color = INTENT_STYLE.get(intent, (intent, '#aab7ca'))
             fmt = _ink(color, small=True)
             fmt.setToolTip(name)
             cursor.insertText('● ', fmt)
         if self._inline_generate:
-            if generate_cursor is not None:
-                cursor = generate_cursor
+            if painted_button:
+                return
             fmt = _ink('#ffffff' if self._generate_enabled else '#aab3bf', small=True, bold=True)
             fmt.setBackground(QColor('#4b47b4' if self._generate_enabled else '#343d48'))
             if self._generate_enabled:
@@ -153,6 +153,27 @@ class TranscriptView(QTextEdit):
             cursor.insertText(' 生成 ', fmt)
         elif not self._intent_marks.get(key):
             cursor.insertText(' ↗', _ink(accent, small=True, bold=True))
+
+    def _generate_button_rect(self, row):
+        table = self._timeline_table
+        first = self.cursorRect(table.cellAt(row, 1).firstCursorPosition())
+        last = self.cursorRect(table.cellAt(row, 1).lastCursorPosition())
+        center = (first.top() + last.bottom()) // 2
+        x = self.cursorRect(table.cellAt(row, 4).firstCursorPosition()).x()
+        return QRect(x + 3, center - 10, 42, 21)
+
+    def _generate_at(self, point):
+        if not (self._inline_generate and self._generate_enabled):
+            return None
+        if self._timeline_table is not None:
+            cursor = self.cursorForPosition(point)
+            cell = self._timeline_table.cellAt(cursor)
+            if cell.isValid() and self._row_keys[cell.row()] is not None:
+                if self._generate_button_rect(cell.row()).contains(point):
+                    return self._row_keys[cell.row()]
+            return None
+        anchor = self.anchorAt(point)
+        return int(anchor.split(':', 1)[1]) if anchor.startswith('generate:') else None
 
     def _activate(self, cursor):
         row = cursor.block().userState()
@@ -168,9 +189,9 @@ class TranscriptView(QTextEdit):
         super().mouseReleaseEvent(event)
         if event.button() == Qt.MouseButton.LeftButton and not self.textCursor().hasSelection():
             pos = event.position().toPoint()
-            anchor = self.anchorAt(pos)
-            if self._inline_generate and self._generate_enabled and anchor.startswith('generate:'):
-                self.generate_requested.emit(int(anchor.split(':', 1)[1]))
+            key = self._generate_at(pos)
+            if key is not None:
+                self.generate_requested.emit(key)
             else:
                 self._activate(self.cursorForPosition(pos))
 
@@ -182,7 +203,7 @@ class TranscriptView(QTextEdit):
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
         if self._inline_generate:
-            action = self._generate_enabled and self.anchorAt(event.position().toPoint()).startswith('generate:')
+            action = self._generate_at(event.position().toPoint()) is not None
             self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if action else Qt.CursorShape.IBeamCursor)
         if self._hover_enabled and self._timeline_table is not None:
             cursor = self.cursorForPosition(event.position().toPoint())
@@ -250,6 +271,24 @@ class TranscriptView(QTextEdit):
                 painter.setPen(Qt.PenStyle.NoPen if filled else QPen(color, 1.4))
                 painter.setBrush(color if filled else QColor(self._row_color(index, index == self._hover_row)))
                 painter.drawEllipse(point, 4, 4)
+        if self._inline_generate and self._timeline_table is not None:
+            for row, key in enumerate(self._row_keys):
+                if key is None:
+                    continue
+                rect = self._generate_button_rect(row)
+                if rect.top() > self.viewport().height():
+                    break
+                if rect.bottom() >= 0:
+                    enabled = self._generate_enabled
+                    painter.setPen(QColor('#827cf2' if enabled else '#505d70'))
+                    painter.setBrush(QColor('#4b47b4' if enabled else '#343d48'))
+                    painter.drawRoundedRect(rect, 6, 6)
+                    painter.setPen(QColor('#ffffff' if enabled else '#aab3bf'))
+                    font = painter.font()
+                    font.setPointSize(9)
+                    font.setBold(True)
+                    painter.setFont(font)
+                    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, '生成')
         # Paint instead of inserting a glyph: no extra wrapping or copied text.
         if self._caret_visible:
             for anchor in self._interim_ends:
@@ -346,7 +385,7 @@ class TranscriptView(QTextEdit):
             if timeline:
                 self._style_timeline_row(table, row, borders=True)
                 if key is not None:
-                    self._actions(marks, key, accent, generate_cursor=button)
+                    self._actions(marks, key, accent, painted_button=self._inline_generate)
             elif key is not None:
                 if table is not None and key == self._selected_key:
                     for column in range(table.columns()):
