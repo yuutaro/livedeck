@@ -1,0 +1,291 @@
+{
+  "version": 1,
+  "id": "niihama-beverage",
+  "prompt": "このフォルダに入っている新浜飲料の一次面接用の資料を、LDCで使える引用レコードに変換して準備してください。",
+  "source_workspace": "examples/workspaces/niihama-beverage",
+  "deduplicated_paths": [
+    "ES.md"
+  ],
+  "expected_spans": [
+    {
+      "path": "プロフィール・自己紹介メモ.md",
+      "first_line": 5,
+      "last_line": 9,
+      "kind": "profile",
+      "mode": "fixed",
+      "label": "基本プロフィール・資格"
+    },
+    {
+      "path": "プロフィール・自己紹介メモ.md",
+      "first_line": 11,
+      "last_line": 13,
+      "kind": "self_intro",
+      "mode": "fixed",
+      "label": "自己紹介の方針"
+    },
+    {
+      "path": "プロフィール・自己紹介メモ.md",
+      "first_line": 15,
+      "last_line": 17,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "大学・経営学部を選んだ経緯"
+    },
+    {
+      "path": "アルバイト・課外活動の経験整理.md",
+      "first_line": 7,
+      "last_line": 9,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "アルバイトの概要と日々の品出し・売場作業"
+    },
+    {
+      "path": "アルバイト・課外活動の経験整理.md",
+      "first_line": 11,
+      "last_line": 13,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "無糖飲料の案内POP提案"
+    },
+    {
+      "path": "アルバイト・課外活動の経験整理.md",
+      "first_line": 15,
+      "last_line": 17,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "夕方の納品ラッシュ時の欠品・補充引き継ぎ改善"
+    },
+    {
+      "path": "アルバイト・課外活動の経験整理.md",
+      "first_line": 19,
+      "last_line": 21,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "ベテランパート担当者からの注意とメモ習慣の定着"
+    },
+    {
+      "path": "アルバイト・課外活動の経験整理.md",
+      "first_line": 25,
+      "last_line": 27,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "受付での待機列分離"
+    },
+    {
+      "path": "アルバイト・課外活動の経験整理.md",
+      "first_line": 29,
+      "last_line": 30,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "1年生向けA4・1枚チェックリスト作成と事前練習"
+    },
+    {
+      "path": "アルバイト・課外活動の経験整理.md",
+      "first_line": 34,
+      "last_line": 36,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "ZINEサークルでの相談遅れの失敗と5割共有への改善"
+    },
+    {
+      "path": "アルバイト・課外活動の経験整理.md",
+      "first_line": 38,
+      "last_line": 39,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "高校文化祭の飲食模擬店での裏方実務"
+    },
+    {
+      "path": "ゼミ・卒論メモ.md",
+      "first_line": 5,
+      "last_line": 6,
+      "kind": "research",
+      "mode": "searchable",
+      "label": "流通・消費者行動ゼミを選んだ理由"
+    },
+    {
+      "path": "ゼミ・卒論メモ.md",
+      "first_line": 8,
+      "last_line": 10,
+      "kind": "research",
+      "mode": "searchable",
+      "label": "生協購買での飲料選択アンケートと設問設計の見直し"
+    },
+    {
+      "path": "ゼミ・卒論メモ.md",
+      "first_line": 12,
+      "last_line": 14,
+      "kind": "research",
+      "mode": "searchable",
+      "label": "118件の集計結果と調査の限界の整理"
+    },
+    {
+      "path": "ゼミ・卒論メモ.md",
+      "first_line": 16,
+      "last_line": 17,
+      "kind": "research",
+      "mode": "searchable",
+      "label": "4年次の卒業論文の仮テーマ"
+    },
+    {
+      "path": "志望動機・自己分析メモ.md",
+      "first_line": 5,
+      "last_line": 8,
+      "kind": "motivation",
+      "mode": "fixed",
+      "label": "新浜飲料・営業販促職への志望動機"
+    },
+    {
+      "path": "志望動機・自己分析メモ.md",
+      "first_line": 10,
+      "last_line": 12,
+      "kind": "motivation",
+      "mode": "fixed",
+      "label": "新浜飲料の商品への印象"
+    },
+    {
+      "path": "志望動機・自己分析メモ.md",
+      "first_line": 14,
+      "last_line": 16,
+      "kind": "motivation",
+      "mode": "fixed",
+      "label": "営業現場の地道さ・体力面への理解"
+    },
+    {
+      "path": "志望動機・自己分析メモ.md",
+      "first_line": 18,
+      "last_line": 20,
+      "kind": "values",
+      "mode": "fixed",
+      "label": "仕事での判断軸と自分の強み"
+    },
+    {
+      "path": "志望動機・自己分析メモ.md",
+      "first_line": 22,
+      "last_line": 24,
+      "kind": "values",
+      "mode": "fixed",
+      "label": "自分の弱みと現在の対処法"
+    },
+    {
+      "path": "企業HP_会社概要・事業紹介.md",
+      "first_line": 3,
+      "last_line": 4,
+      "kind": "company",
+      "mode": "fixed",
+      "label": "企業理念と会社概要"
+    },
+    {
+      "path": "企業HP_会社概要・事業紹介.md",
+      "first_line": 6,
+      "last_line": 7,
+      "kind": "company",
+      "mode": "fixed",
+      "label": "主要ブランドと商品カテゴリー"
+    },
+    {
+      "path": "企業HP_会社概要・事業紹介.md",
+      "first_line": 9,
+      "last_line": 10,
+      "kind": "company",
+      "mode": "fixed",
+      "label": "販売チャネルの特徴と強み"
+    },
+    {
+      "path": "企業HP_会社概要・事業紹介.md",
+      "first_line": 12,
+      "last_line": 13,
+      "kind": "company",
+      "mode": "fixed",
+      "label": "中期経営計画「Niihama Value Up 2028」"
+    },
+    {
+      "path": "募集要項_営業販促職.md",
+      "first_line": 3,
+      "last_line": 4,
+      "kind": "job",
+      "mode": "fixed",
+      "label": "募集コースと初期配属・キャリアパス"
+    },
+    {
+      "path": "募集要項_営業販促職.md",
+      "first_line": 6,
+      "last_line": 7,
+      "kind": "job",
+      "mode": "fixed",
+      "label": "営業・販促職の業務内容"
+    },
+    {
+      "path": "募集要項_営業販促職.md",
+      "first_line": 9,
+      "last_line": 10,
+      "kind": "job",
+      "mode": "fixed",
+      "label": "応募資格・勤務条件・処遇"
+    },
+    {
+      "path": "募集要項_営業販促職.md",
+      "first_line": 12,
+      "last_line": 13,
+      "kind": "job",
+      "mode": "fixed",
+      "label": "社宅制度・教育研修体制"
+    },
+    {
+      "path": "説明会・企業研究メモ.md",
+      "first_line": 3,
+      "last_line": 4,
+      "kind": "company",
+      "mode": "fixed",
+      "label": "オンライン説明会・若手社員座談会で聞いた話"
+    },
+    {
+      "path": "説明会・企業研究メモ.md",
+      "first_line": 6,
+      "last_line": 7,
+      "kind": "motivation",
+      "mode": "fixed",
+      "label": "説明会の話とアルバイト現場が結びついた点"
+    },
+    {
+      "path": "説明会・企業研究メモ.md",
+      "first_line": 9,
+      "last_line": 10,
+      "kind": "company",
+      "mode": "fixed",
+      "label": "競合他社との比較メモ"
+    },
+    {
+      "path": "説明会・企業研究メモ.md",
+      "first_line": 12,
+      "last_line": 14,
+      "kind": "job",
+      "mode": "fixed",
+      "label": "面接の逆質問で確認したいこと"
+    },
+    {
+      "path": "勤務条件・選考状況メモ.md",
+      "first_line": 5,
+      "last_line": 7,
+      "kind": "constraints",
+      "mode": "fixed",
+      "label": "他社選考状況と第一志望の伝え方"
+    },
+    {
+      "path": "勤務条件・選考状況メモ.md",
+      "first_line": 9,
+      "last_line": 11,
+      "kind": "constraints",
+      "mode": "fixed",
+      "label": "全国転勤・地方配属・一人暮らしへの回答方針"
+    },
+    {
+      "path": "勤務条件・選考状況メモ.md",
+      "first_line": 13,
+      "last_line": 14,
+      "kind": "constraints",
+      "mode": "fixed",
+      "label": "普通自動車免許と運転経験について"
+    }
+  ]
+}

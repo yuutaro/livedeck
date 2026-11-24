@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "id": "aoba-demo",
+  "prompt": "このフォルダの面接資料をLDC用に変換して準備してください。",
+  "source_workspace": "examples/workspaces/aoba-demo",
+  "deduplicated_paths": [],
+  "expected_spans": [
+    {
+      "path": "会社資料.md",
+      "first_line": 1,
+      "last_line": 2,
+      "kind": "job",
+      "mode": "fixed",
+      "label": "青葉の求人"
+    },
+    {
+      "path": "実績.md",
+      "first_line": 1,
+      "last_line": 2,
+      "kind": "profile",
+      "mode": "fixed",
+      "label": "経歴の要約"
+    },
+    {
+      "path": "実績.md",
+      "first_line": 4,
+      "last_line": 5,
+      "kind": "experience",
+      "mode": "searchable",
+      "label": "学園祭受付"
+    }
+  ]
+}
