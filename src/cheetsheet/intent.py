@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from .core import AnswerJob, AnswerRequest, InterviewSettings
+from .core import AnswerJob, AnswerPlan, AnswerRequest, InterviewSettings
 from .llm import LLMError
 from .search import DocumentIndex
 
@@ -114,4 +114,5 @@ class IntentPlanner:
                      else ' 最大3項目、短い箇条書きか短文。')
             jobs.append(AnswerJob(AnswerRequest(sub, answer_settings, evidence),
                                   self.model_for_prompt(_GUIDE + route.instruction + style)))
-        return tuple(jobs)
+        return AnswerPlan(tuple(jobs), tuple(dict.fromkeys(p.intent.value for p in parts
+                                if not (p.intent == Intent.GREETING and actionable))))

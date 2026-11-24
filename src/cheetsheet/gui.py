@@ -5,6 +5,7 @@ import os
 from subprocess import SubprocessError
 from pathlib import Path
 from statistics import median
+from time import monotonic_ns
 
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QCloseEvent, QPalette
@@ -15,8 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from .audio import PlaybackStream, list_playback_streams, list_sources
-from .core import Cutoff, InterviewSettings, Proposal, Source, Speaker
+from .core import Cutoff, Interview, InterviewSettings, Proposal, Source, Speaker
 from .intent import IntentPlanner
+from .replay import cutoff_at, gold_labels, replay_turns
+from .session import AnswerGeneration
 from .llm import LLMConfig, OpenAIAnswerModel, classify_intent
 from .search import DocumentIndex
 from .transcript_layout import Fragment
@@ -130,6 +133,10 @@ class SettingsPage(QWidget):
         self.timeline_hover.setChecked(storage.value("ui/timeline_hover", True, type=bool))
         self.timeline_hover.toggled.connect(lambda enabled: storage.setValue("ui/timeline_hover", enabled))
         form.addRow("タイムライン", self.timeline_hover)
+        self.developer_mode = QCheckBox()
+        self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
+        self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
+        form.addRow('開発者モード', self.developer_mode)
         form.addRow("面接の設定", self.situation)
         form.addRow("回答方針", self.policy)
         form.addRow("応募先 ID", self.target)
@@ -255,13 +262,22 @@ class SettingsPage(QWidget):
                 DocumentIndex.load(map(Path, self._documents())), self.llm_config())
 
 
+_INTENT_NAMES = dict(greeting='挨拶', self_intro='自己紹介', experience='経験・経歴', motivation='志望動機',
+                     knowledge='口頭試問', values='価値観', reverse_question='逆質問', logistics='事務確認',
+                     no_action='応答不要', unknown='不明')
+
+
+def intent_names(intents):
+    return ' / '.join(_INTENT_NAMES.get(intent, intent) for intent in intents)
+
+
 class InterviewPage(QWidget):
-    def __init__(self, *, review=False):
+    def __init__(self, *, review=False, title_text=None):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 18)
         layout.setSpacing(12)
-        title = label("回答の評価結果" if review else "面接セッション")
+        title = label(title_text or ("回答の評価結果" if review else "面接セッション"))
         title.setObjectName("headline")
         layout.addWidget(title)
         self.status = label()
@@ -328,6 +344,10 @@ class InterviewPage(QWidget):
         self.question.hide()
         self.question.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         answer_layout.addWidget(self.question)
+        self.intent_label = label()
+        self.intent_label.setWordWrap(True)
+        self.intent_label.hide()
+        answer_layout.addWidget(self.intent_label)
         self.answer = text_view()
         self.answer.setObjectName("answer")
         answer_layout.addWidget(self.answer, 3)
@@ -385,7 +405,7 @@ class InterviewPage(QWidget):
             self._refresh_answer()
 
     def live_proposal(self, proposal):
-        if proposal is None or not proposal.text.strip():
+        if proposal is None or not (proposal.text.strip() or proposal.intents):
             return
         key = next(t.end_ns for t in reversed(proposal.cutoff.history) if t.speaker == Speaker.INTERVIEWER)
         self._latest_key = key
@@ -413,6 +433,9 @@ class InterviewPage(QWidget):
         self.question.setVisible(bool(text))
 
     def show_proposal(self, proposal):
+        intents = proposal.intents if proposal else ()
+        self.intent_label.setText(f'質問種別：{intent_names(intents)}' if intents else '')
+        self.intent_label.setVisible(bool(intents))
         self.answer.setPlainText(proposal.text.lstrip() if proposal else "")
         citations = proposal.citations if proposal else ()
         if citations != self._citations:
@@ -543,6 +566,91 @@ class EvaluationPage(InterviewPage):
         self._refresh_answer()
 
 
+class ReplayPage(InterviewPage):
+    def __init__(self, llm_config, model_factory):
+        super().__init__(review=True, title_text='会話リプレイ')
+        self.llm_config, self.model_factory = llm_config, model_factory
+        self.workspace = self.conversation = self.job = None
+        self.turns = ()
+        self.gold = {}
+        self.latest_button.setText('選択解除')
+        self.generate = QPushButton('選択した発言で生成')
+        self.generate.clicked.connect(self.generate_selected)
+        self.controls.addWidget(self.generate)
+        self.controls.addStretch()
+        self.generate.setEnabled(False)
+        self.status.setText('ワークスペースで保存済みの会話を選んでください。')
+
+    def load_conversation(self, workspace, conversation):
+        if self.job is not None:
+            raise ValueError('生成が終わってから別の会話を開いてください。')
+        gold = gold_labels(workspace, conversation)
+        self.workspace, self.conversation = workspace, conversation
+        self.turns = replay_turns(conversation)
+        self.gold = {i: gold[t.id] for i, t in enumerate(conversation.turns, 1) if t.id in gold}
+        self._answers = {i: (t.text, None, None) for i, t in enumerate(self.turns, 1)
+                         if t.speaker == Speaker.INTERVIEWER}
+        self.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in self.turns))
+        self.status.setText(conversation.info.name)
+        self.select_answer(next(iter(self._answers), None))
+
+    def _refresh_answer(self):
+        super()._refresh_answer()
+        if self._selected is None:
+            self.generate.setEnabled(False)
+            return
+        self.generate.setEnabled(self.job is None)
+        proposal = self._answers[self._selected][1]
+        predicted = proposal.intents if proposal else ()
+        expected = self.gold.get(self._selected)
+        lines = [f'判定：{intent_names(predicted) or "未判定"}',
+                 f'正解：{intent_names(expected) if expected else "ラベルなし"}']
+        if predicted and expected:
+            lines.append('一致' if set(predicted) == set(expected) else '不一致')
+        self.intent_label.setText('  ／  '.join(lines))
+        self.intent_label.show()
+
+    def generate_selected(self):
+        if self._selected is None or self.job is not None:
+            return
+        key = self._selected
+        try:
+            cutoff = cutoff_at(self.turns, key)
+            config = self.workspace.config()
+            search = self.workspace.load_index(config)
+            model = self.model_factory(self.llm_config())
+        except (ValueError, OSError) as exc:
+            self.status.setText(str(exc))
+            return
+        self._job_key = key
+        self._answers[key] = (cutoff.question, None, None)
+        self.job = AnswerGeneration(Interview(), cutoff, config.settings(), search, model, monotonic_ns(), self)
+        self.job.update.connect(self._update)
+        self.job.outcome.connect(self._outcome)
+        self.job.finished.connect(self._finished)
+        self.status.setText('回答案を生成中…')
+        self._refresh_answer()
+        self.job.start()
+
+    def _update(self, proposal):
+        self._answers[self._job_key] = (proposal.cutoff.question, proposal, None)
+        if self._selected == self._job_key:
+            self._refresh_answer()
+
+    def _outcome(self, timing, error):
+        question, proposal, _ = self._answers[self._job_key]
+        elapsed = (f'生成完了：{timing.completion_ms / 1000:.2f} 秒' if timing and not error else error)
+        self._answers[self._job_key] = (question, proposal, elapsed)
+        self.status.setText(error or ('生成完了' if self.job.has_answer else '応答不要'))
+        if self._selected == self._job_key:
+            self._refresh_answer()
+
+    def _finished(self):
+        job, self.job = self.job, None
+        job.deleteLater()
+        self._refresh_answer()
+
+
 class MainWindow(QMainWindow):
     def __init__(self, session, *, storage=None, sources=list_sources,
                  playback_streams=list_playback_streams, model_factory=routed_model, workspace_path=None):
@@ -579,6 +687,11 @@ class MainWindow(QMainWindow):
         self.workspace_page = WorkspacePage(self.settings, workspace_path)
         self.tabs.addTab(self.workspace_page, "ワークスペース")
         self.tabs.addTab(self.settings, "設定")
+        self.replay = ReplayPage(self.settings.llm_config, self.model_factory)
+        self.tabs.addTab(self.replay, '会話リプレイ')
+        self.workspace_page.conversations.replay_button.clicked.connect(self._open_replay)
+        self.settings.developer_mode.toggled.connect(self._developer_mode)
+        self._developer_mode(self.settings.developer_mode.isChecked())
         view = self.interview
         view.start.clicked.connect(self._start)
         view.end.clicked.connect(session.end)
@@ -592,6 +705,24 @@ class MainWindow(QMainWindow):
         session.timing_changed.connect(view.live_timing)
         self._show_status(session.status)
         self._buttons()
+
+    def _developer_mode(self, enabled):
+        self.tabs.setTabVisible(self.tabs.indexOf(self.replay), enabled)
+        self.workspace_page.conversations.replay_button.setVisible(enabled)
+
+    def _open_replay(self):
+        if not self.settings.developer_mode.isChecked():
+            return
+        view = self.workspace_page.conversations
+        session_id = view.choices.currentData()
+        if not session_id or view.store is None:
+            return
+        try:
+            self.replay.load_conversation(self.workspace_page.workspace, view.store.load(session_id))
+        except (ValueError, OSError) as exc:
+            view.info.setText(str(exc))
+            return
+        self.tabs.setCurrentWidget(self.replay)
 
     def _show_status(self, text):
         tone(self.interview.status, "severity", self.session.status_severity)
@@ -641,5 +772,8 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentWidget(self.workspace_page)
             event.ignore()
             return
+        if self.replay.job is not None:
+            self.replay.job.cancel()
+            self.replay.job.wait()
         self.session.close()
         super().closeEvent(event)

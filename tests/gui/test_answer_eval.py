@@ -2,12 +2,15 @@ import asyncio
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from cheetsheet.core import AnswerDelta, Cutoff, Proposal, Speaker, Utterance
-from cheetsheet.gui import EvaluationPage, InterviewPage
+from cheetsheet.conversations import ConversationStore
+from cheetsheet.gui import EvaluationPage, InterviewPage, ReplayPage
+from cheetsheet.intent import Intent, IntentPart, IntentPlanner
+from cheetsheet.workspace import Workspace
 from cheetsheet.transcript_layout import Fragment
 from eval.runners.eval_answers import FLAGS, evaluate
 
@@ -88,7 +91,8 @@ def test_live_history_not_overwritten_by_incoming_stream():
     turns = tuple(Utterance(Speaker.INTERVIEWER, n - 1, n, f'質問{n}') for n in (1, 2))
     view.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in turns))
     view.live_question('質問1')
-    view.live_proposal(Proposal(Cutoff(1, turns[:1], '質問1'), '最初の案'))
+    view.live_proposal(Proposal(Cutoff(1, turns[:1], '質問1'), '最初の案', intents=('experience',)))
+    assert '経験・経歴' in view.intent_label.text()
     view.select_answer(1)
     view.live_question('質問2')
     view.live_proposal(Proposal(Cutoff(2, turns, '質問2'), '次の案'))
@@ -97,6 +101,44 @@ def test_live_history_not_overwritten_by_incoming_stream():
     assert view.answer.toPlainText() == '次の案'
     view.live_question('')
     assert not view._answers and not view.answer.toPlainText()
+    assert view.intent_label.isHidden()
+    view.close()
+    view.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_replay_click_uses_prefix_and_compares_gold():
+    app = QApplication.instance() or QApplication([])
+    ws = Workspace(Path(__file__).resolve().parents[2] / 'examples/workspaces/aoba-demo')
+    saved = ConversationStore(ws.root).load('2026-01-15_01-00-00-intro')
+    model = Model('テスト')
+    classifier_input = []
+
+    async def classify(text, history):
+        classifier_input.append((text, history))
+        return [IntentPart(Intent.VALUES, 0, len(text))]  # Deliberate mismatch.
+
+    view = ReplayPage(lambda: None, lambda _: IntentPlanner(classify, lambda prompt: model))
+    view.load_conversation(ws, saved)
+    view.resize(1000, 720)
+    view.show()
+    app.processEvents()
+    click_timeline_record(view, 2)
+    assert view._selected == 3 and '正解：経験・経歴' in view.intent_label.text()
+    QTest.mouseClick(view.generate, Qt.MouseButton.LeftButton)
+    job = view.job
+    loop = QEventLoop()
+    job.finished.connect(loop.quit)
+    QTimer.singleShot(3000, loop.quit)
+    loop.exec()
+    if view.job is not None:
+        job.wait(1000)
+        app.processEvents()
+    assert view.job is None
+    assert [t.text for t in classifier_input[0][1]] == [t.text for t in saved.turns[:3]]
+    assert [t.text for t in model.requests[0].cutoff.history] == [t.text for t in saved.turns[:3]]
+    assert '判定：価値観' in view.intent_label.text() and '不一致' in view.intent_label.text()
+    assert 'テストAの提案' in view.answer.toPlainText()
     view.close()
     view.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

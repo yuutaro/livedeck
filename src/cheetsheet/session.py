@@ -30,18 +30,18 @@ class _Request:
     started_ns: int
 
 
-class _Generation(QThread):
+class AnswerGeneration(QThread):
     update = Signal(object)
     outcome = Signal(object, str)
 
-    def __init__(self, interview, cutoff, settings, search, model, request, parent):
+    def __init__(self, interview, cutoff, settings, search, model, started_ns, parent):
         super().__init__(parent)
         self.interview = interview
         self.cutoff = cutoff
         self.settings = settings
         self.search = search
         self.model = model
-        self.request = request
+        self.started_ns = started_ns
         self.flush_ns = monotonic_ns()
         self._loop = None
         self._task = None
@@ -63,7 +63,7 @@ class _Generation(QThread):
         seen = False
 
         def elapsed(now):
-            return (now - self.request.started_ns) // 1_000_000
+            return (now - self.started_ns) // 1_000_000
 
         if self.isInterruptionRequested():
             return
@@ -73,6 +73,7 @@ class _Generation(QThread):
             async for proposal in proposals:
                 seen = True
                 if not proposal.text.strip():
+                    self.update.emit(proposal)
                     continue
                 self.has_answer = True
                 if first_sentence is None and _SENTENCE.search(proposal.text):
@@ -270,7 +271,7 @@ class Session(QObject):
             self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
             return
         self.question_changed.emit(cutoff.question)
-        generation = _Generation(self.interview, cutoff, self._settings, self._search, self._model, pending, self)
+        generation = AnswerGeneration(self.interview, cutoff, self._settings, self._search, self._model, pending.started_ns, self)
         self._generation = generation
         generation.update.connect(self._proposal)
         generation.outcome.connect(self._outcome)

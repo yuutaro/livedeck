@@ -71,6 +71,7 @@ class Proposal:
     cutoff: Cutoff
     text: str = ""
     citations: tuple[Source, ...] = ()
+    intents: tuple[str, ...] = ()
 
 
 class Search(Protocol):
@@ -88,10 +89,16 @@ class AnswerJob:
     text: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class AnswerPlan:
+    jobs: tuple[AnswerJob, ...]
+    intents: tuple[str, ...]
+
+
 @runtime_checkable
 class AnswerPlanner(Protocol):
     async def prepare(self, cutoff: Cutoff, settings: InterviewSettings, search: Search
-                      ) -> tuple[AnswerJob, ...]: ...
+                      ) -> AnswerPlan: ...
 
 
 class Interview:
@@ -129,14 +136,13 @@ class Interview:
     async def propose(
         self, cutoff: Cutoff, settings: InterviewSettings, search: Search, model: AnswerModel | AnswerPlanner
     ) -> AsyncIterator[Proposal]:
-        jobs = (await model.prepare(cutoff, settings, search) if isinstance(model, AnswerPlanner)
-                else (AnswerJob(AnswerRequest(cutoff, settings, search.search(cutoff)), model),))
-        proposal = Proposal(cutoff)
+        plan = (await model.prepare(cutoff, settings, search) if isinstance(model, AnswerPlanner)
+                else AnswerPlan((AnswerJob(AnswerRequest(cutoff, settings, search.search(cutoff)), model),), ()))
+        proposal = Proposal(cutoff, intents=plan.intents)
         citations: dict[str, Source] = {}
-        if not jobs:
-            yield proposal  # Classified as not requiring a response.
-            return
-        for job in jobs:
+        if plan.intents:
+            yield proposal  # Show the classifier result before the answer arrives.
+        for job in plan.jobs:
             allowed = {source.id: source for source in job.request.evidence}
             prefix = "\n\n" if proposal.text.strip() else ""
             if job.model is None:
