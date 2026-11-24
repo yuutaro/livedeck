@@ -82,7 +82,7 @@ def _document_parts(path, text):
 
 class DocumentIndex:
     def __init__(self, sources: Iterable[Source] = ()) -> None:
-        self._entries = tuple((source, _terms(Path(source.path).stem + " " + source.text))
+        self._entries = tuple((source, _terms(' '.join((Path(source.path).stem, source.title, source.summary, source.text))))
                               for source in sources)
         counts = Counter(term for _, terms in self._entries for term in terms)
         self._idf = {term: 1 + math.log1p((len(self._entries) - n) / n)
@@ -123,14 +123,14 @@ class DocumentIndex:
 
     def for_route(self, cutoff, fixed, searchable, target_id):
         selected = tuple(source for source in self.sources
-                         if source.kind in fixed and self._in_scope(source, target_id))
+                         if source.kind in fixed and source.mode != 'searchable' and self._in_scope(source, target_id))
         if not searchable:
             return selected
         return selected + self.search(cutoff, 3, kinds=searchable, target_id=target_id,
-                                      use_history='knowledge' not in searchable)
+                                      use_history='knowledge' not in searchable, searchable_only=True)
 
     def search(self, cutoff: Cutoff, limit: int = 4, *, kinds=None, target_id='',
-               use_history=True) -> tuple[Source, ...]:
+               use_history=True, searchable_only=False) -> tuple[Source, ...]:
         if limit <= 0:
             return ()
         query = _terms(cutoff.question)
@@ -143,7 +143,8 @@ class DocumentIndex:
                 weights.setdefault(term, 0.65 * 0.82 ** age)
         scored = []
         for source, terms in self._entries:
-            if not self._in_scope(source, target_id) or (kinds is not None and source.kind not in kinds):
+            if (not self._in_scope(source, target_id) or (kinds is not None and source.kind not in kinds)
+                    or (searchable_only and source.mode == 'fixed')):
                 continue
             score = sum(weights[term] * self._idf[term]
                         for term in sorted(terms & weights.keys()))

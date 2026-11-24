@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "documents": {
+    "会社資料.md": "2c8e494e6a31efb55d406b48fbbdb866eee7a4caf2b009c99f80cb8df3c33a78",
+    "実績.md": "591c75d081aab41dc8136a667b376ccd5de228cb08fc579e7e0e3d6e35c069ae"
+  },
+  "records": [
+    {
+      "id": "r-23db9212e97443eb8b75",
+      "kind": "job",
+      "target_id": "aoba",
+      "title": "青葉の求人",
+      "summary": "",
+      "mode": "fixed",
+      "path": "会社資料.md",
+      "first_line": 1,
+      "last_line": 2,
+      "headings": [
+        "青葉の求人"
+      ],
+      "sha256": "2c8e494e6a31efb55d406b48fbbdb866eee7a4caf2b009c99f80cb8df3c33a78",
+      "text": "# 青葉の求人\n青葉オペレーションズは現場の運用改善を担当する人材を募集。",
+      "locked": false,
+      "generated_hash": "0245e1f2b25b7c711f404ecfa17e3e46a974cc73978042c7490962ceb62c5799"
+    },
+    {
+      "id": "r-8afb9b0ff2ef68443c22",
+      "kind": "profile",
+      "target_id": "",
+      "title": "経歴の要約",
+      "summary": "",
+      "mode": "fixed",
+      "path": "実績.md",
+      "first_line": 1,
+      "last_line": 2,
+      "headings": [
+        "経歴の要約"
+      ],
+      "sha256": "591c75d081aab41dc8136a667b376ccd5de228cb08fc579e7e0e3d6e35c069ae",
+      "text": "# 経歴の要約\n情報科学専攻の修士1年。",
+      "locked": false,
+      "generated_hash": "36387573187ce5f66d0334483c9e753ae29ce6a0442631a4b4ba9b2ec9a70315"
+    },
+    {
+      "id": "r-33e09cc17f911fdea96b",
+      "kind": "experience",
+      "target_id": "",
+      "title": "学園祭受付",
+      "summary": "",
+      "mode": "searchable",
+      "path": "実績.md",
+      "first_line": 4,
+      "last_line": 5,
+      "headings": [
+        "経歴の要約",
+        "学園祭受付"
+      ],
+      "sha256": "591c75d081aab41dc8136a667b376ccd5de228cb08fc579e7e0e3d6e35c069ae",
+      "text": "### 学園祭受付\n混雑調査をして事前登録の列を分けた。",
+      "locked": false,
+      "generated_hash": "2276320600311234359faec371227207bcea34ff01fc937535ddf9fd1fcf1bc3"
+    }
+  ]
+}

@@ -47,6 +47,10 @@ class Source:
     document_id: str = ""
     kind: str = "experience"
     target_id: str = ""
+    headings: tuple[str, ...] = ()
+    title: str = ""
+    summary: str = ""
+    mode: str = "auto"
 
 
 @dataclass(frozen=True, slots=True)

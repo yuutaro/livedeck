@@ -21,6 +21,7 @@ from .llm import LLMConfig, OpenAIAnswerModel, classify_intent
 from .search import DocumentIndex
 from .transcript_layout import Fragment
 from .transcript_view import LAYOUTS, TimelineLegend, TranscriptView
+from .workspace_view import WorkspacePage
 
 
 def routed_model(config):
@@ -231,7 +232,11 @@ class SettingsPage(QWidget):
         else:
             self.show_notice("設定をディスクに保存できませんでした。", "error")
 
-    def session_inputs(self):
+    def llm_config(self):
+        return LLMConfig(self.url.text().strip(), self.model.text().strip(), self.key.text().strip(),
+                         disable_qwen_thinking=self.thinking.isChecked())
+
+    def session_inputs(self, workspace=None):
         monitor, mic = self.monitor.currentData(), self.mic.currentData()
         if not monitor or not mic:
             raise ValueError("設定で相手の音声とマイクを選択してください。")
@@ -243,10 +248,11 @@ class SettingsPage(QWidget):
             if current is None:
                 raise ValueError("選んだアプリの音声が見つかりません。音声一覧を更新してください。")
             monitor = current
-        config = LLMConfig(self.url.text().strip(), self.model.text().strip(), self.key.text().strip(),
-                           disable_qwen_thinking=self.thinking.isChecked())
+        if workspace is not None:
+            config = workspace.config()
+            return monitor, mic, config.settings(), workspace.load_index(config), self.llm_config()
         return (monitor, mic, InterviewSettings(self.situation.text(), self.policy.text(), self.target.text().strip()),
-                DocumentIndex.load(map(Path, self._documents())), config)
+                DocumentIndex.load(map(Path, self._documents())), self.llm_config())
 
 
 class InterviewPage(QWidget):
@@ -416,7 +422,8 @@ class InterviewPage(QWidget):
             for widget in (self.sources_title, self.sources, self.excerpt):
                 widget.setVisible(bool(citations))
             for source in citations:
-                self.sources.addItem(f"{Path(source.path).name} · {source.first_line}–{source.last_line} 行")
+                path = ' › '.join((Path(source.path).name, *source.headings))
+                self.sources.addItem(f"{path} · {source.first_line}–{source.last_line} 行")
             if citations:
                 row_height = self.sources.sizeHintForRow(0)
                 self.sources.setFixedHeight(min(85, row_height * len(citations) + 14))
@@ -538,7 +545,7 @@ class EvaluationPage(InterviewPage):
 
 class MainWindow(QMainWindow):
     def __init__(self, session, *, storage=None, sources=list_sources,
-                 playback_streams=list_playback_streams, model_factory=routed_model):
+                 playback_streams=list_playback_streams, model_factory=routed_model, workspace_path=None):
         super().__init__()
         self.session = session
         self.model_factory = model_factory
@@ -569,6 +576,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.interview, "面接")
         self.evaluation = EvaluationPage()
         self.tabs.addTab(self.evaluation, "評価結果")
+        self.workspace_page = WorkspacePage(self.settings, workspace_path)
+        self.tabs.addTab(self.workspace_page, "ワークスペース")
         self.tabs.addTab(self.settings, "設定")
         view = self.interview
         view.start.clicked.connect(self._start)
@@ -595,6 +604,7 @@ class MainWindow(QMainWindow):
         self.interview.test.setEnabled(self.session.can_start)
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
+        self.workspace_page.setEnabled(not self.session.capture.running)
 
     def _start_test(self):
         paths = tuple(_INGCROWD / f"japanese-themed-dialogue01_individual_audio{i}.wav" for i in (1, 2))
@@ -602,7 +612,9 @@ class MainWindow(QMainWindow):
 
     def _start(self):
         try:
-            monitor, mic, settings, search, config = self.settings.session_inputs()
+            if self.workspace_page.job is not None:
+                raise ValueError('資料の準備が終わってから面接を開始してください。')
+            monitor, mic, settings, search, config = self.settings.session_inputs(self.workspace_page.workspace)
             self.session.start(monitor, mic, settings, search, self.model_factory(config),
                                auto_answer=self.settings.auto.isChecked())
         except (ValueError, OSError) as exc:
@@ -625,5 +637,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self, self.session.boot)
 
     def closeEvent(self, event: QCloseEvent):
+        if self.workspace_page.job is not None:
+            self.tabs.setCurrentWidget(self.workspace_page)
+            event.ignore()
+            return
         self.session.close()
         super().closeEvent(event)

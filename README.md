@@ -1,6 +1,6 @@
 # 面接チートシート
 
-日本語の面接を聞き取り、相手が質問を終えたときにボタンを1回押すと、実際の会話と事前資料に基づく回答案を表示するデスクトップアプリです。AI の案は会話履歴とは別に扱います。次の質問には本人が実際に話した内容だけが引き継がれます。発話の種類ごとに参照資料と回答方針を切り替えます。固定の自己紹介や会社別資料の登録方法は [発話意図ルーティング](docs/intent-routing-design.md#現在の設定方法と実装範囲) を参照してください。
+日本語の面接を聞き取り、相手が質問を終えたときにボタンを1回押すと、実際の会話と事前資料に基づく回答案を表示するデスクトップアプリです。AI の案は会話履歴とは別に扱います。次の質問には本人が実際に話した内容だけが引き継がれます。発話の種類ごとに参照資料と回答方針を切り替えます。面接前の資料準備・引用レコードの確認は [ワークスペースの使い方](docs/workspaces.md) を参照してください。意図ごとの処理は [発話意図ルーティング](docs/intent-routing-design.md) に記載しています。
 
 [コア機能要件](docs/core-requirements.md) · [周辺機能要件](docs/peripheral-requirements.md)
 
@@ -100,7 +100,7 @@ base=https://huggingface.co/datasets/IngCrowd/japanese-themed-dialogue/resolve/e
 for f in "$session.eaf" "${session}_individual_audio1.wav" "${session}_individual_audio2.wav"; do
   curl -fL "$base/$session/$f" -o "artifacts/ingcrowd/$f" || exit 1
 done
-.venv/bin/python tools/eval_stt.py artifacts/ingcrowd/japanese-themed-dialogue01.eaf \
+.venv/bin/python -m eval.runners.eval_stt artifacts/ingcrowd/japanese-themed-dialogue01.eaf \
   --limit 12 --json artifacts/stt-eval.json --max-p95-ms 1000
 ```
 
@@ -111,7 +111,7 @@ done
 既存環境では `uv pip install --python .venv-stt/bin/python -r stt/requirements.txt` で追加依存を入れて再起動してください。Silero VAD は STT ワーカー内で CPU 上で動作し、発話のない断片を除外します。文字列で特定の語を消す処理ではありません。
 
 ```sh
-.venv/bin/python tools/eval_vad_replay.py artifacts/ingcrowd/japanese-themed-dialogue01.eaf
+.venv/bin/python -m eval.runners.eval_vad_replay artifacts/ingcrowd/japanese-themed-dialogue01.eaf
 ```
 
 同一の話者別音声で従来の音量判定と Silero を比較し、両方の認識イベントを `artifacts/ingcrowd/kotoba-{rms,silero}-events.jsonl` に保存します。約11分の会話1本では「ごめん」のある確定区間が 13→1、注釈記号を含む正規化済み文字誤り率が 26.79%→24.35% でした。このコマンドはバッチ処理であり、リアルタイム遅延は測定しません。
@@ -125,7 +125,7 @@ done
 文字起こしや LLM に渡す会話は変えず、表示時だけ短い間の同一話者の区間をつなぎます。相づちの後に同じ発話が続く場合は、相づちを時系列に残したまま、次の行を発言の続きとして表示します。既存の句読点をもとにした文の分割には Bunkai を使い、語句や句読点は足しません。
 
 ```sh
-.venv/bin/python tools/eval_transcript_layout.py \
+.venv/bin/python -m eval.runners.eval_transcript_layout \
   artifacts/ingcrowd/japanese-themed-dialogue01.eaf \
   artifacts/ingcrowd/display-block-boundaries.reviewed.jsonl \
   --json artifacts/ingcrowd/transcript-layout-eval.json
