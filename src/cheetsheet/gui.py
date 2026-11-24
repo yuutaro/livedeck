@@ -12,7 +12,7 @@ from uuid import uuid4
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QPlainTextEdit, QPushButton,
     QScrollArea, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -820,21 +820,14 @@ class MainWindow(QMainWindow):
             mode.setCurrentIndex(max(0, mode.findData(storage.value("ui/transcript_layout", "timeline"))))
             mode.currentIndexChanged.connect(lambda _: storage.setValue("ui/transcript_layout", mode.currentData()))
         self.tabs.addTab(self.interview, "面接")
-        self.workspace_dialog = QDialog(self)
-        self.workspace_dialog.setWindowTitle('ワークスペース管理')
-        self.workspace_dialog.resize(850, 500)
         self.workspace_page = WorkspacePage(self.settings, workspace_path)
-        dialog_layout = QVBoxLayout(self.workspace_dialog)
-        dialog_layout.addWidget(self.workspace_page)
-        close_workspace = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        close_workspace.rejected.connect(self.workspace_dialog.reject)
-        dialog_layout.addWidget(close_workspace)
+        self.tabs.addTab(self.workspace_page, 'ワークスペース')
         self.workspace_labels, self.workspace_buttons = [], []
         self.interview.controls.addLayout(self._workspace_bar())
         self._build_review()
         self.tabs.addTab(self.settings, '設定')
         self.workspace_page.changed.connect(self._sync_workspace)
-        self.workspace_dialog.finished.connect(self._sync_workspace)
+        self.tabs.currentChanged.connect(self._workspace_tab_changed)
         self._sync_workspace()
         self.settings.developer_mode.toggled.connect(self._developer_mode)
         self._developer_mode(self.settings.developer_mode.isChecked())
@@ -857,7 +850,7 @@ class MainWindow(QMainWindow):
         summary = label()
         summary.setWordWrap(True)
         summary.setTextFormat(Qt.TextFormat.PlainText)
-        button = QPushButton('ワークスペース管理…')
+        button = QPushButton('ワークスペース管理')
         button.clicked.connect(self._open_workspace)
         bar.addWidget(summary, 1)
         bar.addWidget(button)
@@ -866,7 +859,11 @@ class MainWindow(QMainWindow):
         return bar
 
     def _open_workspace(self):
-        self.workspace_dialog.open()
+        self.tabs.setCurrentWidget(self.workspace_page)
+
+    def _workspace_tab_changed(self, index):
+        if self.tabs.widget(index) in (self.interview, self.review):
+            self._sync_workspace()
 
     def _build_review(self):
         self.review = QWidget()

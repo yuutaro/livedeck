@@ -87,19 +87,19 @@ def test_main_navigation_shares_workspace_and_keeps_reports_read_only(session, t
     try:
         tabs = window.tabs
         review = tabs.indexOf(window.review)
-        assert [tabs.tabText(i) for i in range(tabs.count())] == ['面接', '会話リプレイ', '設定']
+        assert [tabs.tabText(i) for i in range(tabs.count())] == ['面接', 'ワークスペース', '会話リプレイ', '設定']
         assert not tabs.isTabVisible(review)
+        assert tabs.isTabVisible(tabs.indexOf(window.workspace_page))
         assert all('資料準備済み' in widget.text() for widget in window.workspace_labels)
         window.workspace_buttons[0].click()
-        assert window.workspace_dialog.isVisible()
-        window.workspace_dialog.reject()
+        assert tabs.currentWidget() is window.workspace_page
 
         window.settings.developer_mode.setChecked(True)
         assert tabs.isTabVisible(review)
         tabs.setCurrentWidget(window.review)
         window.workspace_buttons[1].click()
-        assert window.workspace_dialog.isVisible()
-        window.workspace_dialog.reject()
+        assert tabs.currentWidget() is window.workspace_page
+        tabs.setCurrentWidget(window.review)
         window.replay_sessions.setCurrentIndex(window.replay_sessions.findData('2026-01-15_02-30-00-aoba2'))
         window.replay_open.click()
         assert window.replay.conversation.id == '2026-01-15_02-30-00-aoba2'
@@ -110,7 +110,7 @@ def test_main_navigation_shares_workspace_and_keeps_reports_read_only(session, t
         assert window.replay.conversation.id == '2026-01-15_02-30-00-aoba2'
         window.workspace_buttons[1].click()
         window.workspace_page.clear()
-        window.workspace_dialog.reject()
+        tabs.setCurrentWidget(window.review)
         assert window.replay.conversation is None and not window.replay_open.isEnabled()
         assert all(widget.text() == 'ワークスペース未選択' for widget in window.workspace_labels)
         window.settings.developer_mode.setChecked(False)
