@@ -71,11 +71,19 @@ def conversation_version(conversation):
     return digest([turn.model_dump(mode='json') for turn in conversation.turns])
 
 
+class ReplaySelection(Strict):
+    version: Literal[1] = 1
+    conversation_sha256: str
+    saved_at: datetime
+    attempts: dict[str, str]  # turn_id -> generation run ID
+
+
 class ReplayRunStore:
     def __init__(self, workspace, conversation):
         self.session_id = conversation.id
         self.session = workspace.root / 'sessions' / conversation.id
         self.root = self.session / 'runs'
+        self.replays = self.session / 'replays'
         self.version = conversation_version(conversation)
         self.valid_turns = {turn.id for turn in conversation.turns if turn.speaker == 'i'}
 
@@ -136,6 +144,55 @@ class ReplayRunStore:
                 row.sources()
                 results[row.turn_id] = row
         return info, results
+
+    def _selection_path(self, replay_id=None):
+        self._check_root()
+        if replay_id is not None and not _ID.fullmatch(replay_id):
+            raise ValueError('リプレイ ID が不正です。')
+        path = self.replays / ('working.json' if replay_id is None else f'{replay_id}.json')
+        if self.replays.is_symlink() or path.is_symlink():
+            raise ValueError('リプレイにシンボリックリンクは使用できません。')
+        return path
+
+    def list_replays(self):
+        self._selection_path()
+        if not self.replays.exists():
+            return ()
+        return tuple(sorted((p.stem for p in self.replays.glob('*.json')
+                             if _ID.fullmatch(p.stem) and p.is_file() and not p.is_symlink()), reverse=True))
+
+    def selection(self, replay_id=None):
+        path = self._selection_path(replay_id)
+        if replay_id is None and not path.exists():
+            return None
+        selection = ReplaySelection.model_validate_json(path.read_bytes())
+        if (selection.conversation_sha256 != self.version or
+                not selection.attempts.keys() <= self.valid_turns or
+                not all(_ID.fullmatch(run_id) for run_id in selection.attempts.values())):
+            raise ValueError('保存時と会話が異なるか、実行 ID が不正です。')
+        return selection
+
+    def resolve(self, attempts):
+        runs = {}
+        results = {}
+        for turn_id, run_id in attempts.items():
+            if run_id not in runs:
+                runs[run_id] = self.load(run_id)[1]
+            if turn_id not in runs[run_id]:
+                raise ValueError('リプレイが参照する生成結果がありません。')
+            results[turn_id] = runs[run_id][turn_id]
+        return results
+
+    def save_selection(self, attempts, *, snapshot=False):
+        self.resolve(attempts)
+        now = datetime.now(timezone.utc)
+        replay_id = f'{now:%Y%m%dT%H%M%S%fZ}-{uuid4().hex[:8]}' if snapshot else None
+        path = self._selection_path(replay_id)
+        if snapshot and path.exists():
+            raise FileExistsError(path)
+        self.replays.mkdir(exist_ok=True, mode=0o700)
+        atomic_json(path, ReplaySelection(conversation_sha256=self.version, saved_at=now, attempts=attempts))
+        return replay_id
 
     def save(self, run_id, row):
         info, results = self.load(run_id)

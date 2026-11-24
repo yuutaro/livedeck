@@ -112,7 +112,7 @@ def test_live_history_not_overwritten_by_incoming_stream():
 def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
     app = QApplication.instance() or QApplication([])
     example = Path(__file__).resolve().parents[2] / 'examples/workspaces/aoba-demo'
-    ws = Workspace(copytree(example, tmp_path / 'demo'))
+    ws = Workspace(copytree(example, tmp_path / 'demo', ignore=lambda _, names: {'runs', 'replays'} & set(names)))
     saved = ConversationStore(ws.root).load('2026-01-15_01-00-00-intro')
     model = Model('テスト')
     classifier_input = []
@@ -155,26 +155,57 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
     assert view.history._intent_marks[3] == ('values',)
     assert 'テストAの提案' in view.answer.toPlainText()
     single_run = view.run_id
+    def wait_for_generation():
+        for _ in range(3):
+            if view.job is None:
+                break
+            loop = QEventLoop()
+            view.job.finished.connect(loop.quit)
+            QTimer.singleShot(3000, loop.quit)
+            loop.exec()
+        assert view.job is None
+
     QTest.mouseClick(view.generate_all, Qt.MouseButton.LeftButton)
-    for _ in range(3):
-        if view.job is None:
-            break
-        loop = QEventLoop()
-        view.job.finished.connect(loop.quit)
-        QTimer.singleShot(3000, loop.quit)
-        loop.exec()
+    wait_for_generation()
     assert [len(history) for _, history in classifier_input] == [3, 1, 3, 5]
     assert '一括生成完了：3件（失敗 0件）' == view.status.text()
     batch_run = view.run_id
     assert single_run != batch_run
-    view.load_conversation(ws, saved)
-    assert view.run_id == batch_run
+    batch_snapshot, = view.run_store.list_replays()
+    original = view.run_store.selection(batch_snapshot).attempts
+    assert set(original.values()) == {batch_run}
+    view.generate_row(3)
+    wait_for_generation()
+    regenerated = view.run_id
+    turn_id = saved.turns[2].id
+    assert view._selection == original | {turn_id: regenerated}
     assert set(view.history._intent_marks) == {1, 3, 5}
-    view.runs.setCurrentIndex(view.runs.findData(single_run))
-    assert set(view.history._intent_marks) == {3}
-    view.select_answer(3)
+    assert view.attempts.count() == 3
+    assert len(classifier_input) == 5
+
+    view.attempts.setCurrentIndex(view.attempts.findData(single_run))
     assert 'テストAの提案' in view.answer.toPlainText()
-    assert len(classifier_input) == 4  # No API activity on restore.
+    assert set(view.history._intent_marks) == {1, 3, 5}
+    view.save_replay.click()
+    mixed_snapshot = view.replays.currentData()
+    assert view.run_store.selection(mixed_snapshot).attempts == original | {turn_id: single_run}
+    assert not view.attempts.isEnabled()
+
+    view.generate_row(3)  # Start from the saved view, without editing it.
+    wait_for_generation()
+    assert view.replays.currentData() is None
+    assert view._selection == original | {turn_id: view.run_id}
+    working = dict(view._selection)
+    view.load_conversation(ws, saved)
+    view.select_answer(3)
+    assert view._selection == working
+    view.replays.setCurrentIndex(view.replays.findData(batch_snapshot))
+    assert view._selection == original
+    assert 'テストBへの言及' in view.answer.toPlainText()
+    view.replays.setCurrentIndex(view.replays.findData(mixed_snapshot))
+    assert view._selection == original | {turn_id: single_run}
+    assert 'テストAの提案' in view.answer.toPlainText()
+    assert len(classifier_input) == 6  # No API activity on restore.
     assert (ws.root / 'checkpoints.json').read_bytes() == (example / 'checkpoints.json').read_bytes()
     relative = Path('sessions') / saved.id / 'conversation.jsonl'
     assert (ws.root / relative).read_bytes() == (example / relative).read_bytes()

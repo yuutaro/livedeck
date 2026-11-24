@@ -32,5 +32,16 @@ def test_runs_preserve_citations_and_distinguish_outcomes(tmp_path):
     with pytest.raises(ValueError, match='保存済み'):
         store.save(run_id, rows[0])
     changed = type(saved)(saved.id, saved.info, (turns[0].model_copy(update={'text': '変更'}), *turns[1:]))
+    snapshot = store.save_selection({'t0001': run_id, 't0002': run_id}, snapshot=True)
+    store.save_selection({'t0003': run_id})
+    assert store.list_replays() == (snapshot,)
+    assert store.resolve(store.selection(snapshot).attempts) == {key: results[key] for key in ('t0001', 't0002')}
+    assert store.selection().attempts == {'t0003': run_id}
+    incomplete_run = store.create(config, llm, Records(documents={}, records=[]), ['t0001'])
+    with pytest.raises(ValueError, match='参照する生成結果'):
+        store.save_selection({'t0001': incomplete_run})
+    assert store.selection().attempts == {'t0003': run_id}
     with pytest.raises(ValueError, match='会話が異なる'):
         ReplayRunStore(ws, changed).load(run_id)
+    with pytest.raises(ValueError, match='会話が異なる'):
+        ReplayRunStore(ws, changed).selection(snapshot)

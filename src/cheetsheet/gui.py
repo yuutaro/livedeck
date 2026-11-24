@@ -364,6 +364,7 @@ class InterviewPage(QWidget):
         self.latest_button.clicked.connect(self.clear_answer_selection)
         answer_header.addWidget(self.latest_button)
         answer_layout.addLayout(answer_header)
+        self.answer_header = answer_header
         self.question_card = QGroupBox()
         self.question_card.setObjectName('questionCard')
         question_layout = QVBoxLayout(self.question_card)
@@ -628,15 +629,26 @@ class ReplayPage(InterviewPage):
         self.controls.addWidget(self.generate_all)
         self.controls.addStretch()
         self.generate_all.setEnabled(False)
-        self.runs = QComboBox()
-        self.runs.setAccessibleName('保存済みの実行結果')
-        self.runs.setMinimumContentsLength(22)
-        self.runs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.runs.currentIndexChanged.connect(self._restore_run)
-        self.controls.insertWidget(0, label('実行結果'))
-        self.controls.insertWidget(1, self.runs, 1)
-        self.run_store = self.run_id = None
-        self._list_runs()
+        self.replays = QComboBox()
+        self.replays.setAccessibleName('リプレイ')
+        self.replays.setMinimumContentsLength(22)
+        self.replays.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.replays.currentIndexChanged.connect(self._restore_replay)
+        self.controls.insertWidget(0, self.replays, 1)
+        self.save_replay = QPushButton('リプレイを保存')
+        self.save_replay.clicked.connect(self._save_snapshot)
+        self.controls.insertWidget(1, self.save_replay)
+        self.attempts = QComboBox()
+        self.attempts.setAccessibleName('選択中の発言の試行履歴')
+        self.attempts.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.attempts.setMinimumContentsLength(12)
+        self.attempts.currentIndexChanged.connect(self._choose_attempt)
+        self.answer_header.insertWidget(2, self.attempts)
+        self.run_store = self.run_id = self.replay_id = None
+        self._selection = {}
+        self._catalog = {}
+        self._list_replays()
+        self._refresh_answer()
         self.history.set_inline_generate(True)
         self.history.generate_requested.connect(self.generate_row)
         self.status.setText('ワークスペースで保存済みの会話を選んでください。')
@@ -653,34 +665,38 @@ class ReplayPage(InterviewPage):
         self._clear_results()
         self.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in self.turns))
         self._selected = next(iter(self._answers), None)
-        self._list_runs(latest=True)
-        self._restore_run()
+        self._index_attempts()
+        self._list_replays()
+        self._restore_replay()
 
     def _clear_results(self):
         self._answers = {i: (t.text, None, None) for i, t in enumerate(self.turns, 1)
                          if t.speaker == Speaker.INTERVIEWER}
 
-    def _list_runs(self, *, latest=False):
-        self.runs.blockSignals(True)
+    def _index_attempts(self):
+        self._catalog = {}
+        for run_id in self.run_store.list_ids():
+            try:
+                self._catalog[run_id] = self.run_store.load(run_id)
+            except (ValueError, OSError, TypeError):
+                continue
+
+    def _list_replays(self, replay_id=None):
+        self.replays.blockSignals(True)
         try:
-            self.runs.clear()
-            self.runs.addItem('未生成', None)
-            for run_id in self.run_store.list_ids() if self.run_store else ():
+            self.replays.clear()
+            self.replays.addItem('作業中', None)
+            for saved_id in self.run_store.list_replays() if self.run_store else ():
                 try:
-                    info = self.run_store.info(run_id)
+                    saved = self.run_store.selection(saved_id)
                 except (ValueError, OSError):
                     continue
-                display = f'{info.started_at.astimezone():%Y-%m-%d %H:%M:%S} · {info.model}'
-                self.runs.addItem(display, run_id)
-                self.runs.setItemData(self.runs.count() - 1,
-                                      f'{run_id}\nプロンプト版: {info.prompt_sha256[:12]}\n資料版: {info.records_sha256[:12]}',
-                                      Qt.ItemDataRole.ToolTipRole)
-            index = 1 if latest and self.runs.count() > 1 else self.runs.findData(self.run_id)
-            self.runs.setCurrentIndex(max(0, index))
-        except (ValueError, OSError):
-            self.runs.setItemText(0, '実行結果一覧を読み込めません')
+                title = f'{saved.saved_at.astimezone():%Y-%m-%d %H:%M:%S} · {len(saved.attempts)}件'
+                self.replays.addItem(title, saved_id)
+                self.replays.setItemData(self.replays.count() - 1, saved_id, Qt.ItemDataRole.ToolTipRole)
+            self.replays.setCurrentIndex(max(0, self.replays.findData(replay_id)))
         finally:
-            self.runs.blockSignals(False)
+            self.replays.blockSignals(False)
 
     @staticmethod
     def _result_label(row):
@@ -689,32 +705,98 @@ class ReplayPage(InterviewPage):
         message = '応答不要' if row.status == 'no_action' else '生成完了'
         return f'{message}：{row.completion_ms / 1000:.2f} 秒' if row.completion_ms is not None else message
 
-    def _restore_run(self, _index=None):
+    def _show_attempt(self, key, row):
+        cutoff = cutoff_at(self.turns, key)
+        self._answers[key] = (cutoff.question, Proposal(cutoff, row.answer, row.sources(),
+                              tuple(i.value for i in row.predicted_intents)), self._result_label(row))
+
+    def _restore_replay(self, _index=None):
         if self.conversation is None or self.job is not None:
             return
-        self.run_id = self.runs.currentData()
+        self.replay_id = self.replays.currentData()
+        self._selection = {}
         self._clear_results()
         self.status.setText(self.conversation.info.name)
-        if self.run_id is not None:
-            try:
-                info, results = self.run_store.load(self.run_id)
-                for key in self._answers:
-                    row = results.get(self.conversation.turns[key - 1].id)
-                    if row is not None:
-                        cutoff = cutoff_at(self.turns, key)
-                        self._answers[key] = (cutoff.question, Proposal(cutoff, row.answer, row.sources(),
-                                              tuple(i.value for i in row.predicted_intents)), self._result_label(row))
-                self.status.setText(f'保存済み：{len(results)} / {len(info.turn_ids)}件 · {info.model}')
-            except (ValueError, OSError, TypeError):
-                self._clear_results()
-                self.status.setText('保存済みの実行結果を読み込めません。')
+        try:
+            saved = self.run_store.selection(self.replay_id)
+            # Existing generation history remains available even before a working view has been saved.
+            selection = saved.attempts if saved is not None else {
+                turn_id: run_id for run_id in sorted(self._catalog)
+                for turn_id in self._catalog[run_id][1]
+            }
+            results = self.run_store.resolve(selection)
+            for key in self._answers:
+                row = results.get(self.conversation.turns[key - 1].id)
+                if row is not None:
+                    self._show_attempt(key, row)
+            self._selection = dict(selection)
+        except (ValueError, OSError, TypeError):
+            self._clear_results()
+            self.status.setText('リプレイの表示状態を読み込めません。')
         self._refresh_answer()
+
+    def _save_snapshot(self):
+        try:
+            replay_id = self.run_store.save_selection(self._selection, snapshot=True)
+            self._list_replays(replay_id)
+            self._restore_replay()
+            self.status.setText('リプレイを保存しました。')
+        except (ValueError, OSError, TypeError):
+            self.status.setText('リプレイを保存できませんでした。')
+
+    def _choose_attempt(self, _index=None):
+        if self._selected not in self._answers or self.job is not None or self.replay_id is not None:
+            return
+        run_id = self.attempts.currentData()
+        turn_id = self.conversation.turns[self._selected - 1].id
+        if run_id is None or run_id == self._selection.get(turn_id):
+            return
+        selection = {**self._selection, turn_id: run_id}
+        try:
+            self.run_store.save_selection(selection)
+        except (ValueError, OSError, TypeError):
+            self.status.setText('表示状態を保存できませんでした。')
+        else:
+            self._selection = selection
+            self._show_attempt(self._selected, self._catalog[run_id][1][turn_id])
+        self._refresh_answer()
+
+    def _refresh_attempts(self, available):
+        if not available:
+            self.attempts.setEnabled(False)
+            return
+        self.attempts.blockSignals(True)
+        try:
+            self.attempts.clear()
+            if self._selected in self._answers:
+                turn_id = self.conversation.turns[self._selected - 1].id
+                selected = self._selection.get(turn_id)
+                self.attempts.addItem('未生成', None)
+                history = [run_id for run_id in sorted(self._catalog) if turn_id in self._catalog[run_id][1]]
+                for number, run_id in reversed(list(enumerate(history, 1))):
+                    if self.replay_id is not None and run_id != selected:
+                        continue
+                    info, _ = self._catalog[run_id]
+                    title = f'試行 {number} · {info.started_at.astimezone():%m/%d %H:%M:%S}'
+                    self.attempts.addItem(title, run_id)
+                    self.attempts.setItemData(self.attempts.count() - 1,
+                                              f'{info.model}\n{run_id}\nプロンプト版: {info.prompt_sha256[:12]}\n資料版: {info.records_sha256[:12]}',
+                                              Qt.ItemDataRole.ToolTipRole)
+                self.attempts.setCurrentIndex(max(0, self.attempts.findData(selected)))
+                if selected is not None:
+                    self.attempts.removeItem(0)
+            self.attempts.setVisible(self.attempts.count() > 0)
+            self.attempts.setEnabled(self.replay_id is None and self.attempts.count() > 1)
+        finally:
+            self.attempts.blockSignals(False)
 
     def _refresh_answer(self):
         super()._refresh_answer()
         available = self.job is None and not self.queue
         self.generate_all.setEnabled(available and bool(self._answers))
-        self.runs.setEnabled(available and self.runs.count() > 1)
+        self.replays.setEnabled(available and self.replays.count() > 1)
+        self.save_replay.setEnabled(available and self.replay_id is None and bool(self._selection))
+        self._refresh_attempts(available)
         self.history.set_inline_generate(True, available)
         proposal = self._answers.get(self._selected, ('', None, None))[1]
         self.intent_badges.show_intents(proposal.intents if proposal else (), self.gold.get(self._selected))
@@ -738,11 +820,12 @@ class ReplayPage(InterviewPage):
             self._model = self.model_factory(llm_config)
             self.run_id = self.run_store.create(config, llm_config, records,
                                                 [self.conversation.turns[k - 1].id for k in keys])
-            self._list_runs()
-            self._clear_results()
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return
+        self._pending_selection = {} if batch else dict(self._selection)
+        if batch:
+            self._clear_results()
         self.batch_size = len(keys) if batch else 0
         self.batch_errors = 0
         self.queue = keys
@@ -774,6 +857,7 @@ class ReplayPage(InterviewPage):
         try:
             row = RunResult.from_proposal(self.conversation.turns[self._job_key - 1].id, proposal, timing, error)
             self.run_store.save(self.run_id, row)
+            self._pending_selection[row.turn_id] = self.run_id
             elapsed = self._result_label(row)
         except (ValueError, OSError, TypeError):
             message = '実行結果を保存できませんでした。'
@@ -793,9 +877,22 @@ class ReplayPage(InterviewPage):
         if self.queue:
             self._next_job()
             return
-        if self.batch_size:
-            self.status.setText(f'一括生成完了：{self.batch_size}件（失敗 {self.batch_errors}件）')
-        self._refresh_answer()
+        message = (f'一括生成完了：{self.batch_size}件（失敗 {self.batch_errors}件）'
+                   if self.batch_size else self.status.text())
+        try:
+            if self._pending_selection:
+                self.run_store.save_selection(self._pending_selection)
+                if self.batch_size and len(self._pending_selection) == self.batch_size:
+                    self.run_store.save_selection(self._pending_selection, snapshot=True)
+        except (ValueError, OSError, TypeError):
+            message += ' ／ リプレイの表示状態を保存できませんでした。'
+        try:
+            self._catalog[self.run_id] = self.run_store.load(self.run_id)
+        except (ValueError, OSError, TypeError):
+            message += ' ／ 生成結果を読み込めませんでした。'
+        self._list_replays()
+        self._restore_replay()
+        self.status.setText(message)
 
 
 class MainWindow(QMainWindow):
