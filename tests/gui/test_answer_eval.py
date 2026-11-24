@@ -5,7 +5,6 @@ from shutil import copytree
 
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
 
 from cheetsheet.core import AnswerDelta, Cutoff, Proposal, Speaker, Utterance
 from cheetsheet.conversations import ConversationStore
@@ -66,15 +65,14 @@ def click_timeline_record(view, row):
                      pos=view.history.cursorRect(cursor).center())
 
 
-def test_report_gui(tmp_path):
-    app = QApplication.instance() or QApplication([])
+def test_report_gui(tmp_path, qt_app):
     path = tmp_path / 'r.json'
     path.write_text(json.dumps(report()), encoding='utf-8')
     view = EvaluationPage()
     view.resize(1000, 720)
     view.load_report(path)
     view.show()
-    app.processEvents()
+    qt_app.processEvents()
     assert 'baselineAの提案' in view.answer.toPlainText()
     click_timeline_record(view, 2)
     assert 'baselineBへの言及' in view.answer.toPlainText()
@@ -87,9 +85,11 @@ def test_report_gui(tmp_path):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_live_history_not_overwritten_by_incoming_stream():
-    app = QApplication.instance() or QApplication([])
+def test_live_history_not_overwritten_by_incoming_stream(qt_app):
     view = InterviewPage()
+    assert not view.intent_badges.isHidden()
+    assert not view.intent_badges.legend_card.isHidden()
+    assert [w.text() for w in view.intent_badges.dynamic] == ['未判定']
     turns = tuple(Utterance(Speaker.INTERVIEWER, n - 1, n, f'質問{n}') for n in (1, 2))
     view.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in turns))
     view.live_question('質問1')
@@ -103,14 +103,14 @@ def test_live_history_not_overwritten_by_incoming_stream():
     assert view.answer.toPlainText() == '次の案'
     view.live_question('')
     assert not view._answers and not view.answer.toPlainText()
-    assert view.intent_badges.isHidden()
+    assert not view.intent_badges.isHidden()
+    assert [w.text() for w in view.intent_badges.dynamic] == ['未判定']
     view.close()
     view.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
-    app = QApplication.instance() or QApplication([])
+def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     example = Path(__file__).resolve().parents[2] / 'examples/workspaces/aoba-demo'
     ws = Workspace(copytree(example, tmp_path / 'demo', ignore=lambda _, names: {'attempts.json', 'runs', 'replays'} & set(names)))
     saved = ConversationStore(ws.root).load('2026-01-15_01-00-00-intro')
@@ -126,7 +126,7 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
     view.load_conversation(ws, saved)
     view.resize(1000, 720)
     view.show()
-    app.processEvents()
+    qt_app.processEvents()
     click_timeline_record(view, 2)
     assert view._selected == 3 and '経験・経歴' in [w.text() for w in view.intent_badges.dynamic]
     table = view.history._timeline_table
@@ -147,7 +147,7 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
     loop.exec()
     if view.job is not None:
         job.wait(1000)
-        app.processEvents()
+        qt_app.processEvents()
     assert view.job is None
     assert [t.text for t in classifier_input[0][1]] == [t.text for t in saved.turns[:3]]
     assert [t.text for t in model.requests[0].cutoff.history] == [t.text for t in saved.turns[:3]]

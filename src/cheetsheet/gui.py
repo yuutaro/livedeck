@@ -9,12 +9,12 @@ from statistics import median
 from time import monotonic_ns
 from uuid import uuid4
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QPlainTextEdit, QPushButton,
-    QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .audio import PlaybackStream, list_playback_streams, list_sources
@@ -150,9 +150,6 @@ class SettingsPage(QWidget):
         form.addRow("モデル ID", self.model)
         form.addRow("API キー", self.key)
         form.addRow("", self.thinking)
-        self.situation = QLineEdit(storage.value("interview/situation", ""))
-        self.policy = QLineEdit(storage.value("interview/policy", ""))
-        self.target = QLineEdit(storage.value("interview/target_id", ""))
         self.auto = QCheckBox("相手の発話が約0.9秒止まったら回答案を生成する")
         self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
         form.addRow("自動生成", self.auto)
@@ -164,31 +161,16 @@ class SettingsPage(QWidget):
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
         form.addRow('開発者モード', self.developer_mode)
-        form.addRow("面接の設定", self.situation)
-        form.addRow("回答方針", self.policy)
-        form.addRow("応募先 ID", self.target)
-        self.docs = QListWidget()
-        self.docs.addItems(storage.value("interview/documents", [], type=list))
-        self.docs.setMinimumHeight(90)
-        layout.addWidget(label("参照資料（UTF-8 の .md / .txt）"))
-        layout.addWidget(self.docs, 1)
-        actions = QHBoxLayout()
-        layout.addLayout(actions)
-        for title, callback in [("ファイルを追加…", self.add_files), ("フォルダーを追加…", self.add_directory),
-                                ("選択項目を削除", self.remove_document)]:
-            button = QPushButton(title)
-            button.clicked.connect(callback)
-            actions.addWidget(button)
-        actions.addStretch()
         save = QPushButton("設定を保存")
         save.setProperty("primary", True)
         save.clicked.connect(self.save)
-        actions.addWidget(save)
+        layout.addWidget(save, alignment=Qt.AlignmentFlag.AlignRight)
         disclosure = label("回答生成時に、実際の会話と関連資料の抜粋を指定した API に送信します。音声はローカル処理です。")
         disclosure.setProperty("muted", True)
         layout.addWidget(disclosure)
         self.notice = label()
         layout.addWidget(self.notice)
+        layout.addStretch()
         self.refresh_sources()
 
     def refresh_sources(self):
@@ -224,27 +206,6 @@ class SettingsPage(QWidget):
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
 
-    def add_files(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "参照資料を選択", filter="テキスト資料 (*.md *.txt)")
-        self._add(paths)
-
-    def add_directory(self):
-        path = QFileDialog.getExistingDirectory(self, "参照資料フォルダーを選択")
-        if path:
-            self._add([path])
-
-    def remove_document(self):
-        for item in self.docs.selectedItems():
-            self.docs.takeItem(self.docs.row(item))
-
-    def _documents(self):
-        return [self.docs.item(index).text() for index in range(self.docs.count())]
-
-    def _add(self, paths):
-        for path in paths:
-            if path not in self._documents():
-                self.docs.addItem(path)
-
     def save(self):
         monitor = self.monitor.currentData()
         if isinstance(monitor, PlaybackStream):
@@ -254,9 +215,7 @@ class SettingsPage(QWidget):
         for key, value in {
             "audio/mic": self.mic.currentData(),
             "llm/url": self.url.text().strip(), "llm/model": self.model.text().strip(),
-            "llm/disable_thinking": self.thinking.isChecked(), "interview/documents": self._documents(),
-            "interview/target_id": self.target.text().strip(),
-            "interview/situation": self.situation.text(), "interview/policy": self.policy.text(),
+            "llm/disable_thinking": self.thinking.isChecked(),
             "interview/auto_answer": self.auto.isChecked(),
         }.items():
             self.storage.setValue(key, value)
@@ -285,8 +244,12 @@ class SettingsPage(QWidget):
         if workspace is not None:
             config = workspace.config()
             return monitor, mic, config.settings(), workspace.load_index(config), self.llm_config()
-        return (monitor, mic, InterviewSettings(self.situation.text(), self.policy.text(), self.target.text().strip()),
-                DocumentIndex.load(map(Path, self._documents())), self.llm_config())
+        # Retain previously saved non-workspace profiles without editing them here.
+        legacy = InterviewSettings(self.storage.value("interview/situation", ""),
+                                   self.storage.value("interview/policy", ""),
+                                   self.storage.value("interview/target_id", ""))
+        documents = self.storage.value("interview/documents", [], type=list)
+        return monitor, mic, legacy, DocumentIndex.load(map(Path, documents)), self.llm_config()
 
 
 class InterviewPage(QWidget):
@@ -295,9 +258,9 @@ class InterviewPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 18)
         layout.setSpacing(12)
-        title = label(title_text or ("回答の評価結果" if review else "面接セッション"))
-        title.setObjectName("headline")
-        layout.addWidget(title)
+        self.heading = label(title_text or ("回答の評価結果" if review else "面接セッション"))
+        self.heading.setObjectName("headline")
+        layout.addWidget(self.heading)
         self.status = label()
         self.status.setObjectName("status")
         layout.addWidget(self.status)
@@ -379,7 +342,7 @@ class InterviewPage(QWidget):
         question_layout.addWidget(self.question)
         self.question_card.hide()
         answer_layout.addWidget(self.question_card)
-        self.intent_badges = IntentBadges(comparison=compare_intents)
+        self.intent_badges = IntentBadges(comparison=compare_intents, show_legend=not review)
         self.compare_intents = compare_intents
         answer_layout.addWidget(self.intent_badges)
         answer_card = QGroupBox()
@@ -617,6 +580,8 @@ class EvaluationPage(InterviewPage):
 
 
 class ReplayPage(InterviewPage):
+    busy_changed = Signal()
+
     def __init__(self, llm_config, model_factory):
         super().__init__(review=True, title_text='会話リプレイ', compare_intents=True)
         self.llm_config, self.model_factory = llm_config, model_factory
@@ -650,7 +615,16 @@ class ReplayPage(InterviewPage):
         self._refresh_answer()
         self.history.set_inline_generate(True)
         self.history.generate_requested.connect(self.generate_row)
-        self.status.setText('ワークスペースで保存済みの会話を選んでください。')
+        self.clear_conversation()
+
+    def clear_conversation(self):
+        self.workspace = self.conversation = self.attempt_store = None
+        self.turns = ()
+        self.gold, self._history, self._chosen, self._answers = {}, {}, {}, {}
+        self._selected = None
+        self.history.set_turns(())
+        self.status.setText('保存済みの会話を選んでください。')
+        self._refresh_answer()
 
     def load_conversation(self, workspace, conversation):
         if self.job is not None:
@@ -762,6 +736,7 @@ class ReplayPage(InterviewPage):
         self.batch_errors = 0
         self.queue = keys
         self._next_job()
+        self.busy_changed.emit()
 
     def _next_job(self):
         key = self.queue.pop(0)
@@ -811,6 +786,7 @@ class ReplayPage(InterviewPage):
         if self.batch_size:
             self.status.setText(f'一括生成完了：{self.batch_size}件（失敗 {self.batch_errors}件）')
         self._refresh_answer()
+        self.busy_changed.emit()
 
 
 class MainWindow(QMainWindow):
@@ -844,14 +820,22 @@ class MainWindow(QMainWindow):
             mode.setCurrentIndex(max(0, mode.findData(storage.value("ui/transcript_layout", "timeline"))))
             mode.currentIndexChanged.connect(lambda _: storage.setValue("ui/transcript_layout", mode.currentData()))
         self.tabs.addTab(self.interview, "面接")
-        self.evaluation = EvaluationPage()
-        self.tabs.addTab(self.evaluation, "評価結果")
+        self.workspace_dialog = QDialog(self)
+        self.workspace_dialog.setWindowTitle('ワークスペース管理')
+        self.workspace_dialog.resize(850, 500)
         self.workspace_page = WorkspacePage(self.settings, workspace_path)
-        self.tabs.addTab(self.workspace_page, "ワークスペース")
-        self.tabs.addTab(self.settings, "設定")
-        self.replay = ReplayPage(self.settings.llm_config, self.model_factory)
-        self.tabs.addTab(self.replay, '会話リプレイ')
-        self.workspace_page.conversations.replay_button.clicked.connect(self._open_replay)
+        dialog_layout = QVBoxLayout(self.workspace_dialog)
+        dialog_layout.addWidget(self.workspace_page)
+        close_workspace = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close_workspace.rejected.connect(self.workspace_dialog.reject)
+        dialog_layout.addWidget(close_workspace)
+        self.workspace_labels, self.workspace_buttons = [], []
+        self.interview.controls.addLayout(self._workspace_bar())
+        self._build_review()
+        self.tabs.addTab(self.settings, '設定')
+        self.workspace_page.changed.connect(self._sync_workspace)
+        self.workspace_dialog.finished.connect(self._sync_workspace)
+        self._sync_workspace()
         self.settings.developer_mode.toggled.connect(self._developer_mode)
         self._developer_mode(self.settings.developer_mode.isChecked())
         view = self.interview
@@ -868,23 +852,111 @@ class MainWindow(QMainWindow):
         self._show_status(session.status)
         self._buttons()
 
+    def _workspace_bar(self):
+        bar = QHBoxLayout()
+        summary = label()
+        summary.setWordWrap(True)
+        summary.setTextFormat(Qt.TextFormat.PlainText)
+        button = QPushButton('ワークスペース管理…')
+        button.clicked.connect(self._open_workspace)
+        bar.addWidget(summary, 1)
+        bar.addWidget(button)
+        self.workspace_labels.append(summary)
+        self.workspace_buttons.append(button)
+        return bar
+
+    def _open_workspace(self):
+        self.workspace_dialog.open()
+
+    def _build_review(self):
+        self.review = QWidget()
+        layout = QVBoxLayout(self.review)
+        bar = QHBoxLayout()
+        self.review_mode = QComboBox()
+        self.review_mode.setAccessibleName('検証モード')
+        self.review_mode.addItems(['保存済み会話', '評価レポート'])
+        bar.addWidget(self.review_mode)
+        self.review_workspace = QWidget()
+        self.review_workspace.setLayout(self._workspace_bar())
+        bar.addWidget(self.review_workspace, 1)
+        layout.addLayout(bar)
+        self.review_stack = QStackedWidget()
+        layout.addWidget(self.review_stack, 1)
+        self.replay = ReplayPage(self.settings.llm_config, self.model_factory)
+        self.replay.heading.hide()
+        self.replay_sessions = QComboBox()
+        self.replay_sessions.setAccessibleName('保存済みの会話')
+        self.replay_open = QPushButton('会話を開く')
+        self.replay_open.clicked.connect(self._open_replay)
+        self.replay.controls.insertWidget(0, self.replay_sessions, 1)
+        self.replay.controls.insertWidget(1, self.replay_open)
+        self.evaluation = EvaluationPage()
+        self.evaluation.heading.hide()
+        self.review_stack.addWidget(self.replay)
+        self.review_stack.addWidget(self.evaluation)
+        self.review_mode.currentIndexChanged.connect(self.review_stack.setCurrentIndex)
+        self.review_mode.currentIndexChanged.connect(lambda index: self.review_workspace.setVisible(index == 0))
+        self.replay.busy_changed.connect(self._buttons)
+        self.tabs.addTab(self.review, '会話リプレイ')
+
+    def _sync_workspace(self, *_):
+        workspace = self.workspace_page.workspace
+        current = self.replay.workspace
+        if current is not None and (workspace is None or current.root != workspace.root):
+            self.replay.clear_conversation()
+        summary = 'ワークスペース未選択'
+        path = ''
+        if workspace is not None:
+            path = str(workspace.root)
+            try:
+                config = workspace.config()
+                try:
+                    if self.workspace_page.job is not None:
+                        state = '資料を準備中'
+                    else:
+                        workspace.load_index(config)
+                        state = '資料準備済み'
+                except (ValueError, OSError) as exc:
+                    state = str(exc)
+                summary = f'{config.name} · {state}'
+            except (ValueError, OSError):
+                summary = 'ワークスペースの設定を読み込めません。'
+        for widget in self.workspace_labels:
+            widget.setText(summary)
+            widget.setToolTip(path)
+        choices = self.replay_sessions
+        selected = choices.currentData() if current and workspace and current.root == workspace.root else None
+        choices.clear()
+        store = self.workspace_page.conversations.store
+        if store is not None:
+            try:
+                for session_id in store.list_ids():
+                    try:
+                        conversation = store.load(session_id)
+                    except (ValueError, OSError):
+                        continue
+                    choices.addItem(f'{conversation.info.name} · {session_id}', session_id)
+            except (ValueError, OSError) as exc:
+                self.replay.status.setText(str(exc))
+        choices.setCurrentIndex(max(0, choices.findData(selected)))
+        self._buttons()
+
     def _developer_mode(self, enabled):
-        self.tabs.setTabVisible(self.tabs.indexOf(self.replay), enabled)
-        self.workspace_page.conversations.replay_button.setVisible(enabled)
+        if not enabled and self.tabs.currentWidget() is self.review:
+            self.tabs.setCurrentWidget(self.settings)
+        self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
 
     def _open_replay(self):
         if not self.settings.developer_mode.isChecked():
             return
-        view = self.workspace_page.conversations
-        session_id = view.choices.currentData()
-        if not session_id or view.store is None:
+        session_id = self.replay_sessions.currentData()
+        store = self.workspace_page.conversations.store
+        if not session_id or store is None:
             return
         try:
-            self.replay.load_conversation(self.workspace_page.workspace, view.store.load(session_id))
+            self.replay.load_conversation(self.workspace_page.workspace, store.load(session_id))
         except (ValueError, OSError) as exc:
-            view.info.setText(str(exc))
-            return
-        self.tabs.setCurrentWidget(self.replay)
+            self.replay.status.setText(str(exc))
 
     def _show_status(self, text):
         tone(self.interview.status, "severity", self.session.status_severity)
@@ -897,7 +969,12 @@ class MainWindow(QMainWindow):
         self.interview.test.setEnabled(self.session.can_start)
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
-        self.workspace_page.setEnabled(not self.session.capture.running)
+        workspace_available = not self.session.capture.running and self.replay.job is None
+        self.workspace_page.setEnabled(workspace_available)
+        for button in self.workspace_buttons:
+            button.setEnabled(workspace_available)
+        self.replay_sessions.setEnabled(self.replay.job is None and self.replay_sessions.count() > 0)
+        self.replay_open.setEnabled(self.replay_sessions.isEnabled())
 
     def _start_test(self):
         paths = tuple(_INGCROWD / f"japanese-themed-dialogue01_individual_audio{i}.wav" for i in (1, 2))
@@ -931,7 +1008,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent):
         if self.workspace_page.job is not None:
-            self.tabs.setCurrentWidget(self.workspace_page)
+            self._open_workspace()
             event.ignore()
             return
         if self.replay.job is not None:

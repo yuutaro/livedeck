@@ -4,7 +4,6 @@ import wave
 
 from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
 
 from cheetsheet.audio import PulseCapture
 from cheetsheet.core import Speaker
@@ -27,8 +26,7 @@ def run_until(predicate):
     assert predicate()
 
 
-def test_ingcrowd_replay_feeds_independent_tracks_and_flushes_eof(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([])
+def test_ingcrowd_replay_feeds_independent_tracks_and_flushes_eof(tmp_path, monkeypatch, qt_app):
     import cheetsheet.gui as gui
     monkeypatch.setattr(gui, '_INGCROWD', tmp_path)
     for i, pcm in enumerate((b'\x00\x10', b'\x00\x20'), 1):
@@ -60,4 +58,4 @@ def test_ingcrowd_replay_feeds_independent_tracks_and_flushes_eof(tmp_path, monk
         assert '面接官' not in transcript and '自分' not in transcript
     finally:
         window.close()
-        app.processEvents()
+        qt_app.processEvents()

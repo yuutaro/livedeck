@@ -92,13 +92,14 @@ def _chips(flow, keys, *, muted=False):
 
 
 class IntentBadges(QWidget):
-    def __init__(self, *, comparison=False):
+    def __init__(self, *, comparison=False, show_legend=False):
         super().__init__()
         self.comparison = comparison
-        self.stack = QHBoxLayout(self) if comparison else QVBoxLayout(self)
+        self.show_legend = show_legend or comparison
+        self.stack = QHBoxLayout(self) if self.show_legend else QVBoxLayout(self)
         self.stack.setContentsMargins(0, 0, 0, 0)
         self.stack.setSpacing(6)
-        if comparison:
+        if self.show_legend:
             card, layout = _card()
             layout.addWidget(QLabel('種別一覧'))
             self.legend = ChipFlow()
@@ -145,16 +146,17 @@ class IntentBadges(QWidget):
             self.result.hide()
             self.result.deleteLater()
         self.dynamic = []
-        if self.comparison:
+        if self.show_legend:
             self.result, layout = _card()
             layout.addWidget(QLabel('判定'))
             row = QHBoxLayout()
             row.setSpacing(5)
             row.addStretch()
             self._side(row, predicted, '未判定', '判定')
-            row.addWidget(QLabel('/'), alignment=Qt.AlignmentFlag.AlignTop)
-            self._side(row, expected or (), 'なし', '正解')
-            if predicted and expected:
+            if self.comparison:
+                row.addWidget(QLabel('/'), alignment=Qt.AlignmentFlag.AlignTop)
+                self._side(row, expected or (), 'なし', '正解')
+            if self.comparison and predicted and expected:
                 same = set(predicted) == set(expected)
                 marker = QLabel('✓ 一致' if same else '! 不一致')
                 marker.setStyleSheet(f'color: {"#71ddc1" if same else "#fcb700"}; font-size: 11px;')
@@ -168,4 +170,4 @@ class IntentBadges(QWidget):
             self.stack.addWidget(self.result)
         else:
             self.result = None
-        self.setVisible(self.comparison or bool(predicted))
+        self.setVisible(self.show_legend or bool(predicted))

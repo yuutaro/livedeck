@@ -33,6 +33,8 @@ class PreparationJob(QThread):
 
 
 class WorkspacePage(QWidget):
+    changed = Signal()
+
     def __init__(self, settings, path=None):
         super().__init__()
         self.settings = settings
@@ -73,12 +75,14 @@ class WorkspacePage(QWidget):
         self.conversations.set_workspace(ws)
         if ws is None:
             self.name.setText('ワークスペース未選択')
+            self.changed.emit()
             return
         try:
             self.name.setText(f'{ws.config().name}\n{ws.root}')
         except (ValueError, OSError):
             self.name.setText(str(ws.root))
             self.notice.setText('workspace.json を読み込めません。')
+        self.changed.emit()
 
     def clear(self):
         self.select(None)
@@ -87,8 +91,7 @@ class WorkspacePage(QWidget):
         name, accepted = QInputDialog.getText(self, 'ワークスペースを作成', '表示名')
         if not accepted or not name.strip():
             return
-        config = WorkspaceConfig(name=name.strip(), target_id=self.settings.target.text().strip(),
-                                 situation=self.settings.situation.text(), answer_policy=self.settings.policy.text())
+        config = WorkspaceConfig(name=name.strip())
         try:
             self.select(Workspace.create(workspace_root() / uuid4().hex[:12], config))
             self.open_documents()
@@ -128,6 +131,7 @@ class WorkspacePage(QWidget):
         self.job = PreparationJob(self.workspace, backend, self)
         self.job.result.connect(self.notice.setText)
         self.job.finished.connect(self._finished)
+        self.changed.emit()
         self.job.start()
 
     def _finished(self):
@@ -135,3 +139,4 @@ class WorkspacePage(QWidget):
         job.deleteLater()
         for button in self.actions:
             button.setEnabled(True)
+        self.changed.emit()

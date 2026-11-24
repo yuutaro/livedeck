@@ -73,7 +73,9 @@ def run(args, stack):
     stt = LocalSTT(ROOT)
     capture = PulseCapture(stt.audio, stt.flush)
     session = Session(stt, capture)
-    window = MainWindow(session, storage=QSettings(str(directory / "settings.ini"), QSettings.Format.IniFormat))
+    storage = QSettings(str(directory / "settings.ini"), QSettings.Format.IniFormat)
+    storage.setValue('interview/documents', [str(directory / 'A.md'), str(directory / 'B.md')])
+    window = MainWindow(session, storage=storage)
     panel = window.interview
     settings = window.settings
     settings.monitor.setCurrentIndex(settings.monitor.findData(interview_sink + ".monitor"))
@@ -82,7 +84,6 @@ def run(args, stack):
     settings.model.setText(args.model)
     settings.thinking.setChecked(args.disable_qwen_thinking)
     settings.auto.setChecked(args.auto)
-    settings._add([str(directory / "A.md"), str(directory / "B.md")])
     timing = []
     session.timing_changed.connect(lambda value: timing.append(value) if value else None)
     click_time, first_visible = None, None

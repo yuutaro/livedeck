@@ -25,10 +25,6 @@ class ConversationView(QWidget):
             button = QPushButton(title)
             button.clicked.connect(callback)
             controls.addWidget(button)
-        self.replay_button = QPushButton('リプレイで開く')
-        self.replay_button.hide()
-        self.replay_button.setEnabled(False)
-        controls.addWidget(self.replay_button)
         self.info = QLabel()
         self.info.setTextFormat(Qt.TextFormat.PlainText)
         self.info.setWordWrap(True)
@@ -48,7 +44,6 @@ class ConversationView(QWidget):
         self.choices.clear()
         self.info.clear()
         self.preview.clear()
-        self.replay_button.setEnabled(False)
         try:
             for session_id in self.store.list_ids() if self.store else ():
                 self.choices.addItem(session_id, session_id)
@@ -62,7 +57,6 @@ class ConversationView(QWidget):
             self.show_selected()
 
     def show_selected(self, _index=None):
-        self.replay_button.setEnabled(False)
         session_id = self.choices.currentData()
         if self.store is None or not session_id:
             return
@@ -72,7 +66,6 @@ class ConversationView(QWidget):
             self.info.setText('セッションを読み込めません。session.json と conversation.jsonl を確認してください。')
             self.preview.clear()
             return
-        self.replay_button.setEnabled(True)
         self.info.setText(f'{saved.info.name} · {saved.info.started_at.astimezone():%Y-%m-%d %H:%M:%S %Z}')
         self.preview.setPlainText('\n\n'.join(f'{turn.id}　{"面接官" if turn.speaker == "i" else "本人"}\n{turn.text}'
                                              for turn in saved.turns))

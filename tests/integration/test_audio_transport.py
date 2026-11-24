@@ -3,15 +3,9 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEventLoop, QProcess, QTimer
-from PySide6.QtWidgets import QApplication
 
 from cheetsheet.audio import CaptureBarrier
 from cheetsheet.stt_client import LocalSTT
-
-
-@pytest.fixture(scope="module")
-def qt_app():
-    return QApplication.instance() or QApplication([])
 
 
 def test_capture_fences_both_tracks_and_keeps_late_samples():

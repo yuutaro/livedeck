@@ -4,7 +4,7 @@ from pathlib import Path
 from time import monotonic
 
 import pytest
-from PySide6.QtCore import QObject, QPoint, QSettings, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QSettings, Qt, Signal
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -67,8 +67,7 @@ def until(condition, timeout=3):
 
 
 @pytest.fixture
-def session():
-    app = QApplication.instance() or QApplication([])
+def session(qt_app):
     stt, capture = STT(), Capture()
     session = Session(stt, capture)
     try:
@@ -76,7 +75,50 @@ def session():
     finally:
         session.close()
         assert not stt.is_ready and not capture.running
-        app.processEvents()
+        qt_app.processEvents()
+
+
+def test_main_navigation_shares_workspace_and_keeps_reports_read_only(session, tmp_path):
+    session, _, _ = session
+    storage = QSettings(str(tmp_path / 'test.ini'), QSettings.Format.IniFormat)
+    demo = Path(__file__).resolve().parents[2] / 'examples/workspaces/aoba-demo'
+    window = MainWindow(session, storage=storage, sources=lambda: [], playback_streams=lambda: [], workspace_path=demo)
+    window.show()
+    try:
+        tabs = window.tabs
+        review = tabs.indexOf(window.review)
+        assert [tabs.tabText(i) for i in range(tabs.count())] == ['面接', '会話リプレイ', '設定']
+        assert not tabs.isTabVisible(review)
+        assert all('資料準備済み' in widget.text() for widget in window.workspace_labels)
+        window.workspace_buttons[0].click()
+        assert window.workspace_dialog.isVisible()
+        window.workspace_dialog.reject()
+
+        window.settings.developer_mode.setChecked(True)
+        assert tabs.isTabVisible(review)
+        tabs.setCurrentWidget(window.review)
+        window.workspace_buttons[1].click()
+        assert window.workspace_dialog.isVisible()
+        window.workspace_dialog.reject()
+        window.replay_sessions.setCurrentIndex(window.replay_sessions.findData('2026-01-15_02-30-00-aoba2'))
+        window.replay_open.click()
+        assert window.replay.conversation.id == '2026-01-15_02-30-00-aoba2'
+        window.review_mode.setCurrentIndex(1)
+        assert window.review_stack.currentWidget() is window.evaluation
+        assert window.evaluation.open_report.isVisible() and not window.replay_open.isVisible()
+        window.review_mode.setCurrentIndex(0)
+        assert window.replay.conversation.id == '2026-01-15_02-30-00-aoba2'
+        window.workspace_buttons[1].click()
+        window.workspace_page.clear()
+        window.workspace_dialog.reject()
+        assert window.replay.conversation is None and not window.replay_open.isEnabled()
+        assert all(widget.text() == 'ワークスペース未選択' for widget in window.workspace_labels)
+        window.settings.developer_mode.setChecked(False)
+        assert not tabs.isTabVisible(review) and tabs.currentWidget() is window.settings
+    finally:
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_session_waits_for_matching_flush_and_excludes_generated_answer(session):
@@ -168,6 +210,8 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
     storage.setValue('ui/transcript_layout', 'log')  # Legacy preference must not change either screen.
     profile = tmp_path / "実績.md"
     profile.write_text("# プロジェクトA\n研究用のUIを設計しました。\n\n# プロジェクトB\n新メンバー向けに演習と手順書を用意しました。\n")
+    storage.setValue('interview/documents', [str(profile)])  # Legacy profile still works without a workspace.
+    storage.setValue('interview/situation', '研究開発職の模擬面接')
     requests = []
 
     class Model:
@@ -197,8 +241,6 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
             window.settings.session_inputs()
         window.settings.monitor.setCurrentIndex(window.settings.monitor.findData("desk.monitor"))
         window.settings.mic.setCurrentIndex(1)
-        window.settings._add([str(profile)])
-        window.settings.situation.setText("研究開発職の模擬面接")
         window.settings.key.setText("never-persist-this-token")
         window.settings.save()
         assert "never-persist-this-token" not in (tmp_path / "test.ini").read_text()
@@ -267,3 +309,5 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert view.answer.toPlainText() == "" and view.sources.count() == 0
     finally:
         window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
