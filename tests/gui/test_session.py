@@ -206,7 +206,7 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         window.tabs.setCurrentWidget(view)
         QTest.mouseClick(view.start, Qt.MouseButton.LeftButton)
         assert view.ask.isEnabled()
-        assert view.sources.isHidden() and view.question.isHidden()
+        assert view.source_card.isHidden() and view.question.isHidden()
         stt.turn("i", 0, 90, "プロジェクトAで担当した研究用UIは", "interim")
         for mode in ('timeline', 'log', 'blocks'):
             view.history_mode.setCurrentIndex(view.history_mode.findData(mode))

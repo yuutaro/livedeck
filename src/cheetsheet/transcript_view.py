@@ -4,11 +4,12 @@ from bunkai import Bunkai
 from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QPainter, QPen, QTextBlockFormat, QTextCharFormat, QTextCursor,
-    QTextLength, QTextTableFormat,
+    QTextFrameFormat, QTextLength, QTextTableFormat,
 )
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QTextEdit, QWidget
 
 from .core import Speaker
+from .intent_badges import INTENT_STYLE
 from .transcript_layout import display_runs, sentence_offsets
 
 
@@ -17,6 +18,10 @@ _LABELS = {Speaker.INTERVIEWER: "面接官", Speaker.USER: "自分"}
 _SPEAKER_COLORS = {Speaker.INTERVIEWER: "#b4a8ff", Speaker.USER: "#71ddc1"}
 _RAIL_NEUTRAL = "#525f71"
 _INTERIM_COLOR = "#b1bac7"
+_TIMELINE_ROW = '#1b222c'
+_TIMELINE_HOVER = '#262e38'
+_TIMELINE_SELECTED = '#343266'
+_TIMELINE_BORDER = '#303a48'
 
 
 def elapsed(start_ns):
@@ -49,6 +54,7 @@ class TimelineLegend(QWidget):
 
 class TranscriptView(QTextEdit):
     question_selected = Signal(object)
+    generate_requested = Signal(object)
 
     def __init__(self, *, turn_numbers=False):
         super().__init__()
@@ -58,6 +64,9 @@ class TranscriptView(QTextEdit):
         self.setUndoRedoEnabled(False)
         self._turns = ()
         self._answer_keys = frozenset()
+        self._intent_marks = {}
+        self._inline_generate = False
+        self._generate_enabled = True
         self._selected_key = None
         self._row_keys = []
         self._mode = LAYOUTS[0][0]
@@ -95,24 +104,55 @@ class TranscriptView(QTextEdit):
         for target, active in ((self._hover_row, False), (row, True)):
             if target is None:
                 continue
-            for column in range(3):
-                cell = self._timeline_table.cellAt(target, column)
-                fmt = cell.format()
-                if self._row_keys[target] is not None and self._row_keys[target] == self._selected_key:
-                    fmt.setBackground(QColor('#343266'))
-                elif active:
-                    fmt.setBackground(QColor('#262e38'))
-                else:
-                    fmt.clearBackground()
-                cell.setFormat(fmt)
+            self._style_timeline_row(self._timeline_table, target, hovered=active)
         self._hover_row = row
         self.viewport().update()
 
-    def set_answers(self, keys, selected):
-        keys = frozenset(keys)
-        if (keys, selected) != (self._answer_keys, self._selected_key):
-            self._answer_keys, self._selected_key = keys, selected
+    def _row_color(self, row, hovered=False):
+        if self._row_keys[row] is not None and self._row_keys[row] == self._selected_key:
+            return _TIMELINE_SELECTED
+        return _TIMELINE_HOVER if hovered else _TIMELINE_ROW
+
+    def _style_timeline_row(self, table, row, *, hovered=False, borders=False):
+        for col in range(table.columns()):
+            cell = table.cellAt(row, col)
+            fmt = cell.format().toTableCellFormat()
+            fmt.setBackground(QColor(self._row_color(row, hovered)))
+            if borders and row < table.rows() - 1:
+                fmt.setBottomBorder(1)
+                fmt.setBottomBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+                fmt.setBottomBorderBrush(QColor(_TIMELINE_BORDER))
+            cell.setFormat(fmt)
+
+    def set_answers(self, keys, selected, marks=None):
+        keys, marks = frozenset(keys), marks or {}
+        if (keys, selected, marks) != (self._answer_keys, self._selected_key, self._intent_marks):
+            self._answer_keys, self._selected_key, self._intent_marks = keys, selected, marks
             self._render()
+
+    def set_inline_generate(self, enabled, available=True):
+        if (enabled, available) != (self._inline_generate, self._generate_enabled):
+            self._inline_generate, self._generate_enabled = enabled, available
+            self._render()
+
+    def _actions(self, cursor, key, accent, *, generate_cursor=None):
+        for intent in self._intent_marks.get(key, ()):
+            name, color = INTENT_STYLE.get(intent, (intent, '#aab7ca'))
+            fmt = _ink(color, small=True)
+            fmt.setToolTip(name)
+            cursor.insertText('● ', fmt)
+        if self._inline_generate:
+            if generate_cursor is not None:
+                cursor = generate_cursor
+            fmt = _ink('#ffffff' if self._generate_enabled else '#aab3bf', small=True, bold=True)
+            fmt.setBackground(QColor('#4b47b4' if self._generate_enabled else '#343d48'))
+            if self._generate_enabled:
+                fmt.setAnchor(True)
+                fmt.setAnchorHref(f'generate:{key}')
+                fmt.setToolTip('この発言で生成')
+            cursor.insertText(' 生成 ', fmt)
+        elif not self._intent_marks.get(key):
+            cursor.insertText(' ↗', _ink(accent, small=True, bold=True))
 
     def _activate(self, cursor):
         row = cursor.block().userState()
@@ -127,7 +167,12 @@ class TranscriptView(QTextEdit):
     def mouseReleaseEvent(self, event):
         super().mouseReleaseEvent(event)
         if event.button() == Qt.MouseButton.LeftButton and not self.textCursor().hasSelection():
-            self._activate(self.cursorForPosition(event.position().toPoint()))
+            pos = event.position().toPoint()
+            anchor = self.anchorAt(pos)
+            if self._inline_generate and self._generate_enabled and anchor.startswith('generate:'):
+                self.generate_requested.emit(int(anchor.split(':', 1)[1]))
+            else:
+                self._activate(self.cursorForPosition(pos))
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._activate(self.textCursor()):
@@ -136,6 +181,9 @@ class TranscriptView(QTextEdit):
 
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
+        if self._inline_generate:
+            action = self._generate_enabled and self.anchorAt(event.position().toPoint()).startswith('generate:')
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if action else Qt.CursorShape.IBeamCursor)
         if self._hover_enabled and self._timeline_table is not None:
             cursor = self.cursorForPosition(event.position().toPoint())
             cell = self._timeline_table.cellAt(cursor)
@@ -200,8 +248,7 @@ class TranscriptView(QTextEdit):
                 color = QColor(_SPEAKER_COLORS[speaker])
                 filled = speaker == Speaker.INTERVIEWER
                 painter.setPen(Qt.PenStyle.NoPen if filled else QPen(color, 1.4))
-                painter.setBrush(color if filled else QColor('#262e38') if index == self._hover_row
-                                 else self.palette().base())
+                painter.setBrush(color if filled else QColor(self._row_color(index, index == self._hover_row)))
                 painter.drawEllipse(point, 4, 4)
         # Paint instead of inserting a glyph: no extra wrapping or copied text.
         if self._caret_visible:
@@ -241,11 +288,14 @@ class TranscriptView(QTextEdit):
             table_format.setCellSpacing(0)
             table_format.setCellPadding(3)
             table_format.setWidth(QTextLength(QTextLength.Type.PercentageLength, 100))
-            widths = (22, None, 60) if timeline else (56, 54, None)
+            if timeline:
+                widths = (22, None, 68, 54) + ((52,) if self._inline_generate else ())
+            else:
+                widths = (56, 54, None)
             table_format.setColumnWidthConstraints([
                 QTextLength() if w is None else QTextLength(QTextLength.Type.FixedLength, w) for w in widths
             ])
-            table = cursor.insertTable(len(runs), 3, table_format)
+            table = cursor.insertTable(len(runs), len(widths), table_format)
         else:
             table = None
         turn_number = 1
@@ -257,16 +307,22 @@ class TranscriptView(QTextEdit):
             turn_number += len(run)
             if timeline:
                 line = QTextBlockFormat()
-                line.setTopMargin(6 if row else 0)
+                line.setTopMargin(4)
+                line.setBottomMargin(4)
+                line.setAlignment(Qt.AlignmentFlag.AlignLeft)
                 anchor = table.cellAt(row, 0).firstCursorPosition()
                 anchor.setBlockFormat(line)
                 self._markers.append((anchor, first.speaker))
                 body = table.cellAt(row, 1).firstCursorPosition()
                 body.setBlockFormat(line)
-                clock = table.cellAt(row, 2).firstCursorPosition()
-                line.setAlignment(Qt.AlignmentFlag.AlignRight)
+                marks = table.cellAt(row, 2).firstCursorPosition()
+                marks.setBlockFormat(line)
+                clock = table.cellAt(row, 3).firstCursorPosition()
                 clock.setBlockFormat(line)
                 clock.insertText(time, _ink("#aab3bf", small=True))
+                button = table.cellAt(row, 4).firstCursorPosition() if self._inline_generate else None
+                if button is not None:
+                    button.setBlockFormat(line)
             elif self._mode == "log":
                 table.cellAt(row, 0).firstCursorPosition().insertText(time, _ink("#aab3bf", small=True))
                 table.cellAt(row, 1).firstCursorPosition().insertText(role, _ink(accent, small=True, bold=True))
@@ -287,15 +343,18 @@ class TranscriptView(QTextEdit):
                 start.setUserState(row)
                 start = start.next()
             key = self._row_keys[row]
-            if table is not None and key is not None:
-                if key == self._selected_key:
-                    for column in range(3):
+            if timeline:
+                self._style_timeline_row(table, row, borders=True)
+                if key is not None:
+                    self._actions(marks, key, accent, generate_cursor=button)
+            elif key is not None:
+                if table is not None and key == self._selected_key:
+                    for column in range(table.columns()):
                         cell = table.cellAt(row, column)
                         fmt = cell.format()
-                        fmt.setBackground(QColor('#343266'))
+                        fmt.setBackground(QColor(_TIMELINE_SELECTED))
                         cell.setFormat(fmt)
-                if timeline:
-                    clock.insertText(' ↗', _ink(accent, small=True, bold=True))
+                self._actions(body, key, accent)
         cursor.endEditBlock()
         self._sync_caret_timer()
         if timeline and table is not None:

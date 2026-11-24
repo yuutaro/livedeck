@@ -2,7 +2,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -92,7 +92,7 @@ def test_live_history_not_overwritten_by_incoming_stream():
     view.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in turns))
     view.live_question('質問1')
     view.live_proposal(Proposal(Cutoff(1, turns[:1], '質問1'), '最初の案', intents=('experience',)))
-    assert '経験・経歴' in view.intent_label.text()
+    assert '経験・経歴' in [w.text() for w in view.intent_badges.dynamic]
     view.select_answer(1)
     view.live_question('質問2')
     view.live_proposal(Proposal(Cutoff(2, turns, '質問2'), '次の案'))
@@ -101,7 +101,7 @@ def test_live_history_not_overwritten_by_incoming_stream():
     assert view.answer.toPlainText() == '次の案'
     view.live_question('')
     assert not view._answers and not view.answer.toPlainText()
-    assert view.intent_label.isHidden()
+    assert view.intent_badges.isHidden()
     view.close()
     view.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -124,8 +124,18 @@ def test_replay_click_uses_prefix_and_compares_gold():
     view.show()
     app.processEvents()
     click_timeline_record(view, 2)
-    assert view._selected == 3 and '正解：経験・経歴' in view.intent_label.text()
-    QTest.mouseClick(view.generate, Qt.MouseButton.LeftButton)
+    assert view._selected == 3 and '経験・経歴' in [w.text() for w in view.intent_badges.dynamic]
+    table = view.history._timeline_table
+    assert table.columns() == 5
+    for col in range(table.columns()):
+        assert len({view.history.cursorRect(table.cellAt(row, col).firstCursorPosition()).x()
+                    for row in range(table.rows())}) == 1
+    cursor = table.cellAt(2, 4).firstCursorPosition()
+    rect = view.history.cursorRect(cursor)
+    pos = next(QPoint(x, y) for y in range(rect.y(), rect.y() + rect.height() + 22)
+               for x in range(rect.x() - 10, view.history.viewport().width())
+               if view.history.anchorAt(QPoint(x, y)) == 'generate:3')
+    QTest.mouseClick(view.history.viewport(), Qt.MouseButton.LeftButton, pos=pos)
     job = view.job
     loop = QEventLoop()
     job.finished.connect(loop.quit)
@@ -137,8 +147,19 @@ def test_replay_click_uses_prefix_and_compares_gold():
     assert view.job is None
     assert [t.text for t in classifier_input[0][1]] == [t.text for t in saved.turns[:3]]
     assert [t.text for t in model.requests[0].cutoff.history] == [t.text for t in saved.turns[:3]]
-    assert '判定：価値観' in view.intent_label.text() and '不一致' in view.intent_label.text()
+    assert {'価値観', '! 不一致'} <= {w.text() for w in view.intent_badges.dynamic}
+    assert view.history._intent_marks[3] == ('values',)
     assert 'テストAの提案' in view.answer.toPlainText()
+    QTest.mouseClick(view.generate_all, Qt.MouseButton.LeftButton)
+    for _ in range(3):
+        if view.job is None:
+            break
+        loop = QEventLoop()
+        view.job.finished.connect(loop.quit)
+        QTimer.singleShot(3000, loop.quit)
+        loop.exec()
+    assert [len(history) for _, history in classifier_input] == [3, 1, 3, 5]
+    assert '一括生成完了：3件（失敗 0件）' == view.status.text()
     view.close()
     view.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

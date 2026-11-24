@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from .audio import PlaybackStream, list_playback_streams, list_sources
 from .core import Cutoff, Interview, InterviewSettings, Proposal, Source, Speaker
 from .intent import IntentPlanner
+from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
 from .session import AnswerGeneration
 from .llm import LLMConfig, OpenAIAnswerModel, classify_intent
@@ -62,7 +63,15 @@ QGroupBox { background: #191e24; border: 1px solid #343d48; border-radius: 10px;
 QSplitter::handle { background: #1d232a; }
 QSplitter::handle:hover { background: #424d5b; }
 QPlainTextEdit, QTextEdit#transcript { background: #191e24; border: 0; selection-background-color: #403d91; selection-color: white; }
-QPlainTextEdit#answer { color: white; font-size: 20px; }
+QGroupBox#answerPanel { background: #151a21; border: 1px solid #424d62; }
+QGroupBox#conversationPanel { background: #171c24; border: 1px solid #424d62; }
+QGroupBox#conversationPanel QTextEdit#transcript {
+    background: #191f28; border: 1px solid #343f50; border-radius: 7px; padding: 3px;
+}
+QFrame#intentCard, QGroupBox#answerCard, QGroupBox#sourceCard {
+    background: #1d242e; border: 1px solid #3b4658; border-radius: 8px;
+}
+QPlainTextEdit#answer { background: #1d242e; color: white; font-size: 20px; }
 QPlainTextEdit#excerpt { background: #1d232a; border-radius: 6px; color: #c5ccd6; font-size: 13px; }
 QLabel#timing { font-size: 12px; }
 QScrollBar:vertical { background: transparent; width: 9px; margin: 0; }
@@ -262,17 +271,8 @@ class SettingsPage(QWidget):
                 DocumentIndex.load(map(Path, self._documents())), self.llm_config())
 
 
-_INTENT_NAMES = dict(greeting='挨拶', self_intro='自己紹介', experience='経験・経歴', motivation='志望動機',
-                     knowledge='口頭試問', values='価値観', reverse_question='逆質問', logistics='事務確認',
-                     no_action='応答不要', unknown='不明')
-
-
-def intent_names(intents):
-    return ' / '.join(_INTENT_NAMES.get(intent, intent) for intent in intents)
-
-
 class InterviewPage(QWidget):
-    def __init__(self, *, review=False, title_text=None):
+    def __init__(self, *, review=False, title_text=None, compare_intents=False):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 18)
@@ -309,6 +309,7 @@ class InterviewPage(QWidget):
         splitter.addWidget(conversation)
         splitter.addWidget(answer)
         splitter.setSizes([440, 540])
+        conversation.setObjectName('conversationPanel')
         history_layout = QVBoxLayout(conversation)
         history_layout.setContentsMargins(16, 14, 16, 14)
         history_title = label("会話")
@@ -327,8 +328,10 @@ class InterviewPage(QWidget):
         self.history = TranscriptView(turn_numbers=review)
         self.history_mode.currentIndexChanged.connect(self._change_history_mode)
         history_layout.addWidget(self.history, 1)
+        answer.setObjectName('answerPanel')
         answer_layout = QVBoxLayout(answer)
-        answer_layout.setContentsMargins(16, 14, 16, 14)
+        answer_layout.setContentsMargins(12, 12, 12, 12)
+        answer_layout.setSpacing(8)
         answer_title = label("回答案")
         answer_title.setProperty("section", True)
         answer_header = QHBoxLayout()
@@ -344,26 +347,34 @@ class InterviewPage(QWidget):
         self.question.hide()
         self.question.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         answer_layout.addWidget(self.question)
-        self.intent_label = label()
-        self.intent_label.setWordWrap(True)
-        self.intent_label.hide()
-        answer_layout.addWidget(self.intent_label)
+        self.intent_badges = IntentBadges(comparison=compare_intents)
+        self.compare_intents = compare_intents
+        answer_layout.addWidget(self.intent_badges)
+        answer_card = QGroupBox()
+        answer_card.setObjectName('answerCard')
+        body_layout = QVBoxLayout(answer_card)
+        body_layout.setContentsMargins(9, 8, 9, 8)
         self.answer = text_view()
         self.answer.setObjectName("answer")
-        answer_layout.addWidget(self.answer, 3)
+        body_layout.addWidget(self.answer)
+        answer_layout.addWidget(answer_card, 1)
+        self.source_card = QGroupBox()
+        self.source_card.setObjectName('sourceCard')
+        source_layout = QVBoxLayout(self.source_card)
+        source_layout.setContentsMargins(9, 8, 9, 8)
         self.sources_title = label("出典")
         self.sources_title.setProperty("section", True)
-        answer_layout.addWidget(self.sources_title)
+        source_layout.addWidget(self.sources_title)
         self.sources = QListWidget()
         self.sources.setMaximumHeight(85)
         self.sources.currentRowChanged.connect(self._show_source)
-        answer_layout.addWidget(self.sources)
+        source_layout.addWidget(self.sources)
         self.excerpt = text_view()
         self.excerpt.setObjectName("excerpt")
         self.excerpt.setMaximumHeight(110)
-        answer_layout.addWidget(self.excerpt)
-        for widget in (self.sources_title, self.sources, self.excerpt):
-            widget.hide()
+        source_layout.addWidget(self.excerpt)
+        answer_layout.addWidget(self.source_card)
+        self.source_card.hide()
         self.timing = label()
         self.timing.setObjectName("timing")
         self.timing.setProperty("muted", True)
@@ -383,8 +394,13 @@ class InterviewPage(QWidget):
         self._selected = key
         self._refresh_answer()
 
+    def _refresh_marks(self):
+        marks = {key: proposal.intents for key, (_, proposal, _) in self._answers.items()
+                 if proposal and proposal.intents}
+        self.history.set_answers(self._answers, self._selected, marks)
+
     def _refresh_answer(self):
-        self.history.set_answers(self._answers, self._selected)
+        self._refresh_marks()
         self.latest_button.setVisible(self._selected is not None)
         question, proposal, timing = self._answers.get(self._selected, self._latest)
         self.show_question(question)
@@ -414,7 +430,7 @@ class InterviewPage(QWidget):
         if self._selected in (None, key):
             self._refresh_answer()
         else:
-            self.history.set_answers(self._answers, self._selected)
+            self._refresh_marks()
 
     def live_timing(self, timing):
         self._latest = (*self._latest[:2], timing)
@@ -434,16 +450,15 @@ class InterviewPage(QWidget):
 
     def show_proposal(self, proposal):
         intents = proposal.intents if proposal else ()
-        self.intent_label.setText(f'質問種別：{intent_names(intents)}' if intents else '')
-        self.intent_label.setVisible(bool(intents))
+        if not self.compare_intents:
+            self.intent_badges.show_intents(intents)
         self.answer.setPlainText(proposal.text.lstrip() if proposal else "")
         citations = proposal.citations if proposal else ()
         if citations != self._citations:
             selection = self.sources.currentRow()
             self._citations = citations
             self.sources.clear()
-            for widget in (self.sources_title, self.sources, self.excerpt):
-                widget.setVisible(bool(citations))
+            self.source_card.setVisible(bool(citations))
             for source in citations:
                 path = ' › '.join((Path(source.path).name, *source.headings))
                 self.sources.addItem(f"{path} · {source.first_line}–{source.last_line} 行")
@@ -568,17 +583,21 @@ class EvaluationPage(InterviewPage):
 
 class ReplayPage(InterviewPage):
     def __init__(self, llm_config, model_factory):
-        super().__init__(review=True, title_text='会話リプレイ')
+        super().__init__(review=True, title_text='会話リプレイ', compare_intents=True)
         self.llm_config, self.model_factory = llm_config, model_factory
         self.workspace = self.conversation = self.job = None
         self.turns = ()
         self.gold = {}
         self.latest_button.setText('選択解除')
-        self.generate = QPushButton('選択した発言で生成')
-        self.generate.clicked.connect(self.generate_selected)
-        self.controls.addWidget(self.generate)
+        self.queue = []
+        self.batch_size = self.batch_errors = 0
+        self.generate_all = QPushButton('一括生成')
+        self.generate_all.clicked.connect(self.start_batch)
+        self.controls.addWidget(self.generate_all)
         self.controls.addStretch()
-        self.generate.setEnabled(False)
+        self.generate_all.setEnabled(False)
+        self.history.set_inline_generate(True)
+        self.history.generate_requested.connect(self.generate_row)
         self.status.setText('ワークスペースで保存済みの会話を選んでください。')
 
     def load_conversation(self, workspace, conversation):
@@ -596,39 +615,46 @@ class ReplayPage(InterviewPage):
 
     def _refresh_answer(self):
         super()._refresh_answer()
-        if self._selected is None:
-            self.generate.setEnabled(False)
-            return
-        self.generate.setEnabled(self.job is None)
-        proposal = self._answers[self._selected][1]
-        predicted = proposal.intents if proposal else ()
-        expected = self.gold.get(self._selected)
-        lines = [f'判定：{intent_names(predicted) or "未判定"}',
-                 f'正解：{intent_names(expected) if expected else "ラベルなし"}']
-        if predicted and expected:
-            lines.append('一致' if set(predicted) == set(expected) else '不一致')
-        self.intent_label.setText('  ／  '.join(lines))
-        self.intent_label.show()
+        available = self.job is None and not self.queue
+        self.generate_all.setEnabled(available and bool(self._answers))
+        self.history.set_inline_generate(True, available)
+        proposal = self._answers.get(self._selected, ('', None, None))[1]
+        self.intent_badges.show_intents(proposal.intents if proposal else (), self.gold.get(self._selected))
 
-    def generate_selected(self):
-        if self._selected is None or self.job is not None:
-            return
-        key = self._selected
+    def generate_row(self, key):
+        if self.job is None and key in self._answers:
+            self.select_answer(key)
+            self._begin([key], batch=False)
+
+    def start_batch(self):
+        if self.job is None and self._answers:
+            self._begin(list(self._answers), batch=True)
+
+    def _begin(self, keys, *, batch):
         try:
-            cutoff = cutoff_at(self.turns, key)
             config = self.workspace.config()
-            search = self.workspace.load_index(config)
-            model = self.model_factory(self.llm_config())
+            self._settings = config.settings()
+            self._search = self.workspace.load_index(config)
+            self._model = self.model_factory(self.llm_config())
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return
+        self.batch_size = len(keys) if batch else 0
+        self.batch_errors = 0
+        self.queue = keys
+        self._next_job()
+
+    def _next_job(self):
+        key = self.queue.pop(0)
+        cutoff = cutoff_at(self.turns, key)
         self._job_key = key
         self._answers[key] = (cutoff.question, None, None)
-        self.job = AnswerGeneration(Interview(), cutoff, config.settings(), search, model, monotonic_ns(), self)
+        self.job = AnswerGeneration(Interview(), cutoff, self._settings, self._search, self._model, monotonic_ns(), self)
         self.job.update.connect(self._update)
         self.job.outcome.connect(self._outcome)
         self.job.finished.connect(self._finished)
-        self.status.setText('回答案を生成中…')
+        self.status.setText(f'一括生成中：{self.batch_size - len(self.queue)} / {self.batch_size}'
+                            if self.batch_size else '回答案を生成中…')
         self._refresh_answer()
         self.job.start()
 
@@ -636,18 +662,28 @@ class ReplayPage(InterviewPage):
         self._answers[self._job_key] = (proposal.cutoff.question, proposal, None)
         if self._selected == self._job_key:
             self._refresh_answer()
+        else:
+            self._refresh_marks()
 
     def _outcome(self, timing, error):
         question, proposal, _ = self._answers[self._job_key]
         elapsed = (f'生成完了：{timing.completion_ms / 1000:.2f} 秒' if timing and not error else error)
         self._answers[self._job_key] = (question, proposal, elapsed)
-        self.status.setText(error or ('生成完了' if self.job.has_answer else '応答不要'))
+        if self.batch_size:
+            self.batch_errors += bool(error)
+        else:
+            self.status.setText(error or ('生成完了' if self.job.has_answer else '応答不要'))
         if self._selected == self._job_key:
             self._refresh_answer()
 
     def _finished(self):
         job, self.job = self.job, None
         job.deleteLater()
+        if self.queue:
+            self._next_job()
+            return
+        if self.batch_size:
+            self.status.setText(f'一括生成完了：{self.batch_size}件（失敗 {self.batch_errors}件）')
         self._refresh_answer()
 
 
@@ -773,6 +809,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         if self.replay.job is not None:
+            self.replay.queue.clear()
             self.replay.job.cancel()
             self.replay.job.wait()
         self.session.close()
