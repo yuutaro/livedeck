@@ -31,9 +31,7 @@ class ChipFlow(QLayout):
 
     def takeAt(self, index):
         if 0 <= index < len(self.items):
-            item = self.items.pop(index)
-            self.invalidate()
-            return item
+            return self.items.pop(index)
         return None
 
     def minimumSize(self):

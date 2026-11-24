@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QPlainTextEdit, QPushButton,
-    QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .audio import PlaybackStream, list_playback_streams, list_sources
@@ -32,6 +32,10 @@ from .workspace_view import WorkspacePage
 def routed_model(config):
     return IntentPlanner(lambda question, history: classify_intent(config, question, history),
                          lambda prompt: OpenAIAnswerModel(config, prompt=prompt))
+
+
+DESIGN_WINDOW_SIZE = (1280, 800)
+INTERVIEW_PANE_WEIGHTS = (45, 55)
 
 
 _STYLE = """
@@ -110,7 +114,17 @@ class SettingsPage(QWidget):
     def __init__(self, storage: QSettings, sources, playback_streams):
         super().__init__()
         self.storage, self.sources, self.playback_streams = storage, sources, playback_streams
-        layout = QVBoxLayout(self)
+        page_layout = QVBoxLayout(self)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet('QScrollArea, QWidget#settingsContent { background: #1d232a; }')
+        content = QWidget()
+        content.setObjectName('settingsContent')
+        scroll.setWidget(content)
+        page_layout.addWidget(scroll)
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(24, 18, 24, 16)
         layout.setSpacing(9)
         form = QFormLayout()
@@ -310,7 +324,10 @@ class InterviewPage(QWidget):
         conversation, answer = QGroupBox(), QGroupBox()
         splitter.addWidget(conversation)
         splitter.addWidget(answer)
-        splitter.setSizes([440, 540])
+        self.session_splitter = splitter
+        # Seed the ratio after the panes have layouts; equal stretch preserves it on resize.
+        for index in range(splitter.count()):
+            splitter.setStretchFactor(index, 1)
         conversation.setObjectName('conversationPanel')
         history_layout = QVBoxLayout(conversation)
         history_layout.setContentsMargins(16, 14, 16, 14)
@@ -383,7 +400,8 @@ class InterviewPage(QWidget):
         source_layout.addWidget(self.sources)
         self.excerpt = text_view()
         self.excerpt.setObjectName("excerpt")
-        self.excerpt.setMaximumHeight(110)
+        self.excerpt.setMinimumHeight(50)
+        self.excerpt.setMaximumHeight(82)
         source_layout.addWidget(self.excerpt)
         answer_layout.addWidget(self.source_card)
         self.source_card.hide()
@@ -398,6 +416,7 @@ class InterviewPage(QWidget):
         self._latest = ("", None, None)
         self._latest_key = None
         self.history.question_selected.connect(self.select_answer)
+        splitter.setSizes([DESIGN_WINDOW_SIZE[0] * weight // 100 for weight in INTERVIEW_PANE_WEIGHTS])
 
     def clear_answer_selection(self):
         self.select_answer(None)
@@ -786,7 +805,7 @@ class MainWindow(QMainWindow):
         self.session = session
         self.model_factory = model_factory
         self.setWindowTitle("面接チートシート")
-        self.resize(1040, 720)
+        self.resize(*DESIGN_WINDOW_SIZE)
         palette = self.palette()
         for role, color in {
             QPalette.ColorRole.Window: "#1d232a", QPalette.ColorRole.Base: "#191e24",
