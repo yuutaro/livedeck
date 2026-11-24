@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "checkpoints": [
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0001", "intents": ["self_intro"], "relevant_record_ids": []},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0003", "intents": ["logistics"], "relevant_record_ids": []},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0005", "intents": ["experience"], "relevant_record_ids": ["r-9cd518f6409d3e350a21"]},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0007", "intents": ["experience"], "relevant_record_ids": ["r-9cd518f6409d3e350a21"]},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0009", "intents": ["experience"], "relevant_record_ids": ["r-6281e953fe81b59649d9"]},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0011", "intents": ["experience"], "relevant_record_ids": ["r-a45c3f3036c0a29844ac"]},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0013", "intents": ["experience"], "relevant_record_ids": ["r-2ec13259df27641d74f4", "r-140d13641e9ccc44b2d3"]},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0015", "intents": ["motivation"], "relevant_record_ids": []},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0017", "intents": ["motivation"], "relevant_record_ids": []},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0019", "intents": ["logistics"], "relevant_record_ids": []},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0021", "intents": ["logistics", "motivation"], "relevant_record_ids": []},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0023", "intents": ["reverse_question"], "relevant_record_ids": []},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0025", "intents": ["reverse_question"], "relevant_record_ids": []},
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0027", "intents": ["greeting"], "relevant_record_ids": []}
+  ]
+}
