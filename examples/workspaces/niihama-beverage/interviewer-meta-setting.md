@@ -93,7 +93,7 @@
   - 14:23（開始7分前）、次の応募者である **「水野 遥（新浜国立大学 経営学部4年）」** のATS画面を開き、一通り目を通した。
 
 ### 【重要】開始直前、楠木のモニターに見えている情報と「見えていない情報」
-※LDCのワークスペースにある [実績.md](file:///home/yuutaro/dev/llm-dynamic-cheetsheet/examples/workspaces/niihama-beverage/documents/%E5%AE%9F%E7%B8%BE.md) や [研究.md](file:///home/yuutaro/dev/llm-dynamic-cheetsheet/examples/workspaces/niihama-beverage/documents/%E7%A0%94%E7%A9%B6.md) の詳細メモは遥の手元資料であり、**楠木には見えていない**。楠木が持っている事前情報は以下の4点のみである。
+※LDCのワークスペースにある [アルバイト・課外活動の経験整理.md](file:///home/yuutaro/dev/llm-dynamic-cheetsheet/examples/workspaces/niihama-beverage/documents/%E3%82%A2%E3%83%AB%E3%83%90%E3%82%A4%E3%83%88%E3%83%BB%E8%AA%B2%E5%A4%96%E6%B4%BB%E5%8B%95%E3%81%AE%E7%B5%8C%E9%A8%93%E6%95%B4%E7%90%86.md) や [ゼミ・卒論メモ.md](file:///home/yuutaro/dev/llm-dynamic-cheetsheet/examples/workspaces/niihama-beverage/documents/%E3%82%BC%E3%83%9F%E3%83%BB%E5%8D%92%E8%AB%96%E3%83%A1%E3%83%A2.md) の詳細メモは遥の手元資料であり、**楠木には見えていない**。楠木が持っている事前情報は以下の4点のみである。
 
 1. **基本プロフィール欄**：
    - 氏名：水野 遥（21歳）／新浜国立大学 経営学部 4年（2028年3月卒業見込）
@@ -102,7 +102,7 @@
    - ゼミ欄：流通・消費者行動ゼミ（生協購買における飲料選択調査）
 2. **提出済みES・設問①「学生時代に力を入れたこと（200字以内）」**（[ES.md](file:///home/yuutaro/dev/llm-dynamic-cheetsheet/examples/workspaces/niihama-beverage/documents/ES.md) と同一）：
    > 学園祭実行委員会の受付班で来場者の滞留を観察し、会場案内と受付の係を分ける配置案を出した。当日の担当4人で実施し、観察したピーク時の待ち時間は約12分から約7分に短縮した。
-3. **提出済みES・設問②「当社および営業・販促職への志望動機（250字以内）」**（[志望動機.md](file:///home/yuutaro/dev/llm-dynamic-cheetsheet/examples/workspaces/niihama-beverage/documents/%E5%BF%97%E6%9C%9B%E5%8B%95%E6%A9%9F.md) 相当の提出文）：
+3. **提出済みES・設問②「当社および営業・販促職への志望動機（250字以内）」**（[ES.md](file:///home/yuutaro/dev/llm-dynamic-cheetsheet/examples/workspaces/niihama-beverage/documents/ES.md) 設問②と同一）：
    > 地域の駅前スーパーの品出しアルバイトで客の動きを観察し、担当社員に相談して無糖飲料の案内POPを設置した経験から、実際の売場を見て改善する仕事に関心を持った。貴社の営業・販促職で、若手も店舗担当者と売場を見ながら陳列や試飲を店舗単位で小さく試し、結果を次の提案に反映できる点に魅力を感じている。地域や店舗ごとの客層やPB商品との兼ね合いを踏まえた提案を学びたい。
 4. **SPI検査結果サマリー（人事専用画面）**：
    - 能力検査：言語【段階6／7（高）】、非言語【段階5／7（中〜やや高）】（基礎学力は十分クリア）
