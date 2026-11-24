@@ -69,10 +69,11 @@ QGroupBox#conversationPanel { background: #171c24; border: 1px solid #424d62; }
 QGroupBox#conversationPanel QTextEdit#transcript {
     background: #191f28; border: 1px solid #343f50; border-radius: 7px; padding: 3px;
 }
-QFrame#intentCard, QGroupBox#answerCard, QGroupBox#sourceCard {
+QFrame#intentCard, QGroupBox#answerCard, QGroupBox#questionCard, QGroupBox#sourceCard {
     background: #1d242e; border: 1px solid #3b4658; border-radius: 8px;
 }
-QPlainTextEdit#answer { background: #1d242e; color: white; font-size: 20px; }
+QPlainTextEdit#answer, QLabel#questionText { font-size: 20px; }
+QPlainTextEdit#answer { background: #1d242e; color: white; }
 QPlainTextEdit#excerpt { background: #1d232a; border-radius: 6px; color: #c5ccd6; font-size: 13px; }
 QLabel#timing { font-size: 12px; }
 QScrollBar:vertical { background: transparent; width: 9px; margin: 0; }
@@ -273,7 +274,7 @@ class SettingsPage(QWidget):
 
 
 class InterviewPage(QWidget):
-    def __init__(self, *, review=False, title_text=None, compare_intents=False):
+    def __init__(self, *, review=False, title_text=None, compare_intents=False, show_layout_selector=False):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 18)
@@ -320,14 +321,17 @@ class InterviewPage(QWidget):
         history_header.addStretch()
         self.timeline_legend = TimelineLegend()
         history_header.addWidget(self.timeline_legend)
-        self.history_mode = QComboBox()
-        self.history_mode.setAccessibleName("会話の表示形式")
-        for mode, title in LAYOUTS:
-            self.history_mode.addItem(title, mode)
-        history_header.addWidget(self.history_mode)
+        self.history_mode = None
+        if show_layout_selector:
+            self.history_mode = QComboBox()
+            self.history_mode.setAccessibleName("会話の表示形式")
+            for mode, title in LAYOUTS:
+                self.history_mode.addItem(title, mode)
+            history_header.addWidget(self.history_mode)
         history_layout.addLayout(history_header)
         self.history = TranscriptView(turn_numbers=review)
-        self.history_mode.currentIndexChanged.connect(self._change_history_mode)
+        if self.history_mode is not None:
+            self.history_mode.currentIndexChanged.connect(self._change_history_mode)
         history_layout.addWidget(self.history, 1)
         answer.setObjectName('answerPanel')
         answer_layout = QVBoxLayout(answer)
@@ -343,11 +347,18 @@ class InterviewPage(QWidget):
         self.latest_button.clicked.connect(self.clear_answer_selection)
         answer_header.addWidget(self.latest_button)
         answer_layout.addLayout(answer_header)
+        self.question_card = QGroupBox()
+        self.question_card.setObjectName('questionCard')
+        question_layout = QVBoxLayout(self.question_card)
+        question_layout.setContentsMargins(12, 8, 12, 8)
         self.question = label()
+        self.question.setObjectName('questionText')
         self.question.setProperty("muted", True)
         self.question.hide()
         self.question.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        answer_layout.addWidget(self.question)
+        question_layout.addWidget(self.question)
+        self.question_card.hide()
+        answer_layout.addWidget(self.question_card)
         self.intent_badges = IntentBadges(comparison=compare_intents)
         self.compare_intents = compare_intents
         answer_layout.addWidget(self.intent_badges)
@@ -448,6 +459,7 @@ class InterviewPage(QWidget):
     def show_question(self, text):
         self.question.setText(text)
         self.question.setVisible(bool(text))
+        self.question_card.setVisible(bool(text))
 
     def show_proposal(self, proposal):
         intents = proposal.intents if proposal else ()
@@ -794,9 +806,9 @@ class MainWindow(QMainWindow):
         hover = self.settings.timeline_hover
         self.interview.history.set_hover_enabled(hover.isChecked())
         hover.toggled.connect(self.interview.history.set_hover_enabled)
-        mode = self.interview.history_mode
-        mode.setCurrentIndex(max(0, mode.findData(storage.value("ui/transcript_layout", "timeline"))))
-        mode.currentIndexChanged.connect(lambda _: storage.setValue("ui/transcript_layout", mode.currentData()))
+        if (mode := self.interview.history_mode) is not None:
+            mode.setCurrentIndex(max(0, mode.findData(storage.value("ui/transcript_layout", "timeline"))))
+            mode.currentIndexChanged.connect(lambda _: storage.setValue("ui/transcript_layout", mode.currentData()))
         self.tabs.addTab(self.interview, "面接")
         self.evaluation = EvaluationPage()
         self.tabs.addTab(self.evaluation, "評価結果")

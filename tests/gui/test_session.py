@@ -165,6 +165,7 @@ def test_auto_pause_and_manual_cut_share_one_pending_request(session):
 def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
     session, stt, capture = session
     storage = QSettings(str(tmp_path / "test.ini"), QSettings.Format.IniFormat)
+    storage.setValue('ui/transcript_layout', 'log')  # Legacy preference must not change either screen.
     profile = tmp_path / "実績.md"
     profile.write_text("# プロジェクトA\n研究用のUIを設計しました。\n\n# プロジェクトB\n新メンバー向けに演習と手順書を用意しました。\n")
     requests = []
@@ -208,19 +209,16 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert view.ask.isEnabled()
         assert view.source_card.isHidden() and view.question.isHidden()
         stt.turn("i", 0, 90, "プロジェクトAで担当した研究用UIは", "interim")
-        for mode in ('timeline', 'log', 'blocks'):
-            view.history_mode.setCurrentIndex(view.history_mode.findData(mode))
-            assert storage.value('ui/transcript_layout', 'timeline') == mode
-            transcript = view.history.toPlainText()
-            assert '00:00' in transcript
-            assert ('面接官' in transcript) == (mode != 'timeline')
-            assert view.timeline_legend.isVisible() == (mode == 'timeline')
-            assert transcript.count('プロジェクトAで担当した研究用UIは') == 1
-            cursor = view.history.document().find('プロジェクトA')
-            assert cursor.charFormat().foreground().color().name() == '#b1bac7'
-            assert cursor.charFormat().fontItalic()
-            assert len(view.history._interim_ends) == 1
-        view.history_mode.setCurrentIndex(0)
+        assert view.history_mode is None and window.replay.history_mode is None
+        assert view.history._mode == window.replay.history._mode == 'timeline'
+        transcript = view.history.toPlainText()
+        assert '00:00' in transcript and '面接官' not in transcript
+        assert view.timeline_legend.isVisible()
+        assert transcript.count('プロジェクトAで担当した研究用UIは') == 1
+        cursor = view.history.document().find('プロジェクトA')
+        assert cursor.charFormat().foreground().color().name() == '#b1bac7'
+        assert cursor.charFormat().fontItalic()
+        assert len(view.history._interim_ends) == 1
         if QApplication.cursorFlashTime() > 0:
             assert view.history._caret_timer.isActive()
             until(lambda: not view.history._caret_visible)
@@ -260,9 +258,6 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert "演習と手順書" in view.excerpt.toPlainText()
         assert "区切りから" in view.timing.text()
         assert window.grab().save(str(target / "interview.png"))
-        for mode in ('log', 'blocks'):
-            view.history_mode.setCurrentIndex(view.history_mode.findData(mode))
-            assert window.grab().save(str(target / f'interview-{mode}.png'))
         QTest.mouseClick(view.end, Qt.MouseButton.LeftButton)
         assert not capture.running and not view.ask.isEnabled()
         assert "プロジェクトBで新メンバーの教育" in view.history.toPlainText()
