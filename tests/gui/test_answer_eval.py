@@ -1,6 +1,7 @@
 import asyncio
 import json
 from pathlib import Path
+from shutil import copytree
 
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
@@ -10,6 +11,7 @@ from cheetsheet.core import AnswerDelta, Cutoff, Proposal, Speaker, Utterance
 from cheetsheet.conversations import ConversationStore
 from cheetsheet.gui import EvaluationPage, InterviewPage, ReplayPage
 from cheetsheet.intent import Intent, IntentPart, IntentPlanner
+from cheetsheet.llm import LLMConfig
 from cheetsheet.workspace import Workspace
 from cheetsheet.transcript_layout import Fragment
 from eval.runners.eval_answers import FLAGS, evaluate
@@ -107,9 +109,10 @@ def test_live_history_not_overwritten_by_incoming_stream():
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_replay_click_uses_prefix_and_compares_gold():
+def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
     app = QApplication.instance() or QApplication([])
-    ws = Workspace(Path(__file__).resolve().parents[2] / 'examples/workspaces/aoba-demo')
+    example = Path(__file__).resolve().parents[2] / 'examples/workspaces/aoba-demo'
+    ws = Workspace(copytree(example, tmp_path / 'demo'))
     saved = ConversationStore(ws.root).load('2026-01-15_01-00-00-intro')
     model = Model('テスト')
     classifier_input = []
@@ -118,7 +121,8 @@ def test_replay_click_uses_prefix_and_compares_gold():
         classifier_input.append((text, history))
         return [IntentPart(Intent.VALUES, 0, len(text))]  # Deliberate mismatch.
 
-    view = ReplayPage(lambda: None, lambda _: IntentPlanner(classify, lambda prompt: model))
+    view = ReplayPage(lambda: LLMConfig('http://localhost:8000/v1', 'テストモデル'),
+                      lambda _: IntentPlanner(classify, lambda prompt: model))
     view.load_conversation(ws, saved)
     view.resize(1000, 720)
     view.show()
@@ -150,6 +154,7 @@ def test_replay_click_uses_prefix_and_compares_gold():
     assert {'価値観', '! 不一致'} <= {w.text() for w in view.intent_badges.dynamic}
     assert view.history._intent_marks[3] == ('values',)
     assert 'テストAの提案' in view.answer.toPlainText()
+    single_run = view.run_id
     QTest.mouseClick(view.generate_all, Qt.MouseButton.LeftButton)
     for _ in range(3):
         if view.job is None:
@@ -160,6 +165,19 @@ def test_replay_click_uses_prefix_and_compares_gold():
         loop.exec()
     assert [len(history) for _, history in classifier_input] == [3, 1, 3, 5]
     assert '一括生成完了：3件（失敗 0件）' == view.status.text()
+    batch_run = view.run_id
+    assert single_run != batch_run
+    view.load_conversation(ws, saved)
+    assert view.run_id == batch_run
+    assert set(view.history._intent_marks) == {1, 3, 5}
+    view.runs.setCurrentIndex(view.runs.findData(single_run))
+    assert set(view.history._intent_marks) == {3}
+    view.select_answer(3)
+    assert 'テストAの提案' in view.answer.toPlainText()
+    assert len(classifier_input) == 4  # No API activity on restore.
+    assert (ws.root / 'checkpoints.json').read_bytes() == (example / 'checkpoints.json').read_bytes()
+    relative = Path('sessions') / saved.id / 'conversation.jsonl'
+    assert (ws.root / relative).read_bytes() == (example / relative).read_bytes()
     view.close()
     view.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

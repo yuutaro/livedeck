@@ -20,6 +20,7 @@ from .core import Cutoff, Interview, InterviewSettings, Proposal, Source, Speake
 from .intent import IntentPlanner
 from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
+from .replay_runs import ReplayRunStore, RunResult
 from .session import AnswerGeneration
 from .llm import LLMConfig, OpenAIAnswerModel, classify_intent
 from .search import DocumentIndex
@@ -596,6 +597,15 @@ class ReplayPage(InterviewPage):
         self.controls.addWidget(self.generate_all)
         self.controls.addStretch()
         self.generate_all.setEnabled(False)
+        self.runs = QComboBox()
+        self.runs.setAccessibleName('保存済みの実行結果')
+        self.runs.setMinimumContentsLength(22)
+        self.runs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.runs.currentIndexChanged.connect(self._restore_run)
+        self.controls.insertWidget(0, label('実行結果'))
+        self.controls.insertWidget(1, self.runs, 1)
+        self.run_store = self.run_id = None
+        self._list_runs()
         self.history.set_inline_generate(True)
         self.history.generate_requested.connect(self.generate_row)
         self.status.setText('ワークスペースで保存済みの会話を選んでください。')
@@ -607,16 +617,73 @@ class ReplayPage(InterviewPage):
         self.workspace, self.conversation = workspace, conversation
         self.turns = replay_turns(conversation)
         self.gold = {i: gold[t.id] for i, t in enumerate(conversation.turns, 1) if t.id in gold}
+        self.run_store = ReplayRunStore(workspace, conversation)
+        self.run_id = None
+        self._clear_results()
+        self.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in self.turns))
+        self._selected = next(iter(self._answers), None)
+        self._list_runs(latest=True)
+        self._restore_run()
+
+    def _clear_results(self):
         self._answers = {i: (t.text, None, None) for i, t in enumerate(self.turns, 1)
                          if t.speaker == Speaker.INTERVIEWER}
-        self.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in self.turns))
-        self.status.setText(conversation.info.name)
-        self.select_answer(next(iter(self._answers), None))
+
+    def _list_runs(self, *, latest=False):
+        self.runs.blockSignals(True)
+        try:
+            self.runs.clear()
+            self.runs.addItem('未生成', None)
+            for run_id in self.run_store.list_ids() if self.run_store else ():
+                try:
+                    info = self.run_store.info(run_id)
+                except (ValueError, OSError):
+                    continue
+                display = f'{info.started_at.astimezone():%Y-%m-%d %H:%M:%S} · {info.model}'
+                self.runs.addItem(display, run_id)
+                self.runs.setItemData(self.runs.count() - 1,
+                                      f'{run_id}\nプロンプト版: {info.prompt_sha256[:12]}\n資料版: {info.records_sha256[:12]}',
+                                      Qt.ItemDataRole.ToolTipRole)
+            index = 1 if latest and self.runs.count() > 1 else self.runs.findData(self.run_id)
+            self.runs.setCurrentIndex(max(0, index))
+        except (ValueError, OSError):
+            self.runs.setItemText(0, '実行結果一覧を読み込めません')
+        finally:
+            self.runs.blockSignals(False)
+
+    @staticmethod
+    def _result_label(row):
+        if row.status == 'failed':
+            return row.error or '生成失敗'
+        message = '応答不要' if row.status == 'no_action' else '生成完了'
+        return f'{message}：{row.completion_ms / 1000:.2f} 秒' if row.completion_ms is not None else message
+
+    def _restore_run(self, _index=None):
+        if self.conversation is None or self.job is not None:
+            return
+        self.run_id = self.runs.currentData()
+        self._clear_results()
+        self.status.setText(self.conversation.info.name)
+        if self.run_id is not None:
+            try:
+                info, results = self.run_store.load(self.run_id)
+                for key in self._answers:
+                    row = results.get(self.conversation.turns[key - 1].id)
+                    if row is not None:
+                        cutoff = cutoff_at(self.turns, key)
+                        self._answers[key] = (cutoff.question, Proposal(cutoff, row.answer, row.sources(),
+                                              tuple(i.value for i in row.predicted_intents)), self._result_label(row))
+                self.status.setText(f'保存済み：{len(results)} / {len(info.turn_ids)}件 · {info.model}')
+            except (ValueError, OSError, TypeError):
+                self._clear_results()
+                self.status.setText('保存済みの実行結果を読み込めません。')
+        self._refresh_answer()
 
     def _refresh_answer(self):
         super()._refresh_answer()
         available = self.job is None and not self.queue
         self.generate_all.setEnabled(available and bool(self._answers))
+        self.runs.setEnabled(available and self.runs.count() > 1)
         self.history.set_inline_generate(True, available)
         proposal = self._answers.get(self._selected, ('', None, None))[1]
         self.intent_badges.show_intents(proposal.intents if proposal else (), self.gold.get(self._selected))
@@ -634,8 +701,14 @@ class ReplayPage(InterviewPage):
         try:
             config = self.workspace.config()
             self._settings = config.settings()
-            self._search = self.workspace.load_index(config)
-            self._model = self.model_factory(self.llm_config())
+            records = self.workspace.records()
+            self._search = self.workspace.validate(records, config=config)
+            llm_config = self.llm_config()
+            self._model = self.model_factory(llm_config)
+            self.run_id = self.run_store.create(config, llm_config, records,
+                                                [self.conversation.turns[k - 1].id for k in keys])
+            self._list_runs()
+            self._clear_results()
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return
@@ -667,7 +740,14 @@ class ReplayPage(InterviewPage):
 
     def _outcome(self, timing, error):
         question, proposal, _ = self._answers[self._job_key]
-        elapsed = (f'生成完了：{timing.completion_ms / 1000:.2f} 秒' if timing and not error else error)
+        try:
+            row = RunResult.from_proposal(self.conversation.turns[self._job_key - 1].id, proposal, timing, error)
+            self.run_store.save(self.run_id, row)
+            elapsed = self._result_label(row)
+        except (ValueError, OSError, TypeError):
+            message = '実行結果を保存できませんでした。'
+            error = f'{error} ／ {message}' if error else message
+            elapsed = error
         self._answers[self._job_key] = (question, proposal, elapsed)
         if self.batch_size:
             self.batch_errors += bool(error)
