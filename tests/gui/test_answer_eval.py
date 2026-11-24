@@ -112,7 +112,7 @@ def test_live_history_not_overwritten_by_incoming_stream():
 def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
     app = QApplication.instance() or QApplication([])
     example = Path(__file__).resolve().parents[2] / 'examples/workspaces/aoba-demo'
-    ws = Workspace(copytree(example, tmp_path / 'demo', ignore=lambda _, names: {'runs', 'replays'} & set(names)))
+    ws = Workspace(copytree(example, tmp_path / 'demo', ignore=lambda _, names: {'attempts.json', 'runs', 'replays'} & set(names)))
     saved = ConversationStore(ws.root).load('2026-01-15_01-00-00-intro')
     model = Model('テスト')
     classifier_input = []
@@ -154,7 +154,10 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
     assert {'価値観', '! 不一致'} <= {w.text() for w in view.intent_badges.dynamic}
     assert view.history._intent_marks[3] == ('values',)
     assert 'テストAの提案' in view.answer.toPlainText()
-    single_run = view.run_id
+    turn_id = saved.turns[2].id
+    first, = view.attempt_store.load()[turn_id]
+    assert first.batch_id is None and first.conditions.temperature is None
+    view.temperature.setValue(0.3)
     def wait_for_generation():
         for _ in range(3):
             if view.job is None:
@@ -169,43 +172,33 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path):
     wait_for_generation()
     assert [len(history) for _, history in classifier_input] == [3, 1, 3, 5]
     assert '一括生成完了：3件（失敗 0件）' == view.status.text()
-    batch_run = view.run_id
-    assert single_run != batch_run
-    batch_snapshot, = view.run_store.list_replays()
-    original = view.run_store.selection(batch_snapshot).attempts
-    assert set(original.values()) == {batch_run}
+    history = view.attempt_store.load()
+    batch = {key: rows[-1] for key, rows in history.items()}
+    batch_ids = {row.batch_id for row in batch.values()}
+    assert len(batch_ids) == 1 and None not in batch_ids
+    assert all(row.conditions.temperature == 0.3 for row in batch.values())
+
+    view.temperature.setValue(0.8)
     view.generate_row(3)
     wait_for_generation()
-    regenerated = view.run_id
-    turn_id = saved.turns[2].id
-    assert view._selection == original | {turn_id: regenerated}
+    history = view.attempt_store.load()
+    assert history[turn_id][:2] == [first, batch[turn_id]]
+    assert history[turn_id][-1].batch_id is None
+    assert history[turn_id][-1].conditions.temperature == 0.8
+    assert all(history[key] == [row] for key, row in batch.items() if key != turn_id)
     assert set(view.history._intent_marks) == {1, 3, 5}
     assert view.attempts.count() == 3
-    assert len(classifier_input) == 5
 
-    view.attempts.setCurrentIndex(view.attempts.findData(single_run))
+    view.attempts.setCurrentIndex(view.attempts.findData(first.id))
     assert 'テストAの提案' in view.answer.toPlainText()
     assert set(view.history._intent_marks) == {1, 3, 5}
-    view.save_replay.click()
-    mixed_snapshot = view.replays.currentData()
-    assert view.run_store.selection(mixed_snapshot).attempts == original | {turn_id: single_run}
-    assert not view.attempts.isEnabled()
-
-    view.generate_row(3)  # Start from the saved view, without editing it.
-    wait_for_generation()
-    assert view.replays.currentData() is None
-    assert view._selection == original | {turn_id: view.run_id}
-    working = dict(view._selection)
+    session_dir = view.attempt_store.path.parent
+    assert {p.name for p in session_dir.iterdir()} == {'session.json', 'conversation.jsonl', 'attempts.json'}
     view.load_conversation(ws, saved)
     view.select_answer(3)
-    assert view._selection == working
-    view.replays.setCurrentIndex(view.replays.findData(batch_snapshot))
-    assert view._selection == original
     assert 'テストBへの言及' in view.answer.toPlainText()
-    view.replays.setCurrentIndex(view.replays.findData(mixed_snapshot))
-    assert view._selection == original | {turn_id: single_run}
-    assert 'テストAの提案' in view.answer.toPlainText()
-    assert len(classifier_input) == 6  # No API activity on restore.
+    assert view.attempts.currentData() == history[turn_id][-1].id
+    assert len(classifier_input) == 5  # No API activity on restore.
     assert (ws.root / 'checkpoints.json').read_bytes() == (example / 'checkpoints.json').read_bytes()
     relative = Path('sessions') / saved.id / 'conversation.jsonl'
     assert (ws.root / relative).read_bytes() == (example / relative).read_bytes()

@@ -65,20 +65,21 @@ def endpoint():
             thread.join()
 
 
-def propose(base_url, timeout=2):
+def propose(base_url, timeout=2, *, temperature=None):
     interview = Interview()
     interview.record(Utterance(Speaker.USER, 1, 2, "音声処理を教えました。"))
     interview.record(Utterance(Speaker.INTERVIEWER, 3, 4, "どう教えましたか？"))
     index = DocumentIndex([Source("S1", "/private/reference.txt", 1, 1, "音声処理の演習を用意。")])
-    model = OpenAIAnswerModel(LLMConfig(base_url, "test", timeout_s=timeout))
+    model = OpenAIAnswerModel(LLMConfig(base_url, "test", timeout_s=timeout, temperature=temperature))
     return interview.propose(interview.snapshot(4), InterviewSettings(), index, model)
 
 
-def test_http_streams_before_completion_and_validates_citations(endpoint):
+@pytest.mark.parametrize('temperature', [None, 0.0, 0.8])
+def test_http_streams_before_completion_and_validates_citations(endpoint, temperature):
     url, requests, unblock, _, _ = endpoint
 
     async def run():
-        stream = propose(url)
+        stream = propose(url, temperature=temperature)
         first = await anext(stream)
         assert first.text == "演習を用意しました。" and first.citations == ()
         assert not unblock.is_set()
@@ -89,6 +90,10 @@ def test_http_streams_before_completion_and_validates_citations(endpoint):
     ((path, body),) = requests
     assert path == "/v1/chat/completions"
     assert body["stream"] is True and body["model"] == "test"
+    if temperature is None:
+        assert 'temperature' not in body
+    else:
+        assert body['temperature'] == temperature
     payload = json.loads(body["messages"][1]["content"])
     assert payload["実会話"][0] == {"話者": "u", "発言": "音声処理を教えました。"}
     assert "/private/" not in json.dumps(payload)

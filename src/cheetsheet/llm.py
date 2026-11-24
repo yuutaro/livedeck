@@ -39,12 +39,15 @@ class LLMConfig:
     api_key: str = field(default="", repr=False)
     timeout_s: float = 20.0
     disable_qwen_thinking: bool = False
+    temperature: float | None = None
 
     def __post_init__(self) -> None:
         url = urlsplit(self.base_url)
         if (url.scheme not in {"http", "https"} or not url.hostname or url.username is not None
                 or url.query or url.fragment or not self.model.strip() or not 0 < self.timeout_s < float("inf")):
             raise ValueError("LLM の接続先・モデル・タイムアウトを確認してください。")
+        if self.temperature is not None and not 0 <= self.temperature <= 2:
+            raise ValueError('回答生成の temperature は 0〜2 で指定してください。')
 
 
 class LLMError(RuntimeError):
@@ -148,6 +151,7 @@ class OpenAIAnswerModel:
                                    http_client=DefaultAsyncHttpxClient(follow_redirects=False)) as client:
                 stream = await client.chat.completions.create(
                     model=config.model, stream=True,
+                    **({'temperature': config.temperature} if config.temperature is not None else {}),
                     extra_body={"chat_template_kwargs": {"enable_thinking": False}}
                     if config.disable_qwen_thinking else None,
                     messages=[{"role": "system", "content": self.prompt},
