@@ -5,6 +5,8 @@
 リポジトリのルートから `./launch.sh --workspace examples/workspaces/niihama-beverage` で開ける。
 
 - `user-meta-setting.md`：応募者本人の生い立ち・日常・本音と面接での自己呈示の境界を記した裏設定メモ（アプリには直接読み込ませない）。
+- `company-meta-setting.md`：新浜飲料の沿革・業績・経営陣の温度差・社風・営業現場の実態と社外情報とのズレを記した企業側裏設定メモ（アプリには直接読み込ませない）。
+- `interviewer-meta-setting.md`：28卒採用の歩留まり事情・公式評価シート・一次面接官（人事部専任・元量販営業）の経歴と評価バイアスを記した選考側裏設定メモ（アプリには直接読み込ませない）。
 - `workspace.json`：応募先、面接設定、回答方針。
 - `documents/`：ユーザーがアプリに置く Markdown 原本。
 - `records/index.json`：原本から切り出して固定した引用レコード。学園祭の行列改善は実績と ES に重複するため、検索用の代表を `exp-festival-queue` に統一する。ES は前処理における重複の検討にも使える。
