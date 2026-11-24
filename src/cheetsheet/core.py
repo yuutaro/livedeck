@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
 class Speaker(StrEnum):
@@ -34,6 +34,7 @@ class Cutoff:
 class InterviewSettings:
     situation: str = ""
     answer_policy: str = ""
+    target_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +44,9 @@ class Source:
     first_line: int
     last_line: int
     text: str
+    document_id: str = ""
+    kind: str = "experience"
+    target_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +75,19 @@ class Search(Protocol):
 
 class AnswerModel(Protocol):
     def stream(self, request: AnswerRequest) -> AsyncIterator[AnswerDelta]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerJob:
+    request: AnswerRequest
+    model: AnswerModel | None = None
+    text: str = ""
+
+
+@runtime_checkable
+class AnswerPlanner(Protocol):
+    async def prepare(self, cutoff: Cutoff, settings: InterviewSettings, search: Search
+                      ) -> tuple[AnswerJob, ...]: ...
 
 
 class Interview:
@@ -106,28 +123,39 @@ class Interview:
         return Cutoff(time_ns, history, "\n".join(reversed(fragments)))
 
     async def propose(
-        self, cutoff: Cutoff, settings: InterviewSettings, search: Search, model: AnswerModel
+        self, cutoff: Cutoff, settings: InterviewSettings, search: Search, model: AnswerModel | AnswerPlanner
     ) -> AsyncIterator[Proposal]:
-        evidence = search.search(cutoff)
-        allowed = {source.id: source for source in evidence}
+        jobs = (await model.prepare(cutoff, settings, search) if isinstance(model, AnswerPlanner)
+                else (AnswerJob(AnswerRequest(cutoff, settings, search.search(cutoff)), model),))
         proposal = Proposal(cutoff)
         citations: dict[str, Source] = {}
-        stream = model.stream(AnswerRequest(cutoff, settings, evidence))
-        try:
-            async for delta in stream:
-                for key in delta.citation_ids:
-                    if key in allowed:
-                        citations[key] = allowed[key]
-                updated = replace(proposal, text=proposal.text + delta.text,
-                                  citations=tuple(citations.values()))
-                if updated != proposal:
-                    proposal = updated
-                    if proposal.text.strip():
-                        yield proposal
-        finally:
-            # The OpenAI implementation is an async generator owning the HTTP stream.
-            close = getattr(stream, "aclose", None)
-            if close is not None:
-                await close()
+        if not jobs:
+            yield proposal  # Classified as not requiring a response.
+            return
+        for job in jobs:
+            allowed = {source.id: source for source in job.request.evidence}
+            prefix = "\n\n" if proposal.text.strip() else ""
+            if job.model is None:
+                proposal = replace(proposal, text=proposal.text + prefix + job.text)
+                yield proposal
+                continue
+            stream = job.model.stream(job.request)
+            try:
+                async for delta in stream:
+                    for key in delta.citation_ids:
+                        if key in allowed:
+                            citations[key] = allowed[key]
+                    text = prefix + delta.text if delta.text else ""
+                    if text:
+                        prefix = ""
+                    updated = replace(proposal, text=proposal.text + text, citations=tuple(citations.values()))
+                    if updated != proposal:
+                        proposal = updated
+                        if proposal.text.strip():
+                            yield proposal
+            finally:
+                close = getattr(stream, "aclose", None)
+                if close is not None:
+                    await close()
         if proposal.text.strip():
             self._proposals.append(proposal)

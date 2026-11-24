@@ -16,10 +16,16 @@ from PySide6.QtWidgets import (
 
 from .audio import PlaybackStream, list_playback_streams, list_sources
 from .core import Cutoff, InterviewSettings, Proposal, Source, Speaker
-from .llm import LLMConfig, OpenAIAnswerModel
+from .intent import IntentPlanner
+from .llm import LLMConfig, OpenAIAnswerModel, classify_intent
 from .search import DocumentIndex
 from .transcript_layout import Fragment
 from .transcript_view import LAYOUTS, TimelineLegend, TranscriptView
+
+
+def routed_model(config):
+    return IntentPlanner(lambda question, history: classify_intent(config, question, history),
+                         lambda prompt: OpenAIAnswerModel(config, prompt=prompt))
 
 
 _STYLE = """
@@ -115,6 +121,7 @@ class SettingsPage(QWidget):
         form.addRow("", self.thinking)
         self.situation = QLineEdit(storage.value("interview/situation", ""))
         self.policy = QLineEdit(storage.value("interview/policy", ""))
+        self.target = QLineEdit(storage.value("interview/target_id", ""))
         self.auto = QCheckBox("相手の発話が約0.9秒止まったら回答案を生成する")
         self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
         form.addRow("自動生成", self.auto)
@@ -124,6 +131,7 @@ class SettingsPage(QWidget):
         form.addRow("タイムライン", self.timeline_hover)
         form.addRow("面接の設定", self.situation)
         form.addRow("回答方針", self.policy)
+        form.addRow("応募先 ID", self.target)
         self.docs = QListWidget()
         self.docs.addItems(storage.value("interview/documents", [], type=list))
         self.docs.setMinimumHeight(90)
@@ -212,6 +220,7 @@ class SettingsPage(QWidget):
             "audio/mic": self.mic.currentData(),
             "llm/url": self.url.text().strip(), "llm/model": self.model.text().strip(),
             "llm/disable_thinking": self.thinking.isChecked(), "interview/documents": self._documents(),
+            "interview/target_id": self.target.text().strip(),
             "interview/situation": self.situation.text(), "interview/policy": self.policy.text(),
             "interview/auto_answer": self.auto.isChecked(),
         }.items():
@@ -236,7 +245,7 @@ class SettingsPage(QWidget):
             monitor = current
         config = LLMConfig(self.url.text().strip(), self.model.text().strip(), self.key.text().strip(),
                            disable_qwen_thinking=self.thinking.isChecked())
-        return (monitor, mic, InterviewSettings(self.situation.text(), self.policy.text()),
+        return (monitor, mic, InterviewSettings(self.situation.text(), self.policy.text(), self.target.text().strip()),
                 DocumentIndex.load(map(Path, self._documents())), config)
 
 
@@ -529,7 +538,7 @@ class EvaluationPage(InterviewPage):
 
 class MainWindow(QMainWindow):
     def __init__(self, session, *, storage=None, sources=list_sources,
-                 playback_streams=list_playback_streams, model_factory=OpenAIAnswerModel):
+                 playback_streams=list_playback_streams, model_factory=routed_model):
         super().__init__()
         self.session = session
         self.model_factory = model_factory

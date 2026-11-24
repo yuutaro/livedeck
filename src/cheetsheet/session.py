@@ -10,11 +10,11 @@ from typing import NamedTuple
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from .audio import REPLAY_EOF_ID
-from .core import AnswerModel, Cutoff, Interview, InterviewSettings, Search, Speaker, Utterance
+from .core import AnswerModel, AnswerPlanner, Cutoff, Interview, InterviewSettings, Search, Speaker, Utterance
 from .llm import LLMError
 from .stt_engine import FRAME_NS
 
-_SENTENCE = re.compile(r"[。！？!?]")
+_SENTENCE = re.compile(r"[。！？!?]|[^\s]\n")
 
 
 class Timing(NamedTuple):
@@ -45,6 +45,7 @@ class _Generation(QThread):
         self.flush_ns = monotonic_ns()
         self._loop = None
         self._task = None
+        self.has_answer = False
 
     def cancel(self):
         self.requestInterruption()
@@ -71,6 +72,9 @@ class _Generation(QThread):
         )) as proposals:
             async for proposal in proposals:
                 seen = True
+                if not proposal.text.strip():
+                    continue
+                self.has_answer = True
                 if first_sentence is None and _SENTENCE.search(proposal.text):
                     first_sentence = elapsed(monotonic_ns())
                 self.update.emit(proposal)
@@ -151,7 +155,7 @@ class Session(QObject):
         self.stt.start()
 
     def start(self, monitor: str, microphone: str, settings: InterviewSettings, search: Search,
-              model: AnswerModel, *, auto_answer: bool = False):
+              model: AnswerModel | AnswerPlanner, *, auto_answer: bool = False):
         if not self.can_start:
             return
         self._test_mode = False
@@ -287,8 +291,10 @@ class Session(QObject):
             self.timing_changed.emit(timing)
             if error:
                 self._status(error, "error")
-            else:
+            elif self._generation is not None and self._generation.has_answer:
                 self._status("回答案を表示しました。引き続き聞き取り中です。")
+            else:
+                self._status("聞き取り中")
 
     @Slot()
     def _finished(self):
