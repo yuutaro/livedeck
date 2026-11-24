@@ -97,7 +97,7 @@ class IntentBadges(QWidget):
     def __init__(self, *, comparison=False):
         super().__init__()
         self.comparison = comparison
-        self.stack = QVBoxLayout(self)
+        self.stack = QHBoxLayout(self) if comparison else QVBoxLayout(self)
         self.stack.setContentsMargins(0, 0, 0, 0)
         self.stack.setSpacing(6)
         if comparison:
@@ -106,7 +106,9 @@ class IntentBadges(QWidget):
             self.legend = ChipFlow()
             _chips(self.legend, INTENT_STYLE, muted=True)
             layout.addLayout(self.legend)
-            self.stack.addWidget(card)
+            layout.addStretch()
+            self.legend_card = card
+            self.stack.addWidget(card, 3)
         self.result = None
         self.dynamic = []
         self._displayed = None
@@ -122,6 +124,20 @@ class IntentBadges(QWidget):
         self.dynamic.extend([heading, *widgets])
         return card
 
+    def _side(self, row, keys, empty, role):
+        if not keys:
+            placeholder = QLabel(empty)
+            placeholder.setToolTip(f'{role}：{empty}')
+            placeholder.setStyleSheet('color: #aab3bf; font-size: 11px;')
+            row.addWidget(placeholder, alignment=Qt.AlignmentFlag.AlignTop)
+            self.dynamic.append(placeholder)
+            return
+        flow = ChipFlow()
+        for chip in _chips(flow, keys):
+            chip.setToolTip(f'{role}：{chip.text()}')
+            self.dynamic.append(chip)
+        row.addLayout(flow, 1)
+
     def show_intents(self, predicted=(), expected=None):
         if (predicted, expected) == self._displayed:
             return
@@ -132,23 +148,26 @@ class IntentBadges(QWidget):
             self.result.deleteLater()
         self.dynamic = []
         if self.comparison:
-            self.result = QWidget()
-            layout = QVBoxLayout(self.result)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(5)
-            columns = QHBoxLayout()
-            columns.setSpacing(6)
-            columns.addWidget(self._summary_card('判定' if predicted else '判定 · 未判定', predicted), 1)
-            columns.addWidget(self._summary_card('正解' if expected else '正解 · ラベルなし', expected or ()), 1)
-            layout.addLayout(columns)
+            self.result, layout = _card()
+            layout.addWidget(QLabel('判定'))
+            row = QHBoxLayout()
+            row.setSpacing(5)
+            row.addStretch()
+            self._side(row, predicted, '未判定', '判定')
+            row.addWidget(QLabel('/'), alignment=Qt.AlignmentFlag.AlignTop)
+            self._side(row, expected or (), 'なし', '正解')
             if predicted and expected:
                 same = set(predicted) == set(expected)
                 marker = QLabel('✓ 一致' if same else '! 不一致')
-                marker.setStyleSheet(f'color: {"#71ddc1" if same else "#fcb700"};')
-                layout.addWidget(marker, alignment=Qt.AlignmentFlag.AlignRight)
+                marker.setStyleSheet(f'color: {"#71ddc1" if same else "#fcb700"}; font-size: 11px;')
+                row.addWidget(marker, alignment=Qt.AlignmentFlag.AlignTop)
                 self.dynamic.append(marker)
-        else:
-            self.result = self._summary_card('質問種別', predicted) if predicted else None
-        if self.result is not None:
+            layout.addLayout(row)
+            layout.addStretch()
+            self.stack.addWidget(self.result, 1)
+        elif predicted:
+            self.result = self._summary_card('質問種別', predicted)
             self.stack.addWidget(self.result)
+        else:
+            self.result = None
         self.setVisible(self.comparison or bool(predicted))
