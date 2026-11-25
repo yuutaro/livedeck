@@ -8,9 +8,9 @@ import re
 from time import monotonic_ns
 from typing import NamedTuple
 
-from .classifiers import DEFAULT_CLASSIFIER, build_classifier
+from .analyzers import DEFAULT_ANALYZER, DialogueAnalyzer, build_analyzer
 from .core import AnswerPlan, Cutoff, Interview
-from .dialogue import DEFAULT_ANALYZER, DialogueAnalyzer, DialogueState, TurnAction, TurnAnalysis, build_analyzer
+from .dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
 from .intent import IntentPlanner
 from .llm import LLMError, OpenAIAnswerModel
 from .responders import DEFAULT_RESPONDER, get_responder
@@ -24,11 +24,15 @@ class Timing(NamedTuple):
     completion_ms: int
 
 
-def routed_model(config, *, classifier_name: str = DEFAULT_CLASSIFIER,
+def dialogue_analyzer(config, *, analyzer_name: str = DEFAULT_ANALYZER) -> DialogueAnalyzer:
+    return build_analyzer(analyzer_name, config)
+
+
+def routed_model(config, *, analyzer_name: str = DEFAULT_ANALYZER,
                  responder_name: str = DEFAULT_RESPONDER):
-    classifier = build_classifier(classifier_name, config)
+    analyzer = build_analyzer(analyzer_name, config)
     responder = get_responder(responder_name)
-    return IntentPlanner(classifier, lambda prompt: OpenAIAnswerModel(config, prompt=prompt), responder=responder)
+    return IntentPlanner(analyzer, lambda prompt: OpenAIAnswerModel(config, prompt=prompt), responder=responder)
 
 
 def _enrich_proposal(proposal, responder):
@@ -73,10 +77,6 @@ class _StaticPlanner:
         return self._plan
 
 
-def dialogue_analyzer(config, *, analyzer_name: str = DEFAULT_ANALYZER) -> DialogueAnalyzer:
-    return build_analyzer(analyzer_name, config)
-
-
 async def analyze_and_generate(
     interview: Interview,
     state: DialogueState,
@@ -96,7 +96,7 @@ async def analyze_and_generate(
     """2-hop pipeline: (1) mid-stage DialogueAnalyzer -> (2) topic-scoped search + responder stream.
 
     When `analyzer` returns WAIT and `force` is False, skips answer generation without error.
-    When `force` is True (manual user trigger), falls back to `cutoff_fallback` + `planner.prepare`.
+    When `force` is True (manual user trigger), forces answer generation using `cutoff_fallback`.
     """
     working = state.clone()
     catalog = search.catalog() if hasattr(search, 'catalog') else ()
@@ -121,8 +121,16 @@ async def analyze_and_generate(
             return analysis, None, '新しい質問が聞き取れませんでした。音声入力を確認してください。'
         if on_question is not None:
             on_question(cutoff_fallback.question)
+        forced = TurnAnalysis(
+            action=TurnAction.SHIFT,
+            topic_label='',
+            resolved_question=cutoff_fallback.question,
+            parts=(AnalyzedPart('experience'),),
+        )
+        plan = planner.plan_from_analysis(cutoff_fallback, forced, settings, search)
+        static_model = _StaticPlanner(plan, getattr(planner, 'responder', None))
         timing, error = await generate_answer(
-            interview, cutoff_fallback, settings, search, planner, started_ns, flush_ns, update,
+            interview, cutoff_fallback, settings, search, static_model, started_ns, flush_ns, update,
         )
         return analysis, timing, error
 
@@ -152,11 +160,11 @@ async def generate_parallel_answers(
     on_update,
     on_outcome,
     *,
-    classifier_name: str = DEFAULT_CLASSIFIER,
+    analyzer_name: str = DEFAULT_ANALYZER,
     planner: IntentPlanner | None = None,
 ):
-    """Run intent routing + retrieval once, then stream multiple responders concurrently."""
-    active_planner = planner or routed_model(llm_config, classifier_name=classifier_name)
+    """Run routing + retrieval once, then stream multiple responders concurrently."""
+    active_planner = planner or routed_model(llm_config, analyzer_name=analyzer_name)
     routed, intents = await active_planner.plan_routes(cutoff, settings, search)
 
     async def _run_one(responder_id: str) -> None:

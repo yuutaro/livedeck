@@ -10,8 +10,8 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from . import classifiers, core, generation, intent, llm, responders, search
-from .classifiers import DEFAULT_CLASSIFIER
+from . import analyzers, core, dialogue, generation, intent, llm, responders, search
+from .analyzers import DEFAULT_ANALYZER
 from .responders import DEFAULT_RESPONDER
 from .workspace import Strict, atomic_json
 
@@ -22,7 +22,7 @@ def digest(data):
 
 class Conditions(Strict):
     model: str
-    classifier: str = DEFAULT_CLASSIFIER
+    classifier: str = DEFAULT_ANALYZER
     responder: str = 'plain'  # Legacy attempts predate responder tracking and used plain text.
     temperature: float | None = Field(default=None, ge=0, le=2)
     qwen_thinking_disabled: bool
@@ -31,12 +31,12 @@ class Conditions(Strict):
     records_sha256: str
 
     @classmethod
-    def capture(cls, config, llm_config, records, *, classifier: str = DEFAULT_CLASSIFIER,
+    def capture(cls, config, llm_config, records, *, classifier: str = DEFAULT_ANALYZER,
                 responder: str = DEFAULT_RESPONDER):
-        classifier_files = sorted(Path(classifiers.__file__).parent.glob('*.py'))
+        analyzer_files = sorted(Path(analyzers.__file__).parent.glob('*.py'))
         responder_files = sorted(Path(responders.__file__).parent.glob('*.py'))
-        blobs = [Path(module.__file__).read_bytes() for module in (core, generation, intent, llm, search)]
-        blobs.extend(p.read_bytes() for p in classifier_files)
+        blobs = [Path(module.__file__).read_bytes() for module in (core, dialogue, generation, intent, llm, search)]
+        blobs.extend(p.read_bytes() for p in analyzer_files)
         blobs.extend(p.read_bytes() for p in responder_files)
         logic = b'\0'.join(blobs)
         return cls(model=llm_config.model, classifier=classifier, responder=responder,

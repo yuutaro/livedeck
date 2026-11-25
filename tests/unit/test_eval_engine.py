@@ -52,11 +52,11 @@ def test_intent_stage_computes_per_class_f1_confusion_and_diff():
 
     base = asyncio.run(run_suite(
         DEFAULT_SUITE, stage='intent', repo_root=REPO_ROOT,
-        groups={'aoba-demo'}, classifier=weak_classifier, concurrency=2,
+        groups={'aoba-demo'}, analyzer=weak_classifier, concurrency=2,
     ))
     cur = asyncio.run(run_suite(
         DEFAULT_SUITE, stage='intent', repo_root=REPO_ROOT,
-        groups={'aoba-demo'}, classifier=strong_classifier, concurrency=2,
+        groups={'aoba-demo'}, analyzer=strong_classifier, concurrency=2,
     ))
     assert base.summary.total == 6
     assert base.summary.per_intent['experience'].recall == 1.0

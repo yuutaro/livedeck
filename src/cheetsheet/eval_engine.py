@@ -18,8 +18,8 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from . import classifiers, core, generation, intent as intent_mod, llm, responders, search as search_mod
-from .classifiers import DEFAULT_CLASSIFIER, build_classifier
+from . import analyzers, core, dialogue, generation, intent as intent_mod, llm, responders, search as search_mod
+from .analyzers import DEFAULT_ANALYZER, build_analyzer
 from .conversations import ConversationStore
 from .core import Cutoff, Interview, InterviewSettings, Speaker, Utterance
 from .generation import generate_answer, routed_model
@@ -201,10 +201,10 @@ class DiffReport(Strict):
 
 
 def logic_hash() -> str:
-    classifier_files = sorted(Path(classifiers.__file__).parent.glob('*.py'))
+    analyzer_files = sorted(Path(analyzers.__file__).parent.glob('*.py'))
     responder_files = sorted(Path(responders.__file__).parent.glob('*.py'))
-    parts = [Path(m.__file__).read_bytes() for m in (core, generation, intent_mod, llm, search_mod)]
-    parts.extend(p.read_bytes() for p in classifier_files)
+    parts = [Path(m.__file__).read_bytes() for m in (core, dialogue, generation, intent_mod, llm, search_mod)]
+    parts.extend(p.read_bytes() for p in analyzer_files)
     parts.extend(p.read_bytes() for p in responder_files)
     return sha256(b'\0'.join(parts)).hexdigest()
 
@@ -564,9 +564,9 @@ async def run_suite(
     llm_config: LLMConfig | None = None,
     groups: set[str] | None = None,
     concurrency: int = 4,
-    classifier_name: str = DEFAULT_CLASSIFIER,
+    analyzer_name: str = DEFAULT_ANALYZER,
     responder_name: str = DEFAULT_RESPONDER,
-    classifier=None,
+    analyzer=None,
     model_factory=routed_model,
     on_progress: Callable[[int, int, CaseResult], None] | None = None,
 ) -> RunReport:
@@ -604,16 +604,16 @@ async def run_suite(
             ws, index, titles = workspaces[case.workspace_path]
             _record(idx, _eval_retrieval_case(case, ws, index, titles))
     elif stage == 'intent':
-        if classifier is not None:
-            classify_obj = classifier
-            spec = getattr(classifier, 'spec', None)
+        if analyzer is not None:
+            classify_obj = analyzer
+            spec = getattr(analyzer, 'spec', None)
             used_classifier = spec.id if spec is not None else 'custom'
         elif model_factory is not routed_model:
             built = model_factory(llm_config)
             classify_obj = built.classify
             used_classifier = getattr(built, 'classifier_id', 'custom')
         else:
-            classify_obj = build_classifier(classifier_name, llm_config)
+            classify_obj = build_analyzer(analyzer_name, llm_config)
             used_classifier = classify_obj.spec.id
         planner = IntentPlanner(classify_obj, lambda _prompt: None)
         sem = asyncio.Semaphore(max(1, concurrency))
@@ -627,9 +627,9 @@ async def run_suite(
 
         await asyncio.gather(*(_worker(i, c) for i, c in enumerate(selected)))
     else:
-        model = (routed_model(llm_config, classifier_name=classifier_name, responder_name=responder_name)
+        model = (routed_model(llm_config, analyzer_name=analyzer_name, responder_name=responder_name)
                  if model_factory is routed_model else model_factory(llm_config))
-        used_classifier = getattr(model, 'classifier_id', classifier_name)
+        used_classifier = getattr(model, 'classifier_id', analyzer_name)
         used_responder = getattr(model, 'responder_id', responder_name)
         sem = asyncio.Semaphore(max(1, concurrency))
 

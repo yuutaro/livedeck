@@ -3,15 +3,15 @@ from pathlib import Path
 from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 
-from cheetsheet.audio import PulseCapture
-from cheetsheet.classifiers import (
-    DEFAULT_CLASSIFIER,
-    ClassifierSpec,
-    full_span_parts,
-    register_classifier,
-    unregister_classifier,
+from cheetsheet.analyzers import (
+    DEFAULT_ANALYZER,
+    AnalyzerSpec,
+    register_analyzer,
+    unregister_analyzer,
 )
+from cheetsheet.audio import PulseCapture
 from cheetsheet.core import AnswerDelta
+from cheetsheet.dialogue import AnalyzedPart, TurnAction, TurnAnalysis
 from cheetsheet.eval_view import EvalBenchmarkPage
 from cheetsheet.gui import MainWindow
 from cheetsheet.intent import Intent, IntentPart, IntentPlanner
@@ -82,21 +82,24 @@ def test_eval_benchmark_page_runs_retrieval_and_compares_reports(tmp_path, qt_ap
 
 
 def test_main_window_toggles_eval_benchmark_tab_with_developer_mode(tmp_path, qt_app):
-    spec = ClassifierSpec(
-        id='gui-test-classifier',
-        label='GUI Test Classifier',
-        description='テスト用判定器',
+    spec = AnalyzerSpec(
+        id='gui-test-analyzer',
+        label='GUI Test Analyzer',
+        description='テスト用中段アナライザ',
         requires_llm=False,
     )
 
-    class DummyClassifier:
+    class DummyAnalyzer:
         def __init__(self):
             self.spec = spec
 
-        async def classify(self, cutoff, _settings):
-            return full_span_parts(cutoff.question, [Intent.EXPERIENCE])
+        async def analyze(self, state, _settings, *, catalog=()):
+            del catalog
+            pending = state.pending_interviewer_utterances()
+            q = pending[-1].utterance.text if pending else ''
+            return TurnAnalysis(TurnAction.SHIFT, 'テスト話題', q, (AnalyzedPart('experience'),))
 
-    register_classifier(spec, lambda _cfg: DummyClassifier(), replace=True)
+    register_analyzer(spec, lambda _cfg, _tags: DummyAnalyzer(), replace=True)
     stt = LocalSTT(tmp_path)
     session = Session(stt, PulseCapture(stt.audio, stt.flush))
     storage = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
@@ -105,38 +108,44 @@ def test_main_window_toggles_eval_benchmark_tab_with_developer_mode(tmp_path, qt
     qt_app.processEvents()
     try:
         eval_index = window.tabs.indexOf(window.eval_page)
-        assert eval_index >= 0
-        # Developer mode OFF: benchmark tab and settings classifier selector are hidden, baseline forced.
+        dialogue_index = window.tabs.indexOf(window.dialogue_eval_page)
+        assert eval_index >= 0 and dialogue_index >= 0
+        # Developer mode OFF: dev tabs and settings analyzer selector are hidden, default forced.
         assert not window.tabs.isTabVisible(eval_index)
-        assert window.settings.classifier.isHidden()
-        assert window.settings.selected_classifier() == DEFAULT_CLASSIFIER
+        assert not window.tabs.isTabVisible(dialogue_index)
+        assert window.settings.analyzer.isHidden()
+        assert window.settings.selected_analyzer() == DEFAULT_ANALYZER
 
-        # Developer mode ON: benchmark tab and settings classifier selector appear, and all 3 selectors sync.
+        # Developer mode ON: dev tabs and settings analyzer selector appear, and all 4 selectors sync.
         window.settings.developer_mode.setChecked(True)
         qt_app.processEvents()
         assert window.tabs.isTabVisible(eval_index)
-        assert not window.settings.classifier.isHidden()
+        assert window.tabs.isTabVisible(dialogue_index)
+        assert not window.settings.analyzer.isHidden()
 
-        idx = window.settings.classifier.findData('gui-test-classifier')
+        idx = window.settings.analyzer.findData('gui-test-analyzer')
         assert idx >= 0
-        window.settings.classifier.setCurrentIndex(idx)
-        assert window.settings.selected_classifier() == 'gui-test-classifier'
-        assert window.replay.classifier.currentData() == 'gui-test-classifier'
-        assert window.eval_page.classifier_combo.currentData() == 'gui-test-classifier'
+        window.settings.analyzer.setCurrentIndex(idx)
+        assert window.settings.selected_analyzer() == 'gui-test-analyzer'
+        assert window.dialogue_eval_page.analyzer_combo.currentData() == 'gui-test-analyzer'
+        assert window.replay.analyzer.currentData() == 'gui-test-analyzer'
+        assert window.eval_page.analyzer_combo.currentData() == 'gui-test-analyzer'
 
-        # Switching from eval_page syncs back to settings and replay.
-        window.eval_page.classifier_combo.setCurrentIndex(window.eval_page.classifier_combo.findData(DEFAULT_CLASSIFIER))
-        assert window.settings.classifier.currentData() == DEFAULT_CLASSIFIER
-        assert window.replay.classifier.currentData() == DEFAULT_CLASSIFIER
+        # Switching from eval_page syncs back to settings, dialogue_eval_page, and replay.
+        window.eval_page.analyzer_combo.setCurrentIndex(window.eval_page.analyzer_combo.findData(DEFAULT_ANALYZER))
+        assert window.settings.analyzer.currentData() == DEFAULT_ANALYZER
+        assert window.dialogue_eval_page.analyzer_combo.currentData() == DEFAULT_ANALYZER
+        assert window.replay.analyzer.currentData() == DEFAULT_ANALYZER
 
-        # Developer mode OFF again: hidden and falls back to baseline.
-        window.settings.classifier.setCurrentIndex(idx)
+        # Developer mode OFF again: hidden and falls back to default analyzer.
+        window.settings.analyzer.setCurrentIndex(idx)
         window.settings.developer_mode.setChecked(False)
         qt_app.processEvents()
         assert not window.tabs.isTabVisible(eval_index)
-        assert window.settings.classifier.isHidden()
-        assert window.settings.selected_classifier() == DEFAULT_CLASSIFIER
+        assert not window.tabs.isTabVisible(dialogue_index)
+        assert window.settings.analyzer.isHidden()
+        assert window.settings.selected_analyzer() == DEFAULT_ANALYZER
     finally:
         window.close()
         session.close()
-        unregister_classifier('gui-test-classifier')
+        unregister_analyzer('gui-test-analyzer')

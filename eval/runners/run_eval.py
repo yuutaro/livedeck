@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import sys
 
-from cheetsheet.classifiers import DEFAULT_CLASSIFIER, get_classifier_spec, list_classifiers
+from cheetsheet.analyzers import DEFAULT_ANALYZER, get_analyzer_spec, list_analyzers
 from cheetsheet.eval_engine import (
     check_gates,
     compare_reports,
@@ -39,12 +39,12 @@ def build_parser(repo_root: Path) -> argparse.ArgumentParser:
                         help='Suite JSON path (default: eval/suites/default.json)')
     parser.add_argument('--stage', choices=('retrieval', 'intent', 'e2e'),
                         help='Evaluation layer to execute')
-    parser.add_argument('--classifier', default=DEFAULT_CLASSIFIER,
-                        help=f'Intent classifier ID (default: {DEFAULT_CLASSIFIER})')
+    parser.add_argument('--analyzer', default=DEFAULT_ANALYZER,
+                        help=f'Mid-stage analyzer ID (default: {DEFAULT_ANALYZER})')
     parser.add_argument('--responder', default=DEFAULT_RESPONDER,
                         help=f'Answer responder strategy ID for e2e (default: {DEFAULT_RESPONDER})')
-    parser.add_argument('--list-classifiers', action='store_true',
-                        help='List registered intent classifiers and exit')
+    parser.add_argument('--list-analyzers', action='store_true',
+                        help='List registered mid-stage analyzers and exit')
     parser.add_argument('--list-responders', action='store_true',
                         help='List registered answer responders and exit')
     parser.add_argument('--group', action='append', dest='groups',
@@ -71,9 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser(repo_root)
     args = parser.parse_args(argv)
 
-    if args.list_classifiers or args.list_responders:
-        if args.list_classifiers:
-            for spec in list_classifiers():
+    if args.list_analyzers or args.list_responders:
+        if args.list_analyzers:
+            for spec in list_analyzers():
                 llm_tag = 'LLM' if spec.requires_llm else 'offline'
                 print(f'{spec.id}\t[{llm_tag}]\t{spec.label} — {spec.description}')
         if args.list_responders:
@@ -82,19 +82,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if not args.stage:
-        parser.error('--stage is required unless --list-classifiers / --list-responders is passed')
+        parser.error('--stage is required unless --list-analyzers / --list-responders is passed')
 
     llm_config: LLMConfig | None = None
     needs_llm = args.stage == 'e2e'
     if args.stage == 'intent':
         try:
-            needs_llm = get_classifier_spec(args.classifier).requires_llm
+            needs_llm = get_analyzer_spec(args.analyzer).requires_llm
         except ValueError as exc:
             parser.exit(2, f'{exc}\n')
 
     if needs_llm:
         if not args.base_url or not args.model:
-            parser.error(f'--stage {args.stage} with classifier {args.classifier} requires --base-url and --model')
+            parser.error(f'--stage {args.stage} with analyzer {args.analyzer} requires --base-url and --model')
         llm_config = LLMConfig(
             args.base_url,
             args.model,
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
             llm_config=llm_config,
             groups=groups,
             concurrency=args.concurrency,
-            classifier_name=args.classifier,
+            analyzer_name=args.analyzer,
             responder_name=args.responder,
             on_progress=on_progress,
         ))

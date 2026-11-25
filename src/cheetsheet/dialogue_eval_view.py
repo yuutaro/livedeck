@@ -100,6 +100,7 @@ class DialogueEvalWorker(QThread):
 
 class DialogueEvalPage(QWidget):
     busy_changed = Signal()
+    analyzer_changed = Signal(str)
 
     def __init__(self, llm_config_getter, *, repo_root: Path, parent=None):
         super().__init__(parent)
@@ -124,10 +125,8 @@ class DialogueEvalPage(QWidget):
         self.session_label.setTextFormat(Qt.TextFormat.PlainText)
         self.analyzer_combo = QComboBox()
         self.analyzer_combo.setAccessibleName('中段アナライザ')
-        for spec in list_analyzers():
-            self.analyzer_combo.addItem(spec.label, spec.id)
-            self.analyzer_combo.setItemData(self.analyzer_combo.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
-        self.analyzer_combo.setCurrentIndex(max(0, self.analyzer_combo.findData(DEFAULT_ANALYZER)))
+        self.analyzer_combo.currentIndexChanged.connect(self._on_analyzer_changed)
+        self.refresh_analyzers(selected=DEFAULT_ANALYZER)
         self.run_button = QPushButton('解析を実行')
         self.run_button.setProperty('primary', True)
         self.run_button.clicked.connect(self.start_run)
@@ -215,6 +214,36 @@ class DialogueEvalPage(QWidget):
         root.addWidget(self.detail_view)
 
         self._update_controls()
+
+    def refresh_analyzers(self, selected: str | None = None) -> None:
+        target = selected or self.analyzer_combo.currentData() or DEFAULT_ANALYZER
+        self.analyzer_combo.blockSignals(True)
+        try:
+            self.analyzer_combo.clear()
+            for spec in list_analyzers():
+                self.analyzer_combo.addItem(spec.label, spec.id)
+                self.analyzer_combo.setItemData(self.analyzer_combo.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+            idx = self.analyzer_combo.findData(target)
+            self.analyzer_combo.setCurrentIndex(max(0, idx))
+        finally:
+            self.analyzer_combo.blockSignals(False)
+
+    def set_analyzer(self, name: str) -> None:
+        idx = self.analyzer_combo.findData(name)
+        if idx < 0:
+            self.refresh_analyzers(selected=name)
+            return
+        if self.analyzer_combo.currentIndex() != idx:
+            self.analyzer_combo.blockSignals(True)
+            try:
+                self.analyzer_combo.setCurrentIndex(idx)
+            finally:
+                self.analyzer_combo.blockSignals(False)
+
+    def _on_analyzer_changed(self) -> None:
+        name = self.analyzer_combo.currentData()
+        if name:
+            self.analyzer_changed.emit(name)
 
     def set_workspace(self, workspace) -> None:
         if self.worker is not None:

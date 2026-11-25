@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .classifiers import DEFAULT_CLASSIFIER, get_classifier_spec, list_classifiers
+from .analyzers import DEFAULT_ANALYZER, get_analyzer_spec, list_analyzers
 from .eval_engine import (
     CaseResult,
     DiffReport,
@@ -36,7 +36,7 @@ from .eval_engine import (
     save_report,
 )
 from .generation import routed_model
-from .responders import DEFAULT_RESPONDER, list_responders
+from .responders import DEFAULT_RESPONDER
 
 
 class EvalWorker(QThread):
@@ -44,14 +44,14 @@ class EvalWorker(QThread):
     completed = Signal(object, str)
 
     def __init__(self, suite_path: Path, stage: str, repo_root: Path, llm_config,
-                 groups: set[str] | None, classifier_name: str, responder_name: str, model_factory, parent=None):
+                 groups: set[str] | None, analyzer_name: str, responder_name: str, model_factory, parent=None):
         super().__init__(parent)
         self.suite_path = suite_path
         self.stage = stage
         self.repo_root = repo_root
         self.llm_config = llm_config
         self.groups = groups
-        self.classifier_name = classifier_name
+        self.analyzer_name = analyzer_name
         self.responder_name = responder_name
         self.model_factory = model_factory
         self._loop = None
@@ -78,7 +78,7 @@ class EvalWorker(QThread):
                 repo_root=self.repo_root,
                 llm_config=self.llm_config,
                 groups=self.groups,
-                classifier_name=self.classifier_name,
+                analyzer_name=self.analyzer_name,
                 responder_name=self.responder_name,
                 model_factory=self.model_factory,
                 on_progress=lambda done, total, res: self.progress.emit(done, total, res.case_id),
@@ -98,8 +98,7 @@ class EvalWorker(QThread):
 
 class EvalBenchmarkPage(QWidget):
     busy_changed = Signal()
-    classifier_changed = Signal(str)
-    responder_changed = Signal(str)
+    analyzer_changed = Signal(str)
 
     def __init__(self, llm_config, *, repo_root: Path, model_factory=routed_model, parent=None):
         super().__init__(parent)
@@ -131,13 +130,9 @@ class EvalBenchmarkPage(QWidget):
         self.stage_combo.addItem('検索のみ (LLMなし)', 'retrieval')
         self.stage_combo.addItem('種別判定のみ (高速)', 'intent')
         self.stage_combo.addItem('通し E2E (回答生成)', 'e2e')
-        self.classifier_combo = QComboBox()
-        self.classifier_combo.setAccessibleName('種別判定器')
-        self.classifier_combo.currentIndexChanged.connect(self._on_classifier_changed)
-        # Responder selector omitted per docs/answer-ux-design.md (fixed to cue_card).
-        # self.responder_combo = QComboBox()
-        # self.responder_combo.setAccessibleName('回答形式')
-        # self.responder_combo.currentIndexChanged.connect(self._on_responder_changed)
+        self.analyzer_combo = QComboBox()
+        self.analyzer_combo.setAccessibleName('中段アナライザ')
+        self.analyzer_combo.currentIndexChanged.connect(self._on_analyzer_changed)
         self.run_button = QPushButton('評価を実行')
         self.run_button.setProperty('primary', True)
         self.run_button.clicked.connect(self.start_run)
@@ -151,7 +146,7 @@ class EvalBenchmarkPage(QWidget):
         self.clear_compare_btn.clicked.connect(self.clear_baseline)
 
         for widget in (self.suite_label, self.pick_suite, self.group_combo, self.stage_combo,
-                       self.classifier_combo, self.run_button, self.stop_button,
+                       self.analyzer_combo, self.run_button, self.stop_button,
                        self.open_report_btn, self.compare_btn, self.clear_compare_btn):
             top.addWidget(widget)
         top.addStretch()
@@ -219,77 +214,42 @@ class EvalBenchmarkPage(QWidget):
         root.addWidget(splitter, 1)
 
         self._load_suite_metadata(self.suite_path)
-        self.refresh_classifiers()
-        # self.refresh_responders()
+        self.refresh_analyzers()
         self._update_controls()
 
-    def refresh_classifiers(self, selected: str | None = None):
-        current = selected or self.classifier_combo.currentData() or DEFAULT_CLASSIFIER
-        self.classifier_combo.blockSignals(True)
+    def refresh_analyzers(self, selected: str | None = None):
+        current = selected or self.analyzer_combo.currentData() or DEFAULT_ANALYZER
+        self.analyzer_combo.blockSignals(True)
         try:
-            self.classifier_combo.clear()
-            for spec in list_classifiers():
-                self.classifier_combo.addItem(spec.label, spec.id)
-                self.classifier_combo.setItemData(
-                    self.classifier_combo.count() - 1,
+            self.analyzer_combo.clear()
+            for spec in list_analyzers():
+                self.analyzer_combo.addItem(spec.label, spec.id)
+                self.analyzer_combo.setItemData(
+                    self.analyzer_combo.count() - 1,
                     spec.description,
                     Qt.ItemDataRole.ToolTipRole,
                 )
-            idx = self.classifier_combo.findData(current)
-            self.classifier_combo.setCurrentIndex(max(0, idx))
+            idx = self.analyzer_combo.findData(current)
+            self.analyzer_combo.setCurrentIndex(max(0, idx))
         finally:
-            self.classifier_combo.blockSignals(False)
+            self.analyzer_combo.blockSignals(False)
 
-    def set_classifier(self, name: str):
-        idx = self.classifier_combo.findData(name)
+    def set_analyzer(self, name: str):
+        idx = self.analyzer_combo.findData(name)
         if idx < 0:
-            self.refresh_classifiers(selected=name)
+            self.refresh_analyzers(selected=name)
             return
-        if self.classifier_combo.currentIndex() != idx:
-            self.classifier_combo.blockSignals(True)
+        if self.analyzer_combo.currentIndex() != idx:
+            self.analyzer_combo.blockSignals(True)
             try:
-                self.classifier_combo.setCurrentIndex(idx)
+                self.analyzer_combo.setCurrentIndex(idx)
             finally:
-                self.classifier_combo.blockSignals(False)
+                self.analyzer_combo.blockSignals(False)
 
-    def _on_classifier_changed(self):
-        name = self.classifier_combo.currentData()
+    def _on_analyzer_changed(self):
+        name = self.analyzer_combo.currentData()
         if name:
-            self.classifier_changed.emit(name)
-
-    def refresh_responders(self, selected: str | None = None):
-        current = selected or self.responder_combo.currentData() or DEFAULT_RESPONDER
-        self.responder_combo.blockSignals(True)
-        try:
-            self.responder_combo.clear()
-            for spec in list_responders():
-                self.responder_combo.addItem(spec.label, spec.id)
-                self.responder_combo.setItemData(
-                    self.responder_combo.count() - 1,
-                    spec.description,
-                    Qt.ItemDataRole.ToolTipRole,
-                )
-            idx = self.responder_combo.findData(current)
-            self.responder_combo.setCurrentIndex(max(0, idx))
-        finally:
-            self.responder_combo.blockSignals(False)
-
-    def set_responder(self, name: str):
-        idx = self.responder_combo.findData(name)
-        if idx < 0:
-            self.refresh_responders(selected=name)
-            return
-        if self.responder_combo.currentIndex() != idx:
-            self.responder_combo.blockSignals(True)
-            try:
-                self.responder_combo.setCurrentIndex(idx)
-            finally:
-                self.responder_combo.blockSignals(False)
-
-    def _on_responder_changed(self):
-        name = self.responder_combo.currentData()
-        if name:
-            self.responder_changed.emit(name)
+            self.analyzer_changed.emit(name)
 
     def _load_suite_metadata(self, path: Path):
         self.suite_path = path
@@ -323,8 +283,7 @@ class EvalBenchmarkPage(QWidget):
         self.pick_suite.setEnabled(not running)
         self.group_combo.setEnabled(not running)
         self.stage_combo.setEnabled(not running)
-        self.classifier_combo.setEnabled(not running)
-        # self.responder_combo.setEnabled(not running)
+        self.analyzer_combo.setEnabled(not running)
         self.open_report_btn.setEnabled(not running)
         self.compare_btn.setEnabled(not running and self.report is not None)
         self.clear_compare_btn.setVisible(self.baseline is not None)
@@ -336,13 +295,13 @@ class EvalBenchmarkPage(QWidget):
         stage = self.stage_combo.currentData()
         group = self.group_combo.currentData()
         groups = {group} if group else None
-        classifier_name = self.classifier_combo.currentData() or DEFAULT_CLASSIFIER
-        responder_name = DEFAULT_RESPONDER  # self.responder_combo.currentData() or DEFAULT_RESPONDER
+        analyzer_name = self.analyzer_combo.currentData() or DEFAULT_ANALYZER
+        responder_name = DEFAULT_RESPONDER
         config = None
         needs_llm = stage == 'e2e'
         if stage == 'intent':
             try:
-                needs_llm = get_classifier_spec(classifier_name).requires_llm
+                needs_llm = get_analyzer_spec(analyzer_name).requires_llm
             except ValueError as exc:
                 self.status.setText(str(exc))
                 return
@@ -354,7 +313,7 @@ class EvalBenchmarkPage(QWidget):
                 return
         self.worker = EvalWorker(
             self.suite_path, stage, self.repo_root, config, groups,
-            classifier_name, responder_name, self.model_factory, self,
+            analyzer_name, responder_name, self.model_factory, self,
         )
         self.worker.progress.connect(self._on_progress)
         self.worker.completed.connect(self._on_completed)

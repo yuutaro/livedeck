@@ -141,14 +141,28 @@ class IntentPlanner:
 
     async def plan_routes(self, cutoff, settings, search) -> tuple[tuple[RoutedPart, ...], tuple[str, ...]]:
         question = cutoff.question
-        if hasattr(self.classify, 'classify') and hasattr(self.classify, 'spec'):
-            timeout_s = getattr(self.classify.spec, 'timeout_s', 5.0)
+        if hasattr(self.classify, 'analyze') and hasattr(self.classify, 'spec'):
+            from .dialogue import DialogueState, TurnAction
+
+            timeout_s = getattr(self.classify.spec, 'timeout_s', 12.0)
+            state = DialogueState.from_cutoff(cutoff)
+            catalog = search.catalog() if hasattr(search, 'catalog') else ()
             try:
                 async with asyncio.timeout(timeout_s):
-                    parts = validate_parts(question, await self.classify.classify(cutoff, settings))
+                    analysis = await self.classify.analyze(state, settings, catalog=catalog)
             except (LLMError, ValueError, TimeoutError):
-                parts = (IntentPart(Intent.UNKNOWN, 0, len(question)),)
-        elif is_pure_greeting(question):
+                return self._route_parts(cutoff, ((Intent.UNKNOWN, question),), settings, search)
+            if analysis.action == TurnAction.WAIT or not analysis.parts:
+                return self._route_parts(cutoff, ((Intent.NO_ACTION, question),), settings, search)
+            items = []
+            for part in analysis.parts:
+                try:
+                    intent = Intent(part.intent)
+                except ValueError:
+                    intent = Intent.UNKNOWN
+                items.append((intent, part.question or analysis.resolved_question or question))
+            return self._route_parts(cutoff, tuple(items), settings, search)
+        if is_pure_greeting(question):
             parts = (IntentPart(Intent.GREETING, 0, len(question)),)
         else:
             try:
