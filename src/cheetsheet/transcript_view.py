@@ -12,6 +12,7 @@ from .core import Speaker
 from .intent_badges import INTENT_STYLE
 from .transcript_layout import display_runs, sentence_offsets
 from .transcript_topics import (
+    DEFAULT_TRANSCRIPT_LAYOUT,
     TopicMeta,
     build_topic_rows,
     list_transcript_layouts,
@@ -84,7 +85,7 @@ class TranscriptView(QTextEdit):
         self._generate_enabled = True
         self._selected_key = None
         self._row_keys = []
-        self._mode = LAYOUTS[0][0]
+        self._mode = DEFAULT_TRANSCRIPT_LAYOUT
         self._splitter = Bunkai()
         self._markers = []
         self._topic_rail_nodes = []

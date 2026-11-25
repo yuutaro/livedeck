@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from .core import Speaker
-from .dialogue import is_backchannel
+from .dialogue import DialogueState, is_backchannel
 from .transcript_layout import Fragment
 
 
@@ -20,6 +20,7 @@ class TranscriptLayoutSpec:
 
 
 _LAYOUT_REGISTRY: dict[str, TranscriptLayoutSpec] = {}
+DEFAULT_TRANSCRIPT_LAYOUT = 'topic_chat_a'
 
 
 def register_transcript_layout(spec: TranscriptLayoutSpec) -> None:
@@ -113,6 +114,40 @@ class PairedTurnRow:
     answer_key: int | None
     side_backchannels: tuple[tuple[int, Fragment], ...] = ()
     waiting: bool = False
+
+
+def topic_map_from_dialogue_state(state: DialogueState) -> dict[int, TopicMeta]:
+    """Build an end_ns -> TopicMeta map directly from live/replay DialogueState."""
+    if not state.utterances:
+        return {}
+    topic_by_turn: dict[str, TopicMeta] = {}
+    for topic in state.topics:
+        meta = TopicMeta(
+            topic_id=topic.topic_id,
+            label=topic.label,
+            intents=topic.intents,
+            waiting=False,
+        )
+        for tid in topic.utterance_ids:
+            topic_by_turn[tid] = meta
+
+    pending_ids = set(state.pending_interviewer_ids)
+    result: dict[int, TopicMeta] = {}
+    last_meta = TopicMeta(topic_id='setup', label='挨拶・準備', intents=(), waiting=False)
+    for rec in state.utterances:
+        assigned = topic_by_turn.get(rec.turn_id)
+        if assigned is not None:
+            last_meta = assigned
+            result[rec.utterance.end_ns] = assigned
+        else:
+            is_waiting = rec.turn_id in pending_ids
+            result[rec.utterance.end_ns] = TopicMeta(
+                topic_id=last_meta.topic_id,
+                label=last_meta.label,
+                intents=last_meta.intents,
+                waiting=is_waiting,
+            )
+    return result
 
 
 def load_session_topic_map(workspace_root: Path | None, conversation) -> dict[int, TopicMeta]:

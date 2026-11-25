@@ -7,9 +7,9 @@ from time import monotonic_ns
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from .audio import REPLAY_EOF_ID
-from .classifiers import DEFAULT_CLASSIFIER
 from .core import AnswerModel, AnswerPlanner, Cutoff, Interview, InterviewSettings, Search, Speaker, Utterance
-from .generation import Timing, generate_answer, generate_parallel_answers
+from .dialogue import DialogueAnalyzer, DialogueState, TurnAction, TurnAnalysis
+from .generation import Timing, analyze_and_generate, generate_answer
 from .stt_engine import FRAME_NS
 
 
@@ -18,6 +18,7 @@ class _Request:
     id: int
     frame: int
     started_ns: int
+    force: bool = True
 
 
 class AnswerGeneration(QThread):
@@ -69,25 +70,46 @@ class AnswerGeneration(QThread):
             self._task = self._loop = None
 
 
-class ParallelAnswerGeneration(QThread):
-    update = Signal(str, object)
-    outcome = Signal(str, object, str)
-    failed = Signal(str)
+class DialogueAnswerGeneration(QThread):
+    analysis_ready = Signal(object)
+    question_ready = Signal(str)
+    update = Signal(object)
+    outcome = Signal(object, str)
 
-    def __init__(self, cutoff, settings, search, llm_config, responder_names, started_ns, parent, *,
-                 classifier_name: str = DEFAULT_CLASSIFIER, planner=None):
+    def __init__(
+        self,
+        interview: Interview,
+        dialogue: DialogueState,
+        cutoff_fallback: Cutoff | None,
+        settings: InterviewSettings,
+        search: Search,
+        analyzer: DialogueAnalyzer,
+        planner,
+        started_ns: int,
+        parent,
+        *,
+        force: bool = False,
+    ):
         super().__init__(parent)
-        self.cutoff = cutoff
+        self.interview = interview
+        self.dialogue = dialogue.clone()
+        self.cutoff_fallback = cutoff_fallback
         self.settings = settings
         self.search = search
-        self.llm_config = llm_config
-        self.responder_names = tuple(responder_names)
+        self.analyzer = analyzer
+        self.planner = planner
         self.started_ns = started_ns
         self.flush_ns = monotonic_ns()
-        self.classifier_name = classifier_name
-        self.planner = planner
+        self.force = force
         self._loop = None
         self._task = None
+        self.has_answer = False
+        self.analysis: TurnAnalysis | None = None
+        self.resolved_cutoff: Cutoff | None = None
+
+    @property
+    def cutoff(self) -> Cutoff | None:
+        return self.resolved_cutoff or self.cutoff_fallback
 
     def cancel(self):
         self.requestInterruption()
@@ -95,36 +117,47 @@ class ParallelAnswerGeneration(QThread):
         if loop is not None and task is not None:
             try:
                 loop.call_soon_threadsafe(task.cancel)
-            except RuntimeError:
+            except RuntimeError:  # loop already closed
                 pass
 
-    async def _run(self):
+    async def _generate(self):
         self._loop = asyncio.get_running_loop()
         self._task = asyncio.current_task()
         if self.isInterruptionRequested():
             return
-        try:
-            await generate_parallel_answers(
-                self.cutoff,
-                self.settings,
-                self.search,
-                self.llm_config,
-                self.responder_names,
-                self.started_ns,
-                self.flush_ns,
-                lambda rid, proposal: self.update.emit(rid, proposal),
-                lambda rid, timing, error: self.outcome.emit(rid, timing, error),
-                classifier_name=self.classifier_name,
-                planner=self.planner,
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            self.failed.emit(str(exc) or '並列比較の実行に失敗しました。')
+
+        def on_analysis(analysis: TurnAnalysis):
+            self.analysis = analysis
+            self.analysis_ready.emit(analysis)
+
+        def on_question(question: str):
+            self.question_ready.emit(question)
+
+        def update(proposal):
+            self.has_answer |= bool(proposal.text.strip())
+            self.resolved_cutoff = proposal.cutoff
+            self.update.emit(proposal)
+
+        _, timing, error = await analyze_and_generate(
+            self.interview,
+            self.dialogue,
+            self.cutoff_fallback,
+            self.settings,
+            self.search,
+            self.analyzer,
+            self.planner,
+            self.started_ns,
+            self.flush_ns,
+            update,
+            force=self.force,
+            on_analysis=on_analysis,
+            on_question=on_question,
+        )
+        self.outcome.emit(timing, error)
 
     def run(self):
         try:
-            asyncio.run(self._run())
+            asyncio.run(self._generate())
         except asyncio.CancelledError:
             pass
         finally:
@@ -135,6 +168,7 @@ class Session(QObject):
     status_changed = Signal(str)
     capabilities_changed = Signal()
     transcript_changed = Signal()
+    topics_changed = Signal()
     question_changed = Signal(str)
     proposal_changed = Signal(object)
     timing_changed = Signal(object)
@@ -143,6 +177,8 @@ class Session(QObject):
         super().__init__(parent)
         self.stt, self.capture = stt, capture
         self.interview = Interview()
+        self.dialogue = DialogueState()
+        self._turn_seq = 0
         self.interims: dict[Speaker, str] = {}
         self.interim_starts: dict[Speaker, int] = {}
         self.status = "文字起こしを準備しています…"
@@ -155,10 +191,12 @@ class Session(QObject):
         self._previous_cut_ns = None
         self._pending = None
         self._generation = None
+        self._reask_after_cancel = False
         self._seen_requests = 0
         self._settings: InterviewSettings | None = None
         self._search: Search | None = None
         self._model: AnswerModel | None = None
+        self._analyzer: DialogueAnalyzer | None = None
         stt.ready.connect(self._stt_ready)
         stt.failed.connect(self._input_failed)
         stt.transcript.connect(self._transcript)
@@ -189,13 +227,14 @@ class Session(QObject):
         self.stt.start()
 
     def start(self, monitor: str, microphone: str, settings: InterviewSettings, search: Search,
-              model: AnswerModel | AnswerPlanner, *, auto_answer: bool = False):
+              model: AnswerModel | AnswerPlanner, *, auto_answer: bool = False,
+              analyzer: DialogueAnalyzer | None = None):
         if not self.can_start:
             return
         self._test_mode = False
         self._test_finished = False
         self._reset_transcript()
-        self._settings, self._search, self._model = settings, search, model
+        self._settings, self._search, self._model, self._analyzer = settings, search, model, analyzer
         self._auto_answer = auto_answer
         self._status("音声入力を開始しています…")
         try:
@@ -210,6 +249,7 @@ class Session(QObject):
         self._test_mode = True
         self._test_finished = False
         self._auto_answer = False
+        self._analyzer = None
         try:
             self.capture.start_replay(paths)
         except (FileNotFoundError, EOFError, OSError, ValueError, RuntimeError) as exc:
@@ -220,15 +260,19 @@ class Session(QObject):
 
     def _reset_transcript(self):
         self.interview = Interview()
+        self.dialogue = DialogueState()
+        self._turn_seq = 0
         self.interims.clear()
         self.interim_starts.clear()
         self._previous_cut_ns = None
+        self._reask_after_cancel = False
         self.transcript_changed.emit()
+        self.topics_changed.emit()
         self.question_changed.emit("")
         self.proposal_changed.emit(None)
         self.timing_changed.emit(None)
 
-    def ask(self):
+    def ask(self, *, force: bool = True):
         if not self.can_ask:
             return
         self._seen_requests += 1
@@ -238,11 +282,14 @@ class Session(QObject):
         except RuntimeError as exc:
             self._status(str(exc), "error")
             return
-        self._pending = _Request(self._seen_requests, frame, started)
-        self.question_changed.emit("")
-        self.proposal_changed.emit(None)
-        self.timing_changed.emit(None)
-        self._status("区切りまでの文字起こしを確定しています…")
+        self._pending = _Request(self._seen_requests, frame, started, force=force)
+        if force or self._analyzer is None:
+            self.question_changed.emit("")
+            self.proposal_changed.emit(None)
+            self.timing_changed.emit(None)
+            self._status("区切りまでの文字起こしを確定しています…")
+        else:
+            self._status("発話内容を解析しています…")
 
     @Slot()
     def _stt_ready(self):
@@ -275,6 +322,7 @@ class Session(QObject):
             return
         speaker = Speaker(event["speaker"])
         text = event["text"].strip()
+        recorded = None
         if event["type"] == "interim":
             self.interims[speaker] = text
             self.interim_starts[speaker] = event["start_frame"] * FRAME_NS
@@ -282,12 +330,27 @@ class Session(QObject):
             self.interims.pop(speaker, None)
             self.interim_starts.pop(speaker, None)
             if text:
-                self.interview.record(Utterance(speaker, event["start_frame"] * FRAME_NS,
-                                                event["end_frame"] * FRAME_NS, text))
+                utterance = Utterance(speaker, event["start_frame"] * FRAME_NS,
+                                      event["end_frame"] * FRAME_NS, text)
+                self.interview.record(utterance)
+                self._turn_seq += 1
+                recorded = self.dialogue.record(f"t{self._turn_seq:04d}", utterance)
+                self.topics_changed.emit()
         self.transcript_changed.emit()
-        if (self._auto_answer and self.can_ask and speaker is Speaker.INTERVIEWER
+        if (self._auto_answer and speaker is Speaker.INTERVIEWER
                 and text and event["type"] == "final" and event.get("pause") is True):
-            self.ask()
+            if self._analyzer is not None:
+                # Layer 0 (0ms): ignore interviewer backchannels during applicant's answer.
+                if recorded is not None and recorded.backchannel:
+                    return
+                if self.can_ask:
+                    self.ask(force=False)
+                elif self._generation is not None and not self._closing:
+                    # Preempt in-flight analysis/generation when the interviewer keeps speaking.
+                    self._reask_after_cancel = True
+                    self._generation.cancel()
+            elif self.can_ask:
+                self.ask()
 
     @Slot(object)
     def _flushed(self, event):
@@ -300,6 +363,31 @@ class Session(QObject):
             return
         self._pending = None
         cutoff = self.interview.snapshot(pending.frame * FRAME_NS, after_ns=self._previous_cut_ns)
+        if self._analyzer is not None:
+            if not self.dialogue.pending_interviewer_ids and cutoff is None:
+                self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
+                return
+            generation = DialogueAnswerGeneration(
+                self.interview,
+                self.dialogue,
+                cutoff,
+                self._settings,
+                self._search,
+                self._analyzer,
+                self._model,
+                pending.started_ns,
+                self,
+                force=pending.force,
+            )
+            self._generation = generation
+            generation.analysis_ready.connect(self._analysis_ready)
+            generation.question_ready.connect(self._question_ready)
+            generation.update.connect(self._proposal)
+            generation.outcome.connect(self._outcome)
+            generation.finished.connect(self._finished)
+            self._status("発話内容を解析しています…")
+            generation.start()
+            return
         if cutoff is None:
             self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
             return
@@ -313,6 +401,21 @@ class Session(QObject):
         generation.start()
 
     @Slot(object)
+    def _analysis_ready(self, analysis: TurnAnalysis):
+        if self._closing or not self._capture_ready:
+            return
+        if analysis.action != TurnAction.WAIT:
+            self.dialogue.apply_analysis(analysis)
+        self.topics_changed.emit()
+
+    @Slot(str)
+    def _question_ready(self, question: str):
+        if self._closing or not self._capture_ready:
+            return
+        self.question_changed.emit(question)
+        self._status("回答案を生成しています…")
+
+    @Slot(object)
     def _proposal(self, proposal):
         if not self._closing and self._capture_ready:
             self.proposal_changed.emit(proposal)
@@ -320,12 +423,22 @@ class Session(QObject):
     @Slot(object, str)
     def _outcome(self, timing, error):
         if not self._closing and self._capture_ready:
-            if not error and self._generation is not None:
-                self._previous_cut_ns = self._generation.cutoff.time_ns
+            gen = self._generation
+            waited = (isinstance(gen, DialogueAnswerGeneration)
+                      and gen.analysis is not None
+                      and gen.analysis.action == TurnAction.WAIT
+                      and not gen.force
+                      and not error
+                      and timing is None)
+            if waited:
+                self._status("聞き取り中（質問の確定を待機中…）")
+                return
+            if not error and gen is not None and gen.cutoff is not None:
+                self._previous_cut_ns = gen.cutoff.time_ns
             self.timing_changed.emit(timing)
             if error:
                 self._status(error, "error")
-            elif self._generation is not None and self._generation.has_answer:
+            elif gen is not None and gen.has_answer:
                 self._status("回答案を表示しました。引き続き聞き取り中です。")
             else:
                 self._status("聞き取り中")
@@ -336,6 +449,9 @@ class Session(QObject):
         if generation is not None:
             generation.deleteLater()
         self.capabilities_changed.emit()
+        if self._reask_after_cancel and not self._closing and self._capture_ready and self.can_ask:
+            self._reask_after_cancel = False
+            self.ask(force=False)
 
     @Slot()
     def end(self):

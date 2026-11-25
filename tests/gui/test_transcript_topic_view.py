@@ -38,7 +38,7 @@ def test_build_topic_rows_pairs_backchannels_beside_primary_speaker():
     assert rows[-1].is_topic_end is True
 
 
-def test_replay_page_switches_to_topic_chat_a_and_renders_live_session():
+def test_replay_page_defaults_to_topic_chat_a_and_renders_live_session():
     app = QApplication.instance() or QApplication([])
     ws = Workspace(Path('examples/workspaces/niihama-beverage'))
     conv = ConversationStore(ws.root).load('2027-04-15_05-30-00-main1-live')
@@ -49,13 +49,10 @@ def test_replay_page_switches_to_topic_chat_a_and_renders_live_session():
     page.load_conversation(ws, conv)
     layout_ids = [spec.id for spec in list_transcript_layouts()]
     assert 'timeline' in layout_ids and 'topic_chat_a' in layout_ids
-
-    idx = page.layout_picker.findData('topic_chat_a')
-    assert idx >= 0
-    page.layout_picker.setCurrentIndex(idx)
+    assert not hasattr(page, 'layout_picker')
+    assert page.history._mode == 'topic_chat_a'
     app.processEvents()
 
-    assert page.history._mode == 'topic_chat_a'
     text = page.history.toPlainText()
     assert '学園祭受付の待機列分離' in text
     assert 'スーパー無糖飲料POP提案' in text

@@ -55,7 +55,7 @@ def test_ingcrowd_replay_feeds_independent_tracks_and_flushes_eof(tmp_path, monk
         }
         transcript = view.history.toPlainText()
         assert transcript.index('16') < transcript.index('32')
-        assert '面接官' not in transcript and '自分' not in transcript
+        assert '面接官' in transcript and '自分' in transcript
     finally:
         window.close()
         qt_app.processEvents()

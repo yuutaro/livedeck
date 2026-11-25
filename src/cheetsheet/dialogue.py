@@ -9,6 +9,7 @@ import json
 import re
 from typing import Protocol, runtime_checkable
 
+import httpcore  # noqa: F401 - avoid lazy import stall inside QThread workers
 import httpx
 from openai import APIError, AsyncOpenAI, DefaultAsyncHttpxClient
 
@@ -98,6 +99,15 @@ class DialogueState:
         self._by_id: dict[str, RecordedUtterance] = {}
         self._topics: list[TopicSegment] = []
         self._pending_interviewer_ids: list[str] = []
+
+    def clone(self) -> DialogueState:
+        """Return an independent shallow copy safe to inspect/advance on a worker thread."""
+        copied = DialogueState()
+        copied._utterances = list(self._utterances)
+        copied._by_id = dict(self._by_id)
+        copied._topics = list(self._topics)
+        copied._pending_interviewer_ids = list(self._pending_interviewer_ids)
+        return copied
 
     @property
     def utterances(self) -> tuple[RecordedUtterance, ...]:

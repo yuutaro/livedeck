@@ -6,7 +6,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+import httpcore  # noqa: F401 - avoid lazy import stall inside QThread workers
 import httpx
+import openai.resources.chat  # noqa: F401 - preload lazy client.chat resources before QThread start
 from openai import APIError, APIStatusError, APITimeoutError, AsyncOpenAI, DefaultAsyncHttpxClient
 
 from .core import AnswerDelta, AnswerRequest

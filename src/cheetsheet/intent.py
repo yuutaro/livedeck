@@ -106,6 +106,39 @@ class IntentPlanner:
     def responder_id(self) -> str:
         return self.responder.spec.id
 
+    def _route_parts(self, cutoff, items, settings, search) -> tuple[tuple[RoutedPart, ...], tuple[str, ...]]:
+        """Map (Intent, question_text) pairs to RoutedParts using local retrieval policy."""
+        actionable = any(intent not in {Intent.GREETING, Intent.NO_ACTION} for intent, _ in items)
+        routed: list[RoutedPart] = []
+        for intent, part_question in items:
+            sub = replace(cutoff, question=part_question.strip() or cutoff.question)
+            empty = AnswerRequest(sub, InterviewSettings(), ())
+            if intent == Intent.NO_ACTION or (intent == Intent.GREETING and actionable):
+                continue
+            if intent == Intent.GREETING:
+                routed.append(RoutedPart(empty, fixed_text='よろしくお願いいたします。'))
+                break
+            if intent == Intent.UNKNOWN:
+                routed.append(RoutedPart(empty, fixed_text='質問の意図を確認してから答える。'))
+                continue
+            route = ROUTES[intent]
+            if intent == Intent.KNOWLEDGE:
+                # Do not send personal settings, other portions of a compound question,
+                # or the full interview history to the knowledge-answer request.
+                sub = replace(sub, history=())
+                answer_settings = InterviewSettings()
+            else:
+                answer_settings = settings
+            if isinstance(search, DocumentIndex):
+                injected, ranked = search.route_sources(sub, route.fixed, route.searchable, settings.target_id)
+                evidence = injected + ranked
+            else:
+                evidence = ranked = search.search(sub)[:3] if intent == Intent.EXPERIENCE else ()
+            routed.append(RoutedPart(AnswerRequest(sub, answer_settings, evidence), route=route, ranked=ranked))
+        intents = tuple(dict.fromkeys(intent.value for intent, _ in items
+                                      if not (intent == Intent.GREETING and actionable)))
+        return tuple(routed), intents
+
     async def plan_routes(self, cutoff, settings, search) -> tuple[tuple[RoutedPart, ...], tuple[str, ...]]:
         question = cutoff.question
         if hasattr(self.classify, 'classify') and hasattr(self.classify, 'spec'):
@@ -123,36 +156,24 @@ class IntentPlanner:
                     parts = validate_parts(question, await self.classify(question, cutoff.history[-6:]))
             except (LLMError, ValueError, TimeoutError):
                 parts = (IntentPart(Intent.UNKNOWN, 0, len(question)),)
-        actionable = any(p.intent not in {Intent.GREETING, Intent.NO_ACTION} for p in parts)
-        routed: list[RoutedPart] = []
-        for part in parts:
-            sub = replace(cutoff, question=question[part.start:part.end].strip())
-            empty = AnswerRequest(sub, InterviewSettings(), ())
-            if part.intent == Intent.NO_ACTION or (part.intent == Intent.GREETING and actionable):
-                continue
-            if part.intent == Intent.GREETING:
-                routed.append(RoutedPart(empty, fixed_text='よろしくお願いいたします。'))
-                break
-            if part.intent == Intent.UNKNOWN:
-                routed.append(RoutedPart(empty, fixed_text='質問の意図を確認してから答える。'))
-                continue
-            route = ROUTES[part.intent]
-            if part.intent == Intent.KNOWLEDGE:
-                # Do not send personal settings, other portions of a compound question,
-                # or the full interview history to the knowledge-answer request.
-                sub = replace(sub, history=())
-                answer_settings = InterviewSettings()
-            else:
-                answer_settings = settings
-            if isinstance(search, DocumentIndex):
-                injected, ranked = search.route_sources(sub, route.fixed, route.searchable, settings.target_id)
-                evidence = injected + ranked
-            else:
-                evidence = ranked = search.search(sub)[:3] if part.intent == Intent.EXPERIENCE else ()
-            routed.append(RoutedPart(AnswerRequest(sub, answer_settings, evidence), route=route, ranked=ranked))
-        intents = tuple(dict.fromkeys(p.intent.value for p in parts
-                                      if not (p.intent == Intent.GREETING and actionable)))
-        return tuple(routed), intents
+        items = tuple((part.intent, question[part.start:part.end].strip()) for part in parts)
+        return self._route_parts(cutoff, items, settings, search)
+
+    def plan_from_analysis(self, cutoff, analysis, settings, search, *, responder: Responder | None = None) -> AnswerPlan:
+        """Build an AnswerPlan directly from a mid-stage TurnAnalysis (no second classifier hop)."""
+        from .dialogue import TurnAction
+
+        if analysis.action == TurnAction.WAIT or not analysis.parts:
+            return AnswerPlan((), ())
+        items = []
+        for part in analysis.parts:
+            try:
+                intent = Intent(part.intent)
+            except ValueError:
+                intent = Intent.UNKNOWN
+            items.append((intent, part.question or analysis.resolved_question or cutoff.question))
+        routed, intents = self._route_parts(cutoff, tuple(items), settings, search)
+        return self.build_plan(routed, intents, responder=responder)
 
     def build_plan(self, routed: tuple[RoutedPart, ...], intents: tuple[str, ...],
                    *, responder: Responder | None = None) -> AnswerPlan:

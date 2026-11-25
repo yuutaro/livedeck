@@ -9,7 +9,8 @@ from time import monotonic_ns
 from typing import NamedTuple
 
 from .classifiers import DEFAULT_CLASSIFIER, build_classifier
-from .core import AnswerPlan, Interview
+from .core import AnswerPlan, Cutoff, Interview
+from .dialogue import DEFAULT_ANALYZER, DialogueAnalyzer, DialogueState, TurnAction, TurnAnalysis, build_analyzer
 from .intent import IntentPlanner
 from .llm import LLMError, OpenAIAnswerModel
 from .responders import DEFAULT_RESPONDER, get_responder
@@ -70,6 +71,73 @@ class _StaticPlanner:
     async def prepare(self, cutoff, settings, search):
         del cutoff, settings, search
         return self._plan
+
+
+def dialogue_analyzer(config, *, analyzer_name: str = DEFAULT_ANALYZER) -> DialogueAnalyzer:
+    return build_analyzer(analyzer_name, config)
+
+
+async def analyze_and_generate(
+    interview: Interview,
+    state: DialogueState,
+    cutoff_fallback: Cutoff | None,
+    settings,
+    search,
+    analyzer: DialogueAnalyzer,
+    planner: IntentPlanner,
+    started_ns: int,
+    flush_ns: int,
+    update,
+    *,
+    force: bool = False,
+    on_analysis=None,
+    on_question=None,
+) -> tuple[TurnAnalysis | None, Timing | None, str]:
+    """2-hop pipeline: (1) mid-stage DialogueAnalyzer -> (2) topic-scoped search + responder stream.
+
+    When `analyzer` returns WAIT and `force` is False, skips answer generation without error.
+    When `force` is True (manual user trigger), falls back to `cutoff_fallback` + `planner.prepare`.
+    """
+    working = state.clone()
+    try:
+        timeout_s = getattr(getattr(analyzer, 'spec', None), 'timeout_s', 12.0)
+        async with asyncio.timeout(timeout_s):
+            analysis = await analyzer.analyze(working, settings)
+    except TimeoutError:
+        return None, None, '対話状態の解析がタイムアウトしました。'
+    except LLMError as exc:
+        return None, None, str(exc)
+    except Exception:
+        return None, None, '対話状態を解析できませんでした。設定と接続先を確認してください。'
+
+    if on_analysis is not None:
+        on_analysis(analysis)
+
+    if analysis.action == TurnAction.WAIT:
+        if not force:
+            return analysis, None, ''
+        if cutoff_fallback is None:
+            return analysis, None, '新しい質問が聞き取れませんでした。音声入力を確認してください。'
+        if on_question is not None:
+            on_question(cutoff_fallback.question)
+        timing, error = await generate_answer(
+            interview, cutoff_fallback, settings, search, planner, started_ns, flush_ns, update,
+        )
+        return analysis, timing, error
+
+    working.apply_analysis(analysis)
+    cutoff = working.cutoff_for_active_topic() or cutoff_fallback
+    if cutoff is None:
+        return analysis, None, '新しい質問が聞き取れませんでした。音声入力を確認してください。'
+    if on_question is not None:
+        on_question(cutoff.question)
+
+    plan = planner.plan_from_analysis(cutoff, analysis, settings, search)
+    static_model = _StaticPlanner(plan, getattr(planner, 'responder', None))
+    timing, error = await generate_answer(
+        interview, cutoff, settings, search, static_model, started_ns, flush_ns, update,
+    )
+    return analysis, timing, error
 
 
 async def generate_parallel_answers(

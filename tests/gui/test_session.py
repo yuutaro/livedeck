@@ -248,10 +248,10 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert view.ask.isEnabled()
         assert view.source_card.isHidden() and view.question.isHidden()
         stt.turn("i", 0, 90, "プロジェクトAで担当した研究用UIは", "interim")
-        assert view.history_mode is None and window.replay.history_mode is None
-        assert view.history._mode == window.replay.history._mode == 'timeline'
+        assert not hasattr(view, 'history_mode') and not hasattr(window.replay, 'history_mode')
+        assert view.history._mode == window.replay.history._mode == 'topic_chat_a'
         transcript = view.history.toPlainText()
-        assert '00:00' in transcript and '面接官' not in transcript
+        assert '00:00' in transcript and '面接官' in transcript
         assert view.timeline_legend.isVisible()
         assert transcript.count('プロジェクトAで担当した研究用UIは') == 1
         cursor = view.history.document().find('プロジェクトA')
@@ -269,15 +269,6 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert not cursor.charFormat().fontItalic()
         assert not view.history._interim_ends
         assert not view.history._caret_timer.isActive()
-        history = view.history
-        point = history.cursorRect(cursor).center()
-        QTest.mouseMove(history.viewport(), point)
-        until(lambda: history._hover_row == 0)
-        assert history._timeline_table.cellAt(0, 1).format().background().color().name() == '#262e38'
-        window.settings.timeline_hover.setChecked(False)
-        assert storage.value('ui/timeline_hover', type=bool) is False and history._hover_row is None
-        QTest.mouseMove(history.viewport(), point + QPoint(2, 0))
-        assert history._hover_row is None
         stt.ack(1, 100)
         until(lambda: view.ask.isEnabled())
         assert "研究用のUI" in view.answer.toPlainText()
@@ -308,3 +299,67 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         window.close()
         window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_session_with_dialogue_analyzer_filters_backchannels_waits_and_merges_topic(session):
+    from cheetsheet.dialogue import build_analyzer
+    from cheetsheet.intent import IntentPlanner
+
+    session, stt, capture = session
+    requests = []
+    topic_updates = []
+
+    class DummyModel:
+        def __init__(self, _prompt):
+            pass
+
+        async def stream(self, request):
+            requests.append(request)
+            yield AnswerDelta("一言: 案内専任を置いて列を分離した。")
+
+    async def fallback_classify(_q, _h):
+        from cheetsheet.intent import Intent, IntentPart
+        return (IntentPart(Intent.EXPERIENCE, 0, len(_q)),)
+
+    planner = IntentPlanner(fallback_classify, DummyModel)
+    analyzer = build_analyzer('heuristic_offline')
+    session.topics_changed.connect(lambda: topic_updates.append(len(session.dialogue.topics)))
+
+    session.boot()
+    session.start("monitor", "mic", InterviewSettings(), DocumentIndex(), planner,
+                  auto_answer=True, analyzer=analyzer)
+
+    # 1) Interviewer backchannel must not trigger auto cut (0ms Layer 0 filter).
+    stt.turn("i", 0, 10, "なるほど。", pause=True)
+    assert capture.cuts == []
+
+    # 2) Premise / incomplete interviewer utterance triggers analysis -> WAIT (no answer generated).
+    capture.frame = 30
+    stt.turn("i", 15, 30, "学園祭の受付班のお話なんですけど、", pause=True)
+    assert capture.cuts == [1]
+    stt.ack(1, 30)
+    until(lambda: session.can_ask)
+    assert requests == []
+    assert "待機中" in session.status
+    assert session.dialogue.topics == ()
+
+    # 3) Applicant backchannel + interviewer actual question -> SHIFT with merged question & 2-hop answer.
+    stt.turn("u", 31, 35, "はい。")
+    capture.frame = 60
+    stt.turn("i", 40, 60, "具体的にどんな工夫をしましたか？", pause=True)
+    assert capture.cuts == [1, 2]
+    stt.ack(2, 60)
+    until(lambda: session.can_ask)
+    assert len(requests) == 1
+    assert "受付班" in requests[0].cutoff.question and "工夫" in requests[0].cutoff.question
+    assert len(session.dialogue.topics) == 1
+    assert topic_updates[-1] == 1
+
+    # 4) Manual ask(force=True) overrides WAIT and forces answer generation.
+    capture.frame = 90
+    stt.turn("i", 70, 90, "スーパーのアルバイトのお話なんですけど、", pause=False)
+    session.ask(force=True)
+    assert capture.cuts == [1, 2, 3]
+    stt.ack(3, 90)
+    until(lambda: session.can_ask)
+    assert len(requests) == 2

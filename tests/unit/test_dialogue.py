@@ -169,3 +169,64 @@ def test_heuristic_offline_analyzer_smoke():
     second = asyncio.run(analyzer.analyze(state, InterviewSettings()))
     assert second.action == TurnAction.SHIFT
     assert second.intents == ('self_intro',)
+
+
+def test_plan_from_analysis_and_analyze_and_generate_two_hop():
+    from cheetsheet.core import AnswerDelta, Interview
+    from cheetsheet.generation import analyze_and_generate
+    from cheetsheet.intent import IntentPlanner
+    from cheetsheet.search import DocumentIndex
+    from cheetsheet.transcript_topics import topic_map_from_dialogue_state
+
+    classify_calls = []
+
+    async def forbidden_classify(*_args, **_kwargs):
+        classify_calls.append(True)
+        raise AssertionError('2-hop dialogue pipeline must not invoke standalone classifier on SHIFT/CONTINUE')
+
+    seen_requests = []
+
+    class DummyModel:
+        def __init__(self, prompt):
+            self.prompt = prompt
+
+        async def stream(self, request):
+            seen_requests.append(request)
+            yield AnswerDelta('一言: 列を案内専任で分離した。')
+
+    planner = IntentPlanner(forbidden_classify, DummyModel)
+    analyzer = build_analyzer('heuristic_offline')
+    state = DialogueState()
+    state.record('t0001', _u(1, Speaker.INTERVIEWER, '学園祭の受付班のお話なんですけど、'))
+
+    # 1) WAIT turn with force=False skips generation completely.
+    proposals = []
+    analysis, timing, err = asyncio.run(analyze_and_generate(
+        Interview(), state, None, InterviewSettings(), DocumentIndex(),
+        analyzer, planner, 0, 0, proposals.append, force=False,
+    ))
+    assert analysis is not None and analysis.action == TurnAction.WAIT
+    assert timing is None and err == '' and proposals == []
+    tmap_wait = topic_map_from_dialogue_state(state)
+    end1 = state.utterances[0].utterance.end_ns
+    assert tmap_wait[end1].waiting is True
+
+    # 2) Subsequent question triggers SHIFT -> 2-hop plan_from_analysis -> streaming answer without calling classifier.
+    state.record('t0002', _u(2, Speaker.USER, 'はい。'))
+    state.record('t0003', _u(3, Speaker.INTERVIEWER, '具体的にどんな工夫をしましたか？'))
+    analysis2, timing2, err2 = asyncio.run(analyze_and_generate(
+        Interview(), state, None, InterviewSettings(), DocumentIndex(),
+        analyzer, planner, 0, 0, proposals.append, force=False,
+    ))
+    assert analysis2 is not None and analysis2.action == TurnAction.SHIFT
+    assert err2 == '' and timing2 is not None
+    assert classify_calls == []
+    assert len(seen_requests) == 1
+    assert '受付班' in seen_requests[0].cutoff.question and '工夫' in seen_requests[0].cutoff.question
+    assert proposals and '列を案内専任で分離した' in proposals[-1].text
+
+    state.apply_analysis(analysis2)
+    tmap_active = topic_map_from_dialogue_state(state)
+    end3 = state.utterances[2].utterance.end_ns
+    assert tmap_active[end1].waiting is False and tmap_active[end3].waiting is False
+    assert tmap_active[end1].topic_id == tmap_active[end3].topic_id

@@ -12,26 +12,27 @@ from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QPlainTextEdit, QPushButton,
-    QScrollArea, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .answer_view import AnswerViewHost  # , ParallelCompareDeck
+from .answer_view import AnswerViewHost
 from .audio import PlaybackStream, list_playback_streams, list_sources
 from .classifiers import DEFAULT_CLASSIFIER, list_classifiers
 from .core import Interview, InterviewSettings, Proposal, Speaker
+from .dialogue import DEFAULT_ANALYZER, DialogueState, TurnAction
 from .eval_view import EvalBenchmarkPage
 from .full_eval import EvaluationBatch, EvaluationStore
-from .generation import routed_model
+from .generation import dialogue_analyzer, routed_model
 from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
 from .attempts import Attempt, AttemptStore, Conditions
-from .responders import DEFAULT_RESPONDER  # , list_responders
-from .session import AnswerGeneration  # , ParallelAnswerGeneration
+from .responders import DEFAULT_RESPONDER
+from .session import AnswerGeneration, DialogueAnswerGeneration
 from .llm import LLMConfig
 from .search import DocumentIndex
 from .transcript_layout import Fragment
-from .transcript_topics import load_session_topic_map
-from .transcript_view import LAYOUTS, TimelineLegend, TranscriptView
+from .transcript_topics import load_session_topic_map, topic_map_from_dialogue_state
+from .transcript_view import TimelineLegend, TranscriptView
 from .workspace_view import WorkspacePage
 
 
@@ -113,7 +114,6 @@ def text_view():
 
 class SettingsPage(QWidget):
     classifier_changed = Signal(str)
-    responder_changed = Signal(str)
 
     def __init__(self, storage: QSettings, sources, playback_streams):
         super().__init__()
@@ -156,10 +156,6 @@ class SettingsPage(QWidget):
         self.auto = QCheckBox("相手の発話が約0.9秒止まったら回答案を生成する")
         self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
         form.addRow("自動生成", self.auto)
-        self.timeline_hover = QCheckBox("マウスを重ねた発言を強調する")
-        self.timeline_hover.setChecked(storage.value("ui/timeline_hover", True, type=bool))
-        self.timeline_hover.toggled.connect(lambda enabled: storage.setValue("ui/timeline_hover", enabled))
-        form.addRow("タイムライン", self.timeline_hover)
         self.developer_mode = QCheckBox()
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
@@ -169,12 +165,6 @@ class SettingsPage(QWidget):
         self.classifier.currentIndexChanged.connect(self._on_classifier_changed)
         form.addRow('種別判定器', self.classifier)
         self.refresh_classifiers(selected=storage.value('dev/classifier', DEFAULT_CLASSIFIER))
-        # Responder selector omitted per docs/answer-ux-design.md (fixed to cue_card).
-        # self.responder = QComboBox()
-        # self.responder.setAccessibleName('回答形式')
-        # self.responder.currentIndexChanged.connect(self._on_responder_changed)
-        # form.addRow('回答形式', self.responder)
-        # self.refresh_responders(selected=storage.value('dev/responder', DEFAULT_RESPONDER))
         self.developer_mode.toggled.connect(self._update_developer_rows)
         self._update_developer_rows(self.developer_mode.isChecked())
         save = QPushButton("設定を保存")
@@ -275,7 +265,6 @@ class SettingsPage(QWidget):
 
     def _update_developer_rows(self, enabled: bool):
         self.form.setRowVisible(self.classifier, enabled)
-        # self.form.setRowVisible(self.responder, enabled)
 
     def selected_classifier(self) -> str:
         if not self.developer_mode.isChecked():
@@ -314,7 +303,7 @@ class SettingsPage(QWidget):
 
 
 class InterviewPage(QWidget):
-    def __init__(self, *, review=False, title_text=None, compare_intents=False, show_layout_selector=False):
+    def __init__(self, *, review=False, title_text=None, compare_intents=False):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 18)
@@ -365,17 +354,8 @@ class InterviewPage(QWidget):
         self.timeline_legend = TimelineLegend()
         history_header.addWidget(self.timeline_legend)
         self.history_header = history_header
-        self.history_mode = None
-        if show_layout_selector:
-            self.history_mode = QComboBox()
-            self.history_mode.setAccessibleName("会話の表示形式")
-            for mode, title in LAYOUTS:
-                self.history_mode.addItem(title, mode)
-            history_header.addWidget(self.history_mode)
         history_layout.addLayout(history_header)
         self.history = TranscriptView(turn_numbers=review)
-        if self.history_mode is not None:
-            self.history_mode.currentIndexChanged.connect(self._change_history_mode)
         history_layout.addWidget(self.history, 1)
         answer.setObjectName('answerPanel')
         answer_layout = QVBoxLayout(answer)
@@ -414,13 +394,6 @@ class InterviewPage(QWidget):
         self.answer = AnswerViewHost()
         body_layout.addWidget(self.answer)
         self.answer_card = answer_card
-        # Parallel compare deck omitted per docs/answer-ux-design.md; ParallelCompareDeck is kept in answer_view.py.
-        # self.answer_stack = QStackedWidget()
-        # self.parallel_deck = ParallelCompareDeck()
-        # self.answer_stack.addWidget(answer_card)
-        # self.answer_stack.addWidget(self.parallel_deck)
-        # self.answer_stack.setCurrentWidget(answer_card)
-        # answer_layout.addWidget(self.answer_stack, 1)
         answer_layout.addWidget(answer_card, 1)
         self.source_card = QGroupBox()
         self.source_card.setObjectName('sourceCard')
@@ -505,11 +478,6 @@ class InterviewPage(QWidget):
         if self._selected in (None, self._latest_key):
             self._refresh_answer()
 
-    def _change_history_mode(self, _index):
-        mode = self.history_mode.currentData()
-        self.timeline_legend.setVisible(mode == "timeline")
-        self.history.set_mode(mode)
-
     def show_question(self, text):
         self.question.setText(text)
         self.question.setVisible(bool(text))
@@ -559,48 +527,33 @@ class InterviewPage(QWidget):
 class ReplayPage(InterviewPage):
     busy_changed = Signal()
     classifier_changed = Signal(str)
-    responder_changed = Signal(str)
 
     def __init__(self, llm_config, model_factory):
         super().__init__(review=True, title_text='会話リプレイ', compare_intents=True)
         self.llm_config, self.model_factory = llm_config, model_factory
-        self.workspace = self.conversation = self.job = self.parallel_job = None
+        self.workspace = self.conversation = self.job = None
         self.turns = ()
         self.gold = {}
         self.latest_button.setText('選択解除')
         self.queue = []
         self.batch_size = self.batch_errors = 0
-        self._parallel_results = {}
-        self._parallel_view_active = False
+        self._analyzer = None
+        self._use_dialogue_run = False
+        self._replay_dialogue = DialogueState()
+        self._replay_recorded_upto = 0
         self.generate_all = QPushButton('一括生成')
         self.generate_all.clicked.connect(self.start_batch)
-        self.layout_picker = QComboBox()
-        self.layout_picker.setAccessibleName('会話の表示形式')
-        for mode_id, title in LAYOUTS:
-            self.layout_picker.addItem(title, mode_id)
-        self.layout_picker.currentIndexChanged.connect(self._change_replay_layout)
-        self.history_header.addWidget(self.layout_picker)
         self.run_eval = QPushButton('評価を実行')
         self.run_eval.clicked.connect(self.start_evaluation)
-        # Parallel compare UI & responder selector omitted per docs/answer-ux-design.md.
-        # self.compare_responders_btn = QPushButton('3案並列比較')
-        # self.compare_responders_btn.setProperty('primary', True)
-        # self.compare_responders_btn.clicked.connect(self.start_parallel_compare)
-        # self.single_view_btn = QPushButton('単独表示へ')
-        # self.single_view_btn.clicked.connect(self._exit_parallel_view)
-        # self.single_view_btn.hide()
+        self.use_dialogue = QCheckBox('中段アナライザ')
+        self.use_dialogue.setChecked(True)
+        self.use_dialogue.setToolTip('話題統合・wait判定・意図分類を1回で行う中段アナライザ（2-hop）を使用します')
         self.classifier = QComboBox()
         self.classifier.setAccessibleName('種別判定器')
         self.classifier.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.classifier.setMinimumContentsLength(14)
         self.classifier.currentIndexChanged.connect(self._on_classifier_changed)
         self.refresh_classifiers()
-        # self.responder = QComboBox()
-        # self.responder.setAccessibleName('回答形式')
-        # self.responder.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        # self.responder.setMinimumContentsLength(14)
-        # self.responder.currentIndexChanged.connect(self._on_responder_changed)
-        # self.refresh_responders()
         self.temperature = QDoubleSpinBox()
         self.temperature.setRange(-0.01, 2.0)
         self.temperature.setSingleStep(0.1)
@@ -615,15 +568,12 @@ class ReplayPage(InterviewPage):
 
         self.gen_controls = QHBoxLayout()
         self.gen_controls.setSpacing(8)
+        self.gen_controls.addWidget(self.use_dialogue)
         self.gen_controls.addWidget(_nowrap('判定器'))
         self.gen_controls.addWidget(self.classifier)
-        # self.gen_controls.addWidget(_nowrap('形式'))
-        # self.gen_controls.addWidget(self.responder)
         self.gen_controls.addWidget(_nowrap('温度'))
         self.gen_controls.addWidget(self.temperature)
         self.gen_controls.addWidget(self.generate_all)
-        # self.gen_controls.addWidget(self.compare_responders_btn)
-        # self.gen_controls.addWidget(self.single_view_btn)
         self.gen_controls.addWidget(self.run_eval)
         self.gen_controls.addStretch()
         self.layout().insertLayout(self.layout().indexOf(self.session_splitter), self.gen_controls)
@@ -683,87 +633,15 @@ class ReplayPage(InterviewPage):
         if name:
             self.classifier_changed.emit(name)
 
-    def refresh_responders(self, selected: str | None = None):
-        target = selected or self.responder.currentData() or DEFAULT_RESPONDER
-        self.responder.blockSignals(True)
-        try:
-            self.responder.clear()
-            for spec in list_responders():
-                self.responder.addItem(spec.label, spec.id)
-                self.responder.setItemData(self.responder.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
-            idx = self.responder.findData(target)
-            self.responder.setCurrentIndex(max(0, idx))
-        finally:
-            self.responder.blockSignals(False)
-
-    def set_responder(self, name: str):
-        idx = self.responder.findData(name)
-        if idx < 0:
-            self.refresh_responders(selected=name)
-            return
-        if self.responder.currentIndex() != idx:
-            self.responder.blockSignals(True)
-            try:
-                self.responder.setCurrentIndex(idx)
-            finally:
-                self.responder.blockSignals(False)
-
-    def _on_responder_changed(self):
-        name = self.responder.currentData()
-        if not name:
-            return
-        self.responder_changed.emit(name)
-        self._apply_responder_preview(name)
-
-    def _apply_responder_preview(self, name: str):
-        """Show matching cached attempt/parallel output when switching responder, or prompt to regenerate."""
-        if self._selected not in self._answers or self.job is not None or self.parallel_job is not None:
-            return
-        # Prefer an existing parallel result for this responder if present.
-        parallel = self._parallel_results.get(self._selected, {}).get(name)
-        if parallel and parallel[0] is not None:
-            prop, timing, err = parallel
-            self._parallel_view_active = False
-            self._answers[self._selected] = (prop.cutoff.question, prop, err or (
-                f'並列比較結果：{timing.completion_ms / 1000:.2f} 秒' if timing else ''
-            ))
-            self._refresh_answer()
-            return
-        # Otherwise look for the latest saved attempt generated with this responder.
-        rows = self._history.get(self._turn_id(self._selected), ())
-        matched = next((r for r in reversed(rows) if r.conditions.responder == name), None)
-        if matched is not None:
-            self._parallel_view_active = False
-            self._show_attempt(self._selected, matched)
-            self._refresh_answer()
-            return
-        label_text = self.responder.currentText()
-        self.status.setText(f'形式を「{label_text}」に変更しました（「生成」「一括生成」または「3案並列比較」で反映されます）。')
-
-    def _exit_parallel_view(self):
-        self._parallel_view_active = False
-        self.answer_stack.setCurrentWidget(self.answer_card)
-        self.single_view_btn.hide()
-        self._refresh_answer()
-
-    def _change_replay_layout(self, _index=None):
-        mode = self.layout_picker.currentData()
-        if not mode:
-            return
-        self.timeline_legend.setVisible(mode in ('timeline', 'topic_chat_a'))
-        self.history.set_mode(mode)
-
     def clear_conversation(self):
-        self._parallel_results.clear()
-        self._parallel_view_active = False
-        # self.answer_stack.setCurrentWidget(self.answer_card)
-        # self.single_view_btn.hide()
         self.workspace = self.conversation = self.attempt_store = self.eval_store = None
         self._evaluation = None
         self._set_evaluations([])
         self.turns = ()
         self.gold, self._history, self._chosen, self._answers = {}, {}, {}, {}
         self._selected = None
+        self._replay_dialogue = DialogueState()
+        self._replay_recorded_upto = 0
         self.history.set_topic_map({})
         self.history.set_turns(())
         self.status.setText('保存済みの会話を選んでください。')
@@ -912,11 +790,10 @@ class ReplayPage(InterviewPage):
 
     def _refresh_answer(self):
         super()._refresh_answer()
-        available = self.job is None and self.parallel_job is None and not self.queue
+        available = self.job is None and not self.queue
         self.generate_all.setEnabled(available and bool(self._answers))
-        # self.compare_responders_btn.setEnabled(available and self._selected in self._answers)
+        self.use_dialogue.setEnabled(available and bool(self._answers))
         self.classifier.setEnabled(available and bool(self._answers))
-        # self.responder.setEnabled(available and bool(self._answers))
         self.temperature.setEnabled(available and bool(self._answers))
         self.run_eval.setEnabled(available and bool(self.gold))
         self.eval_picker.setVisible(self.eval_picker.count() > 1)
@@ -924,8 +801,6 @@ class ReplayPage(InterviewPage):
         self._refresh_attempts(available and self._evaluation is None)
         self.attempts.setVisible(self.attempts.count() > 0 and self._evaluation is None)
         self.history.set_inline_generate(True, available)
-        # Parallel compare view switching omitted per docs/answer-ux-design.md.
-        # if self._parallel_view_active and self._selected in self._parallel_results: ...
         score = self._show_evaluation()
         proposal = self._answers.get(self._selected, ('', None, None))[1]
         predicted = score.predicted_intents if score else proposal.intents if proposal else ()
@@ -934,19 +809,16 @@ class ReplayPage(InterviewPage):
         self.intent_badges.show_intents(predicted, gold)
 
     def generate_row(self, key):
-        if self.job is None and self.parallel_job is None and key in self._answers:
-            self._parallel_view_active = False
+        if self.job is None and key in self._answers:
             self.select_answer(key)
             self._begin([key], batch=False)
 
     def start_batch(self):
-        if self.job is None and self.parallel_job is None and self._answers:
-            self._parallel_view_active = False
+        if self.job is None and self._answers:
             self._begin(list(self._answers), batch=True)
 
     def start_evaluation(self):
-        if self.job is None and self.parallel_job is None and self.gold:
-            self._parallel_view_active = False
+        if self.job is None and self.gold:
             self._begin([], batch=True, evaluate=True)
 
     def _begin(self, keys, *, batch, evaluate=False):
@@ -959,9 +831,18 @@ class ReplayPage(InterviewPage):
             if self.temperature.value() >= 0:
                 llm_config = replace(llm_config, temperature=self.temperature.value())
             classifier_name = self.classifier.currentData() or DEFAULT_CLASSIFIER
-            responder_name = DEFAULT_RESPONDER  # self.responder.currentData() or DEFAULT_RESPONDER
-            self._conditions = Conditions.capture(config, llm_config, records,
-                                                  classifier=classifier_name, responder=responder_name)
+            responder_name = DEFAULT_RESPONDER
+            self._use_dialogue_run = (self.use_dialogue.isChecked() and self.model_factory is routed_model
+                                      and not evaluate)
+            self._analyzer = (dialogue_analyzer(llm_config, analyzer_name=DEFAULT_ANALYZER)
+                              if self._use_dialogue_run else None)
+            self._replay_dialogue = DialogueState()
+            self._replay_recorded_upto = 0
+            self._conditions = Conditions.capture(
+                config, llm_config, records,
+                classifier=DEFAULT_ANALYZER if self._use_dialogue_run else classifier_name,
+                responder=responder_name,
+            )
             self._model = (routed_model(llm_config, classifier_name=classifier_name, responder_name=responder_name)
                            if self.model_factory is routed_model else self.model_factory(llm_config))
             eval_batch = EvaluationBatch(self.workspace, self.conversation, records, self._conditions) if evaluate else None
@@ -979,12 +860,38 @@ class ReplayPage(InterviewPage):
         self._next_job()
         self.busy_changed.emit()
 
+    def _advance_replay_dialogue(self, upto_key: int):
+        while self._replay_recorded_upto < upto_key and self._replay_recorded_upto < len(self.turns):
+            idx = self._replay_recorded_upto
+            turn = self.turns[idx]
+            turn_id = self.conversation.turns[idx].id
+            self._replay_dialogue.record(turn_id, turn)
+            self._replay_recorded_upto += 1
+
     def _next_job(self):
         key = self.queue.pop(0)
         cutoff = cutoff_at(self.turns, key)
         self._job_key = key
         self._answers[key] = (cutoff.question, None, None)
-        self.job = AnswerGeneration(Interview(), cutoff, self._settings, self._search, self._model, monotonic_ns(), self)
+        if self._use_dialogue_run and self._analyzer is not None:
+            self._advance_replay_dialogue(key)
+            force = not bool(self.batch_size)
+            self.job = DialogueAnswerGeneration(
+                Interview(),
+                self._replay_dialogue,
+                cutoff,
+                self._settings,
+                self._search,
+                self._analyzer,
+                self._model,
+                monotonic_ns(),
+                self,
+                force=force,
+            )
+            self.job.analysis_ready.connect(self._replay_analysis_ready)
+            self.job.question_ready.connect(self._replay_question_ready)
+        else:
+            self.job = AnswerGeneration(Interview(), cutoff, self._settings, self._search, self._model, monotonic_ns(), self)
         self.job.update.connect(self._update)
         self.job.outcome.connect(self._outcome)
         self.job.finished.connect(self._finished)
@@ -993,6 +900,18 @@ class ReplayPage(InterviewPage):
                             if self.batch_size else '回答案を生成中…')
         self._refresh_answer()
         self.job.start()
+
+    def _replay_analysis_ready(self, analysis):
+        if analysis.action != TurnAction.WAIT:
+            self._replay_dialogue.apply_analysis(analysis)
+        if self.batch_size:
+            self.history.set_topic_map(topic_map_from_dialogue_state(self._replay_dialogue))
+
+    def _replay_question_ready(self, question: str):
+        _, proposal, timing = self._answers[self._job_key]
+        self._answers[self._job_key] = (question, proposal, timing)
+        if self._selected == self._job_key:
+            self._refresh_answer()
 
     def _update(self, proposal):
         self._answers[self._job_key] = (proposal.cutoff.question, proposal, None)
@@ -1064,12 +983,6 @@ class MainWindow(QMainWindow):
         self.interview = InterviewPage()
         storage = storage if storage is not None else QSettings("Cheetsheet", "Interview")
         self.settings = SettingsPage(storage, sources, playback_streams)
-        hover = self.settings.timeline_hover
-        self.interview.history.set_hover_enabled(hover.isChecked())
-        hover.toggled.connect(self.interview.history.set_hover_enabled)
-        if (mode := self.interview.history_mode) is not None:
-            mode.setCurrentIndex(max(0, mode.findData(storage.value("ui/transcript_layout", "timeline"))))
-            mode.currentIndexChanged.connect(lambda _: storage.setValue("ui/transcript_layout", mode.currentData()))
         self.tabs.addTab(self.interview, "面接")
         self.workspace_page = WorkspacePage(self.settings, workspace_path)
         self.tabs.addTab(self.workspace_page, 'ワークスペース')
@@ -1090,6 +1003,7 @@ class MainWindow(QMainWindow):
         session.status_changed.connect(self._show_status)
         session.capabilities_changed.connect(self._buttons)
         session.transcript_changed.connect(self._transcript)
+        session.topics_changed.connect(self._topics)
         session.question_changed.connect(view.live_question)
         session.proposal_changed.connect(view.live_proposal)
         session.timing_changed.connect(view.live_timing)
@@ -1141,21 +1055,11 @@ class MainWindow(QMainWindow):
         self.replay.classifier_changed.connect(self._sync_classifier)
         self.eval_page.classifier_changed.connect(self._sync_classifier)
         self._sync_classifier(self.settings.classifier.currentData() or DEFAULT_CLASSIFIER)
-        # Responder sync omitted per docs/answer-ux-design.md (fixed to cue_card).
-        # self.settings.responder_changed.connect(self._sync_responder)
-        # self.replay.responder_changed.connect(self._sync_responder)
-        # self.eval_page.responder_changed.connect(self._sync_responder)
-        # self._sync_responder(self.settings.responder.currentData() or DEFAULT_RESPONDER)
 
     def _sync_classifier(self, name: str):
         self.settings.set_classifier(name)
         self.replay.set_classifier(name)
         self.eval_page.set_classifier(name)
-
-    def _sync_responder(self, name: str):
-        self.settings.set_responder(name)
-        self.replay.set_responder(name)
-        self.eval_page.set_responder(name)
 
     def _sync_workspace(self, *_):
         workspace = self.workspace_page.workspace
@@ -1228,13 +1132,11 @@ class MainWindow(QMainWindow):
         self.interview.test.setEnabled(self.session.can_start)
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
-        workspace_available = (not self.session.capture.running and self.replay.job is None
-                               and self.replay.parallel_job is None)
+        workspace_available = not self.session.capture.running and self.replay.job is None
         self.workspace_page.setEnabled(workspace_available)
         for button in self.workspace_buttons:
             button.setEnabled(workspace_available)
-        self.replay_sessions.setEnabled(self.replay.job is None and self.replay.parallel_job is None
-                                        and self.replay_sessions.count() > 0)
+        self.replay_sessions.setEnabled(self.replay.job is None and self.replay_sessions.count() > 0)
         self.replay_open.setEnabled(self.replay_sessions.isEnabled())
 
     def _start_test(self):
@@ -1246,15 +1148,20 @@ class MainWindow(QMainWindow):
             if self.workspace_page.job is not None:
                 raise ValueError('資料の準備が終わってから面接を開始してください。')
             monitor, mic, settings, search, config = self.settings.session_inputs(self.workspace_page.workspace)
+            use_default = self.model_factory is routed_model
             model = (routed_model(config,
                                   classifier_name=self.settings.selected_classifier(),
                                   responder_name=self.settings.selected_responder())
-                     if self.model_factory is routed_model else self.model_factory(config))
+                     if use_default else self.model_factory(config))
+            analyzer = dialogue_analyzer(config, analyzer_name=DEFAULT_ANALYZER) if use_default else None
             self.session.start(monitor, mic, settings, search, model,
-                               auto_answer=self.settings.auto.isChecked())
+                               auto_answer=self.settings.auto.isChecked(), analyzer=analyzer)
         except (ValueError, OSError) as exc:
             self.tabs.setCurrentWidget(self.settings)
             self.settings.show_notice(str(exc), "error")
+
+    def _topics(self):
+        self.interview.history.set_topic_map(topic_map_from_dialogue_state(self.session.dialogue))
 
     def _transcript(self):
         view = self.interview
@@ -1280,9 +1187,6 @@ class MainWindow(QMainWindow):
             self.replay.queue.clear()
             self.replay.job.cancel()
             self.replay.job.wait()
-        if self.replay.parallel_job is not None:
-            self.replay.parallel_job.cancel()
-            self.replay.parallel_job.wait()
         self.eval_page.stop_worker()
         self.session.close()
         super().closeEvent(event)
