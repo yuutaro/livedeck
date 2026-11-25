@@ -33,14 +33,35 @@ SAMPLE_WIDTH = 2  # 16-bit PCM
 
 _SPEAKER_PROMPTS = {
     'i': (
-        '日本の新卒採用オンライン一次面接の面接官（30代前半男性・温厚で親しみやすい人事担当）として、'
-        '自然な間合いと会話調の日本語で、以下のセリフのみを読み上げてください。余計な前置きは入れないでください。\n'
+        '次のセリフを、日本の新卒採用オンライン一次面接の面接官（30代前半男性・温厚で親しみやすい人事担当）として、'
+        '自然な会話調の日本語でそのまま読み上げてください。\n\n'
     ),
     'u': (
-        '日本の新卒採用オンライン一次面接を受けている大学4年生の女性応募者として、'
-        '誠実で落ち着いた自然な会話調の日本語で、以下のセリフのみを読み上げてください。余計な前置きは入れないでください。\n'
+        '次のセリフを、日本の新卒採用オンライン一次面接を受けている大学4年生の女性応募者として、'
+        '誠実で落ち着いた自然な会話調の日本語でそのまま読み上げてください。\n\n'
     ),
 }
+
+
+def load_pronunciation_map(workspace_dir: Path, custom_path: Path | None = None) -> dict[str, str]:
+    path = custom_path or (workspace_dir / 'tts_pronunciation.json')
+    if not path.is_file():
+        return {}
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    mapping = doc.get('replacements') if isinstance(doc, dict) else None
+    if not isinstance(mapping, dict):
+        return {}
+    return {str(k): str(v) for k, v in mapping.items() if str(k)}
+
+
+def apply_pronunciation_map(text: str, mapping: dict[str, str]) -> str:
+    if not mapping:
+        return text
+    out = text
+    # Longest-key-first prevents partial replacements (e.g. "PB商品" before "PB").
+    for src in sorted(mapping.keys(), key=len, reverse=True):
+        out = out.replace(src, mapping[src])
+    return out
 
 
 def load_google_api_key(repo_root: Path) -> str:
@@ -160,11 +181,14 @@ async def run_synthesis(
     concurrency: int,
     limit: int | None,
     force: bool,
+    only_ids: set[str] | None = None,
+    pronunciation_map: dict[str, str] | None = None,
 ) -> Path:
     conv = ConversationStore(workspace_dir).load(session_id)
     turns = conv.turns[:limit] if limit else conv.turns
     clips_dir = out_dir / 'clips'
     clips_dir.mkdir(parents=True, exist_ok=True)
+    pmap = pronunciation_map or {}
 
     sem = asyncio.Semaphore(max(1, concurrency))
     total = len(turns)
@@ -174,24 +198,30 @@ async def run_synthesis(
         async def _worker(turn):
             nonlocal done
             clip_path = clips_dir / f'{turn.id}_{turn.speaker}.wav'
-            if clip_path.is_file() and not force:
+            should_retake = force or (only_ids is not None and turn.id in only_ids)
+            if clip_path.is_file() and not should_retake:
                 done += 1
                 print(f'[{done}/{total}] CACHED {clip_path.name}', file=sys.stderr)
                 return clip_path
+            if only_ids is not None and turn.id not in only_ids and not clip_path.is_file():
+                # Missing clip still needs synthesis so full track assembly succeeds.
+                pass
             voice = interviewer_voice if turn.speaker == 'i' else applicant_voice
+            tts_text = apply_pronunciation_map(turn.text, pmap)
             async with sem:
                 pcm, rate = await synthesize_utterance(
                     client,
                     api_key=api_key,
                     model=model,
                     speaker=turn.speaker,
-                    text=turn.text,
+                    text=tts_text,
                     voice_name=voice,
                 )
             _write_wav(clip_path, pcm, rate)
             done += 1
             dur_s = len(pcm) / (SAMPLE_WIDTH * rate)
-            print(f'[{done}/{total}] OK {clip_path.name} ({dur_s:.2f}s)', file=sys.stderr)
+            tag = 'RETAKE' if should_retake else 'OK'
+            print(f'[{done}/{total}] {tag} {clip_path.name} ({dur_s:.2f}s)', file=sys.stderr)
             return clip_path
 
         await asyncio.gather(*(_worker(t) for t in turns))
@@ -287,10 +317,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--concurrency', type=int, default=3)
     parser.add_argument('--limit', type=int, help='Synthesize only the first N turns (smoke test)')
     parser.add_argument('--force', action='store_true', help='Re-synthesize even if cached clip exists')
+    parser.add_argument('--only', nargs='+', metavar='TURN_ID',
+                        help='Re-synthesize only the specified turn IDs (e.g. t0001 t0054) and re-assemble full tracks')
+    parser.add_argument('--pronunciation', type=Path,
+                        help='Optional pronunciation map JSON (default: <workspace>/tts_pronunciation.json if present)')
     args = parser.parse_args(argv)
 
     api_key = load_google_api_key(repo_root)
     out_dir = args.out_dir or (repo_root / 'artifacts' / 'audio' / args.workspace.name / args.session)
+    pmap = load_pronunciation_map(args.workspace, args.pronunciation)
     asyncio.run(run_synthesis(
         workspace_dir=args.workspace,
         session_id=args.session,
@@ -302,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
         concurrency=args.concurrency,
         limit=args.limit,
         force=args.force,
+        only_ids=set(args.only) if args.only else None,
+        pronunciation_map=pmap,
     ))
     return 0
 

@@ -445,9 +445,14 @@ class TranscriptView(QTextEdit):
                 start_blk.setUserState(r_idx)
                 start_blk = start_blk.next()
 
-            # Style opposite cell: compact same-height backchannel chip without stretching an empty dashed box
+            # Style opposite cell: compact backchannel chip pinned to bottom-inner corner (minimal padding)
             sfmt = side_cell.format().toTableCellFormat()
             sfmt.setBackground(QColor('#191e24'))
+            sfmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignBottom)
+            sfmt.setTopPadding(0)
+            sfmt.setBottomPadding(0)
+            sfmt.setLeftPadding(2)
+            sfmt.setRightPadding(2)
             side_cell.setFormat(sfmt)
             if item.side_backchannels:
                 sc = side_cell.firstCursorPosition()
@@ -455,8 +460,8 @@ class TranscriptView(QTextEdit):
                     if bc_idx:
                         sc.insertBlock(QTextBlockFormat())
                     bc_blk = QTextBlockFormat()
-                    bc_blk.setTopMargin(2)
-                    bc_blk.setBottomMargin(2)
+                    bc_blk.setTopMargin(0)
+                    bc_blk.setBottomMargin(0)
                     bc_blk.setAlignment(Qt.AlignmentFlag.AlignRight if not is_i else Qt.AlignmentFlag.AlignLeft)
                     sc.setBlockFormat(bc_blk)
                     bc_accent = _SPEAKER_COLORS[bc_frag.speaker]
