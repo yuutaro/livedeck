@@ -12,7 +12,6 @@ from cheetsheet.intent import Intent, IntentPart, IntentPlanner
 from cheetsheet.llm import LLMConfig
 from cheetsheet.workspace import Workspace
 from cheetsheet.transcript_layout import Fragment
-from eval.runners.eval_answers import FLAGS, evaluate
 
 
 class Model:
@@ -25,37 +24,6 @@ class Model:
         text = 'Aの提案' if len(self.requests) == 1 else 'Bへの言及'
         yield AnswerDelta(self.label + text + '。')
         yield AnswerDelta('次の要点。', ('S1', 'S99'))
-
-
-def report():
-    data = {'title': '架空の面接', 'situation': 'テスト',
-            'documents': [{'title': '研究', 'text': '研究の事例。'}],
-            'turns': [{'speaker': 'i', 'text': '研究について教えてください。', 'rubric': '基準1'},
-                      {'speaker': 'u', 'text': '実際にはBを担当しました。'},
-                      {'speaker': 'i', 'text': '研究では何を工夫しましたか？', 'rubric': '基準2', 'expected_sources': ['S1']},
-                      {'speaker': 'u', 'text': 'あとから説明したこと。'}]}
-    models = {key: Model(key) for key in ('baseline', 'guidance')}
-
-    async def judge(payload):
-        assert 'あとから説明したこと' not in str(payload)
-        return dict.fromkeys(FLAGS, True) | {'reason': '基準を満たす'}
-
-    result = asyncio.run(evaluate(data, models, judge))
-    for model in models.values():
-        first, second = model.requests
-        assert len(first.cutoff.history) == 1
-        assert [turn.text for turn in second.cutoff.history] == [t['text'] for t in data['turns'][:3]]
-        assert second.cutoff.question == data['turns'][2]['text']
-    return result
-
-
-def test_text_replay_articles_and_latency():
-    result = report()
-    assert len(result['cases']) == 2
-    output = result['cases'][-1]['outputs']['guidance']
-    assert output['retrieved'] == ['S1'] and output['missing_sources'] == []
-    assert [item['id'] for item in output['citations']] == ['S1']
-    assert 0 <= output['first_unit_ms'] <= output['completion_ms'] + 0.05
 
 
 def click_timeline_record(view, row):
@@ -91,7 +59,7 @@ def test_live_history_not_overwritten_by_incoming_stream(qt_app):
 
 def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     example = Path(__file__).resolve().parents[2] / 'examples/workspaces/aoba-demo'
-    ws = Workspace(copytree(example, tmp_path / 'demo', ignore=lambda _, names: {'attempts.json', 'runs', 'replays'} & set(names)))
+    ws = Workspace(copytree(example, tmp_path / 'demo', ignore=lambda _, names: {'attempts.json', 'evaluations.json', 'runs', 'replays'} & set(names)))
     saved = ConversationStore(ws.root).load('2026-01-15_01-00-00-intro')
     model = Model('テスト')
     classifier_input = []
@@ -102,6 +70,7 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
 
     view = ReplayPage(lambda: LLMConfig('http://localhost:8000/v1', 'テストモデル'),
                       lambda _: IntentPlanner(classify, lambda prompt: model))
+    view.history.set_mode('timeline')
     view.load_conversation(ws, saved)
     view.resize(1000, 720)
     view.show()

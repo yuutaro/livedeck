@@ -205,13 +205,28 @@ def test_auto_pause_and_manual_cut_share_one_pending_request(session):
 
 
 def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
+    import hashlib
+    from cheetsheet.workspace import Record, Records, Workspace, WorkspaceConfig
+
     session, stt, capture = session
     storage = QSettings(str(tmp_path / "test.ini"), QSettings.Format.IniFormat)
-    storage.setValue('ui/transcript_layout', 'log')  # Legacy preference must not change either screen.
-    profile = tmp_path / "実績.md"
-    profile.write_text("# プロジェクトA\n研究用のUIを設計しました。\n\n# プロジェクトB\n新メンバー向けに演習と手順書を用意しました。\n")
-    storage.setValue('interview/documents', [str(profile)])  # Legacy profile still works without a workspace.
-    storage.setValue('interview/situation', '研究開発職の模擬面接')
+    ws = Workspace.create(tmp_path / 'ws-demo', WorkspaceConfig(name='模擬面接デモ', situation='研究開発職の模擬面接'))
+    profile = ws.documents / "実績.md"
+    raw_text = "# プロジェクトA\n研究用のUIを設計しました。\n\n# プロジェクトB\n新メンバー向けに演習と手順書を用意しました。\n"
+    profile.write_text(raw_text, encoding='utf-8')
+    doc_sha = hashlib.sha256(profile.read_bytes()).hexdigest()
+    recs = Records(
+        documents={'実績.md': doc_sha},
+        records=[
+            Record(id='rec-a', kind='experience', title='プロジェクトA', mode='searchable',
+                   path='実績.md', first_line=1, last_line=2, headings=['プロジェクトA'],
+                   sha256=doc_sha, text='# プロジェクトA\n研究用のUIを設計しました。'),
+            Record(id='rec-b', kind='experience', title='プロジェクトB', mode='searchable',
+                   path='実績.md', first_line=4, last_line=5, headings=['プロジェクトB'],
+                   sha256=doc_sha, text='# プロジェクトB\n新メンバー向けに演習と手順書を用意しました。'),
+        ],
+    )
+    ws.publish(recs, ws.originals(), ws.config(), None)
     requests = []
 
     class Model:
@@ -224,7 +239,8 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
     window = MainWindow(session, storage=storage, model_factory=lambda config: Model(),
                         playback_streams=lambda: streams,
                         sources=lambda: [AudioSource("desk.monitor", "通話用出力", True),
-                                         AudioSource("usb-mic", "USB マイク", False)])
+                                         AudioSource("usb-mic", "USB マイク", False)],
+                        workspace_path=ws.root)
     target = Path(os.getenv("CHEETSHEET_SCREENSHOTS", tmp_path))
     target.mkdir(parents=True, exist_ok=True)
     view = window.interview
@@ -232,13 +248,13 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
     try:
         until(lambda: view.start.isEnabled())
         window.tabs.setCurrentWidget(window.settings)
-        assert window.settings.session_inputs()[:2] == ("@DEFAULT_MONITOR@", "@DEFAULT_SOURCE@")
+        assert window.settings.session_inputs(ws)[:2] == ("@DEFAULT_MONITOR@", "@DEFAULT_SOURCE@")
         window.settings.monitor.setCurrentIndex(window.settings.monitor.findData(streams[0]))
-        assert window.settings.session_inputs()[0] == streams[0]
+        assert window.settings.session_inputs(ws)[0] == streams[0]
         streams.clear()
         window.settings.refresh_sources()
         with pytest.raises(ValueError, match="見つかりません"):
-            window.settings.session_inputs()
+            window.settings.session_inputs(ws)
         window.settings.monitor.setCurrentIndex(window.settings.monitor.findData("desk.monitor"))
         window.settings.mic.setCurrentIndex(1)
         window.settings.key.setText("never-persist-this-token")

@@ -292,15 +292,10 @@ class SettingsPage(QWidget):
             if current is None:
                 raise ValueError("選んだアプリの音声が見つかりません。音声一覧を更新してください。")
             monitor = current
-        if workspace is not None:
-            config = workspace.config()
-            return monitor, mic, config.settings(), workspace.load_index(config), self.llm_config()
-        # Retain previously saved non-workspace profiles without editing them here.
-        legacy = InterviewSettings(self.storage.value("interview/situation", ""),
-                                   self.storage.value("interview/policy", ""),
-                                   self.storage.value("interview/target_id", ""))
-        documents = self.storage.value("interview/documents", [], type=list)
-        return monitor, mic, legacy, DocumentIndex.load(map(Path, documents)), self.llm_config()
+        if workspace is None:
+            raise ValueError('先にワークスペースを選択してください。')
+        config = workspace.config()
+        return monitor, mic, config.settings(), workspace.load_index(config), self.llm_config()
 
 
 class InterviewPage(QWidget):

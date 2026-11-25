@@ -1,7 +1,6 @@
 """Answer generation shared by the desktop worker and offline eval runner."""
 
 import asyncio
-from collections.abc import Sequence
 from contextlib import aclosing
 from dataclasses import replace
 import re
@@ -147,34 +146,3 @@ async def analyze_and_generate(
         interview, cutoff, settings, search, static_model, started_ns, flush_ns, update,
     )
     return analysis, timing, error
-
-
-async def generate_parallel_answers(
-    cutoff,
-    settings,
-    search,
-    llm_config,
-    responder_names: Sequence[str],
-    started_ns: int,
-    flush_ns: int,
-    on_update,
-    on_outcome,
-    *,
-    analyzer_name: str = DEFAULT_ANALYZER,
-    planner: IntentPlanner | None = None,
-):
-    """Run routing + retrieval once, then stream multiple responders concurrently."""
-    active_planner = planner or routed_model(llm_config, analyzer_name=analyzer_name)
-    routed, intents = await active_planner.plan_routes(cutoff, settings, search)
-
-    async def _run_one(responder_id: str) -> None:
-        responder = get_responder(responder_id)
-        plan = active_planner.build_plan(routed, intents, responder=responder)
-        static_model = _StaticPlanner(plan, responder)
-        timing, error = await generate_answer(
-            Interview(), cutoff, settings, search, static_model,
-            started_ns, flush_ns, lambda proposal: on_update(responder_id, proposal),
-        )
-        on_outcome(responder_id, timing, error)
-
-    await asyncio.gather(*(_run_one(rid) for rid in responder_names))

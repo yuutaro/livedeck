@@ -120,32 +120,9 @@ def _chunks(text: str, max_chars: int = 600) -> Iterator[tuple[int, int, str]]:
 
 
 def _document_parts(path, text):
-    manifest = path.with_name(path.name + '.sources.json')
-    if not manifest.is_file():
-        for start, end, body in _chunks(text):
-            yield start, end, body, '', 'experience', ''
-        return
-    records = json.loads(manifest.read_text(encoding='utf-8'))
-    if not isinstance(records, list):
-        raise ValueError(f'資料マニフェストには配列が必要です: {manifest}')
-    lines = text.splitlines()
-    headings = [(i, len(m[1]), m[2]) for i, line in enumerate(lines) if (m := _HEAD.fullmatch(line))]
-    ranges = []
-    for row in records:
-        if not isinstance(row, dict):
-            raise ValueError(f'資料マニフェストの項目が不正です: {manifest}')
-        kind, key, target = row.get('kind'), row.get('id'), row.get('target_id', '')
-        matches = [(i, depth) for i, depth, title in headings if title == row.get('heading')]
-        if (not isinstance(key, str) or not key.strip() or not isinstance(kind, str)
-                or kind not in _KINDS or len(matches) != 1 or not isinstance(target, str)
-                or (kind in _TARGET_KINDS and not target.strip())):
-            raise ValueError(f'資料の ID・種別・見出し・応募先を確認してください: {manifest}')
-        start, level = matches[0]
-        end = next((i for i, depth, _ in headings if i > start and depth <= level), len(lines))
-        if any(start < b and a < end for a, b in ranges):
-            raise ValueError(f'資料マニフェストの見出し範囲が重複しています: {manifest}')
-        ranges.append((start, end))
-        yield start + 1, end, '\n'.join(lines[start:end]).strip(), key, kind, target.strip()
+    del path
+    for start, end, body in _chunks(text):
+        yield start, end, body, '', 'experience', ''
 
 
 class DocumentIndex:

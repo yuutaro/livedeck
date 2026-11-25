@@ -63,22 +63,13 @@ def test_compound_knowledge_only_uses_its_own_question_and_sources():
     assert [s.id for s in proposals[-1].citations] == ['S2', 'S1']
 
 
-def test_fixed_manifest_scope_and_legacy_files(tmp_path):
-    path = tmp_path / '資料.md'
-    path.write_text('# A社\n採用情報\n\n続き\n# B社\n別の企業の情報\n# 自分\n自己紹介\n', encoding='utf-8')
-    rows = [{'heading': 'A社', 'id': 'company.a', 'kind': 'company', 'target_id': 'a'},
-            {'heading': 'B社', 'id': 'company.b', 'kind': 'company', 'target_id': 'b'},
-            {'heading': '自分', 'id': 'intro', 'kind': 'self_intro'}]
-    manifest = tmp_path / '資料.md.sources.json'
-    manifest.write_text(json.dumps(rows), encoding='utf-8')
-    (tmp_path / '実績.md').write_text('# 製作\nDNSを実装しました。', encoding='utf-8')
-    index = DocumentIndex.load([tmp_path])
+def test_fixed_target_scope_across_companies():
+    index = DocumentIndex([
+        Source('S1', 'company_a.md', 1, 2, '# A社\n採用情報\n\n続き', 'company.a', 'company', 'a'),
+        Source('S2', 'company_b.md', 1, 2, '# B社\n別の企業の情報', 'company.b', 'company', 'b'),
+        Source('S3', 'intro.md', 1, 2, '# 自分\n自己紹介', 'intro', 'self_intro', ''),
+    ])
     q = '何か質問はありますか？'
     for target, expected in [('a', ['company.a']), ('', []), ('b', ['company.b'])]:
         _, requests, _ = run(q, [(Intent.REVERSE, q)], index, InterviewSettings(target_id=target))
         assert [s.document_id for s in requests[0].evidence] == expected
-    assert index.sources[0].kind == 'experience'
-    assert '\n\n続き' in next(s for s in index.sources if s.document_id == 'company.a').text
-    manifest.write_text(json.dumps(rows + [{**rows[0], 'id': 'duplicate'}]), encoding='utf-8')
-    with pytest.raises(ValueError, match='重複'):
-        DocumentIndex.load([tmp_path])

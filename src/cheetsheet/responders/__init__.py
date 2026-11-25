@@ -57,7 +57,4 @@ def get_responder(name: str = DEFAULT_RESPONDER) -> Responder:
 
 
 # Register built-in responders on import.
-# Non-cue_card responders are disabled per docs/answer-ux-design.md; implementation files are kept.
-# from . import plain as _plain  # noqa: E402, F401
 from . import cue_card as _cue_card  # noqa: E402, F401
-# from . import keyword_flow as _keyword_flow  # noqa: E402, F401
