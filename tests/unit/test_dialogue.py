@@ -1,0 +1,171 @@
+import asyncio
+
+import pytest
+
+from cheetsheet.core import InterviewSettings, Speaker, Utterance
+from cheetsheet.dialogue import (
+    AnalyzedPart,
+    DialogueState,
+    HeuristicDialogueAnalyzer,
+    LLMDialogueAnalyzer,
+    TopicStatus,
+    TurnAction,
+    TurnAnalysis,
+    _build_llm_instructions,
+    _build_llm_schema,
+    _normalize_analysis,
+    build_analyzer,
+    is_backchannel,
+)
+from cheetsheet.taxonomy import DEFAULT_TAG_REGISTRY, IntentTagSpec, TagRegistry, default_tag_registry
+
+
+def _u(idx: int, speaker: Speaker, text: str) -> Utterance:
+    return Utterance(speaker, idx, idx + 1, text)
+
+
+def test_tag_registry_supports_add_replace_remove_and_prompt_schema_sync():
+    reg = default_tag_registry()
+    assert reg.has('experience')
+    assert len(reg) == 10
+
+    # Add custom tag
+    custom = IntentTagSpec(
+        id='case_study',
+        label='ケース面接',
+        description='フェルミ推定やビジネスケースの口頭課題。',
+        actionable=True,
+        instruction='前提を置き、構造化して答える。',
+        searchable=('knowledge',),
+    )
+    reg.register(custom)
+    assert reg.has('case_study')
+    assert 'case_study' in _build_llm_schema(reg)['schema']['properties']['parts']['items']['properties']['intent']['enum']
+    assert '- case_study: フェルミ推定やビジネスケースの口頭課題。' in _build_llm_instructions(reg)
+
+    # Replace tag description
+    reg.replace(IntentTagSpec(id='case_study', label='ケース', description='更新後のケース面接ルール。'))
+    assert '更新後のケース面接ルール。' in _build_llm_instructions(reg)
+
+    # Round-trip JSON serialization
+    restored = TagRegistry.from_dict(reg.to_dict())
+    assert restored.tag_ids() == reg.tag_ids()
+    assert restored.get('case_study').description == '更新後のケース面接ルール。'
+
+    # Remove tag
+    reg.unregister('case_study')
+    assert not reg.has('case_study')
+    assert 'case_study' not in _build_llm_schema(reg)['schema']['properties']['parts']['items']['properties']['intent']['enum']
+
+
+def test_backchannel_filter_is_conservative():
+    for text in ('はい。', 'なるほど。', 'はい、はい。', 'うんうん。', 'ありがとうございます。', 'はい、よろしくお願いいたします。'):
+        assert is_backchannel(text), text
+    for text in (
+        'はい、若緒市の実家から通っています。',
+        '来場者の滞留に気づいて配置を変えたんですね。',
+        '何か質問はありますか？',
+    ):
+        assert not is_backchannel(text), text
+
+
+def test_dialogue_state_merges_backchannel_split_question_and_preserves_raw_utterances():
+    state = DialogueState()
+    # Split interviewer question separated by user backchannel "はい。"
+    state.record('t0015', _u(1, Speaker.INTERVIEWER, 'まず学園祭の受付班のお話から少しお聞きしていいですか？'))
+    rec_bc = state.record('t0016', _u(2, Speaker.USER, 'はい。'))
+    assert rec_bc.backchannel is True
+    state.record('t0017', _u(3, Speaker.INTERVIEWER, '具体的にどういう状況で気づいて、他の3人にどう相談しましたか？'))
+
+    # Pending interviewer buffer must retain both t0015 and t0017 across the backchannel.
+    assert state.pending_interviewer_ids == ('t0015', 't0017')
+
+    analysis = TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='学園祭受付の待機列分離',
+        resolved_question='学園祭の受付班で滞留に気づいた状況と他の3人への相談方法を教えてください。',
+        parts=(AnalyzedPart('experience'),),
+        utterance_ids=state.pending_interviewer_ids,
+    )
+    topic = state.apply_analysis(analysis)
+    assert topic is not None
+    assert topic.status == TopicStatus.ACTIVE
+    assert topic.label == '学園祭受付の待機列分離'
+    assert topic.utterance_ids == ('t0015', 't0017')
+    assert state.pending_interviewer_ids == ()
+
+    # Applicant answers while interviewer interjects a backchannel "なるほど。"
+    state.record('t0018', _u(4, Speaker.USER, '大学2年の秋の学園祭当日に気づきました。'))
+    rec_i_bc = state.record('t0019', _u(5, Speaker.INTERVIEWER, 'なるほど。'))
+    assert rec_i_bc.backchannel is True
+    assert state.pending_interviewer_ids == ()  # Interviewer backchannel does not pollute pending buffer
+    state.record('t0020', _u(6, Speaker.USER, '同期3人に相談して1人を案内専任にしました。'))
+
+    cutoff = state.cutoff_for_active_topic()
+    assert cutoff is not None
+    assert cutoff.question == analysis.resolved_question
+    assert [u.text for u in cutoff.history] == [
+        'まず学園祭の受付班のお話から少しお聞きしていいですか？',
+        '具体的にどういう状況で気づいて、他の3人にどう相談しましたか？',
+        '大学2年の秋の学園祭当日に気づきました。',
+        '同期3人に相談して1人を案内専任にしました。',
+    ]
+
+    # Shift to a new topic closes the previous one
+    state.record('t0027', _u(7, Speaker.INTERVIEWER, '次はスーパーのアルバイトについて教えてください。'))
+    next_topic = state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='スーパーPOP提案',
+        resolved_question='スーパーのアルバイトでの案内POP提案について教えてください。',
+        parts=(AnalyzedPart('experience'),),
+    ))
+    assert next_topic is not None
+    assert state.topics[0].status == TopicStatus.CLOSED
+    assert state.topics[1].status == TopicStatus.ACTIVE
+    assert state.active_topic == next_topic
+    # Layer 1 raw utterances remain completely immutable and intact
+    assert len(state.utterances) == 7
+
+
+def test_normalize_analysis_drops_non_actionable_and_promotes_first_continue_to_shift():
+    res = _normalize_analysis(
+        {
+            'action': 'continue',
+            'topic_label': '自己紹介',
+            'resolved_question': '',
+            'parts': [{'intent': 'greeting', 'question': ''}, {'intent': 'self_intro', 'question': ''}],
+        },
+        pending_ids=('t0003',),
+        pending_text='自己紹介をお願いします。',
+        has_active_topic=False,
+        tags=DEFAULT_TAG_REGISTRY,
+    )
+    assert res.action == TurnAction.SHIFT
+    assert res.intents == ('self_intro',)
+    assert res.resolved_question == '自己紹介をお願いします。'
+
+    # no_action only converts safely to WAIT
+    wait_res = _normalize_analysis(
+        {'action': 'continue', 'topic_label': '', 'resolved_question': 'x', 'parts': [{'intent': 'no_action', 'question': ''}]},
+        pending_ids=('t0001',),
+        pending_text='音声届いてますか？',
+        has_active_topic=False,
+        tags=DEFAULT_TAG_REGISTRY,
+    )
+    assert wait_res.action == TurnAction.WAIT
+    assert wait_res.parts == ()
+
+
+def test_heuristic_offline_analyzer_smoke():
+    analyzer = build_analyzer('heuristic_offline')
+    assert isinstance(analyzer, HeuristicDialogueAnalyzer)
+    state = DialogueState()
+    state.record('t0001', _u(1, Speaker.INTERVIEWER, '音声と映像、問題なく届いていますか？'))
+    first = asyncio.run(analyzer.analyze(state, InterviewSettings()))
+    assert first.action == TurnAction.WAIT
+
+    state.record('t0002', _u(2, Speaker.USER, 'はい、音声も映像も問題なく届いております。'))
+    state.record('t0003', _u(3, Speaker.INTERVIEWER, 'よかったです。最初に自己紹介をお願いできますでしょうか。'))
+    second = asyncio.run(analyzer.analyze(state, InterviewSettings()))
+    assert second.action == TurnAction.SHIFT
+    assert second.intents == ('self_intro',)

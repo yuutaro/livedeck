@@ -9,6 +9,7 @@ from .core import AnswerJob, AnswerPlan, AnswerRequest, InterviewSettings
 from .llm import LLMError
 from .responders import DEFAULT_RESPONDER, Responder, get_responder
 from .search import DocumentIndex
+from .taxonomy import DEFAULT_TAG_REGISTRY
 
 
 class Intent(StrEnum):
@@ -40,15 +41,16 @@ class Route:
     web_policy: str = 'disabled'
 
 
-_EXPERIENCE = ('experience', 'research', 'es')
 ROUTES = {
-    Intent.INTRO: Route('所属・職歴や研究・アピール点を短くまとめる。指定された長さに合わせ、情報不足なら骨子だけ。', ('profile', 'self_intro')),
-    Intent.EXPERIENCE: Route('本人の実話から使える事例と、話す順序・具体点を短く。深掘りでは直前の本人発言を優先。', searchable=_EXPERIENCE),
-    Intent.MOTIVATION: Route('企業の具体点・本人の関心・接点を分ける。根拠のない企業情報や本人の動機を作らない。', ('company', 'job', 'motivation')),
-    Intent.KNOWLEDGE: Route('先に結論、次に主要な手順や理由。条件で異なる点は必要に応じて明記する。', searchable=('knowledge',), effort='detailed'),
-    Intent.VALUES: Route('判断軸、その判断が表れた事例の順。仮定と実体験を区別する。', ('values',), _EXPERIENCE),
-    Intent.REVERSE: Route('企業への具体的な質問候補を1〜3件。既に会話で説明された内容は避ける。', ('company', 'job')),
-    Intent.LOGISTICS: Route('確認できる条件だけ答える。資料にない条件は、本人の実際の予定を答えるよう促す。', ('constraints',)),
+    Intent(spec.id): Route(
+        instruction=spec.instruction,
+        fixed=spec.fixed,
+        searchable=spec.searchable,
+        effort=spec.effort,
+        web_policy=spec.web_policy,
+    )
+    for spec in DEFAULT_TAG_REGISTRY
+    if spec.actionable
 }
 
 _GUIDE = '''面接中の応募者が一瞥で使う日本語の支援を出す。前置きなしで、まず使える要点。
