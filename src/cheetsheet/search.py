@@ -15,17 +15,85 @@ _KINDS = frozenset('profile self_intro experience research es motivation company
 _TARGET_KINDS = frozenset(('company', 'job', 'motivation'))
 _HEAD = re.compile(r'^(#{1,6})\s+(.+?)\s*$')
 _SUFFIXES = {".md", ".txt"}
-_RUNS = re.compile(r"[a-z0-9]+|[\u3041-\u30ff\u3400-\u9fff々]+")
+_TOKEN_RE = re.compile(
+    r"[a-z0-9]+"
+    r"|[\u30a1-\u30fc]+"
+    r"|[\u4e00-\u9fff々]+"
+    r"|[\u3041-\u3096]+"
+)
+_SENT_SPLIT = re.compile(r"(?<=[。！？?!\n])\s*")
+_QUESTION_CUE = re.compile(
+    r"[？?]|(?:ですか|ますか|でしょうか|ませんか|ください|教えて|聞かせて|お聞き|伺え|知りたい)[。！!\s]*$"
+)
 
 
-def _terms(text: str) -> set[str]:
-    terms: set[str] = set()
-    for run in _RUNS.findall(unicodedata.normalize("NFKC", text).casefold()):
-        if run.isascii() or len(run) == 1:
-            terms.add(run)
+def _tokenize(text: str) -> dict[str, float]:
+    """Extract script-aware terms: content words (alnum/katakana/kanji) at 1.0, hiragana bigrams at 0.2."""
+    weights: dict[str, float] = {}
+    for match in _TOKEN_RE.finditer(unicodedata.normalize("NFKC", text).casefold()):
+        tok = match.group(0)
+        ch = tok[0]
+        if tok.isascii() or ("\u30a1" <= ch <= "\u30fc"):
+            weights[tok] = 1.0
+        elif "\u4e00" <= ch <= "\u9fff" or ch == "々":
+            weights[tok] = 1.0
+            if len(tok) > 2:
+                for i in range(len(tok) - 1):
+                    weights[tok[i:i + 2]] = 1.0
+        elif len(tok) >= 2:
+            for i in range(len(tok) - 1):
+                weights.setdefault(tok[i:i + 2], 0.2)
+    return weights
+
+
+def _content_terms(text: str) -> set[str]:
+    return {term for term, weight in _tokenize(text).items() if weight >= 0.5}
+
+
+def _query_weights(question: str, history: tuple, use_history: bool) -> dict[str, float]:
+    sents = [s.strip() for s in _SENT_SPLIT.split(question.strip()) if s.strip()] or [question]
+    weights: dict[str, float] = {}
+    n = len(sents)
+    has_q_sent = any(_QUESTION_CUE.search(s) for s in sents)
+    for idx, sent in enumerate(sents):
+        if n == 1:
+            pos_w = 1.0
         else:
-            terms.update(run[i:i + 2] for i in range(len(run) - 1))
-    return terms
+            base = 0.25 + 0.75 * (idx / (n - 1))
+            pos_w = base * 0.45 if (has_q_sent and not _QUESTION_CUE.search(sent)) else base
+        for term, tw in _tokenize(sent).items():
+            # Avoid squaring document-side hiragana down-weighting.
+            w = pos_w * (1.0 if tw >= 0.5 else 0.5)
+            if w > weights.get(term, 0.0):
+                weights[term] = w
+
+    if not use_history or not history:
+        return weights
+
+    # Avoid counting the current question twice when it is already the last entry in cutoff.history.
+    prior = history[:-1] if history and history[-1].text == question else history
+    if not prior:
+        return weights
+
+    # Scale history contribution by topic continuity and question brevity:
+    # short/elliptical follow-ups rely on prior turns, while self-contained topic shifts damp them.
+    q_sents = [s for s in sents if _QUESTION_CUE.search(s)] or [sents[-1]]
+    q_content = set().union(*( _content_terms(s) for s in q_sents ))
+    last_content = _content_terms(prior[-1].text)
+    overlap_ratio = len(q_content & last_content) / max(1, len(q_content))
+    short_boost = max(0.0, (5 - len(q_content)) / 5.0)
+    hist_scale = min(0.55, 0.05 + 0.35 * overlap_ratio + 0.45 * short_boost)
+
+    for age, turn in enumerate(reversed(prior[-3:])):
+        t_terms = _tokenize(turn.text)
+        # Length-normalize prior turns so verbose answers cannot overwhelm a new question.
+        turn_len_norm = 1.0 / (1.0 + len(t_terms) / 40.0)
+        decay = hist_scale * (0.6 ** age) * turn_len_norm
+        for term, tw in t_terms.items():
+            w = decay * (1.0 if tw >= 0.5 else 0.5)
+            if w > weights.get(term, 0.0):
+                weights[term] = w
+    return weights
 
 
 def _chunks(text: str, max_chars: int = 600) -> Iterator[tuple[int, int, str]]:
@@ -82,15 +150,21 @@ def _document_parts(path, text):
 
 class DocumentIndex:
     def __init__(self, sources: Iterable[Source] = ()) -> None:
-        self._entries = tuple((source, _terms(' '.join((Path(source.path).stem, source.title, source.summary, source.text))))
-                              for source in sources)
-        counts = Counter(term for _, terms in self._entries for term in terms)
+        self._entries = tuple(
+            (
+                source,
+                _tokenize(' '.join((Path(source.path).stem, source.title, source.summary, source.text))),
+                frozenset(_tokenize(source.title)),
+            )
+            for source in sources
+        )
+        counts = Counter(term for _, terms, _ in self._entries for term in terms)
         self._idf = {term: 1 + math.log1p((len(self._entries) - n) / n)
                      for term, n in counts.items()}
 
     @property
     def sources(self) -> tuple[Source, ...]:
-        return tuple(source for source, _ in self._entries)
+        return tuple(source for source, _, _ in self._entries)
 
     @classmethod
     def load(cls, paths: Iterable[Path]) -> "DocumentIndex":
@@ -137,23 +211,20 @@ class DocumentIndex:
                use_history=True, searchable_only=False) -> tuple[Source, ...]:
         if limit <= 0:
             return ()
-        query = _terms(cutoff.question)
-        if not query:
+        weights = _query_weights(cutoff.question, cutoff.history, use_history=use_history)
+        if not weights:
             return ()
-        # Score recent actual utterances less than the question, older turns less still.
-        weights = {term: 1.0 for term in query}
-        for age, turn in enumerate(reversed(cutoff.history[-6:] if use_history else ())):
-            for term in _terms(turn.text):
-                weights.setdefault(term, 0.65 * 0.82 ** age)
         scored = []
-        for source, terms in self._entries:
+        for source, terms, title_terms in self._entries:
             if (not self._in_scope(source, target_id) or (kinds is not None and source.kind not in kinds)
                     or (searchable_only and source.mode == 'fixed')):
                 continue
-            score = sum(weights[term] * self._idf[term]
-                        for term in sorted(terms & weights.keys()))
+            score = sum(
+                weights[term] * terms[term] * self._idf[term] * (1.25 if term in title_terms else 1.0)
+                for term in sorted(terms.keys() & weights.keys())
+            )
             if score > 0:
-                scored.append((score / (1 + len(terms) / 250), source))
+                scored.append((score / (1 + len(terms) / 200), source))
         scored.sort(key=lambda pair: -pair[0])
         found = {}
         for _, source in scored:
