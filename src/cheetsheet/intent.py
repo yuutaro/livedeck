@@ -7,6 +7,7 @@ from enum import StrEnum
 
 from .core import AnswerJob, AnswerPlan, AnswerRequest, InterviewSettings
 from .llm import LLMError
+from .responders import DEFAULT_RESPONDER, Responder, get_responder
 from .search import DocumentIndex
 
 
@@ -80,17 +81,30 @@ def validate_parts(question, parts):
     return tuple(parts)
 
 
+@dataclass(frozen=True, slots=True)
+class RoutedPart:
+    request: AnswerRequest
+    route: Route | None = None
+    fixed_text: str = ''
+    ranked: tuple = ()
+
+
 class IntentPlanner:
-    def __init__(self, classify, model_for_prompt):
+    def __init__(self, classify, model_for_prompt, *, responder: Responder | None = None):
         self.classify = classify
         self.model_for_prompt = model_for_prompt
+        self.responder = responder or get_responder(DEFAULT_RESPONDER)
 
     @property
     def classifier_id(self) -> str:
         spec = getattr(self.classify, 'spec', None)
         return spec.id if spec is not None else 'custom'
 
-    async def prepare(self, cutoff, settings, search):
+    @property
+    def responder_id(self) -> str:
+        return self.responder.spec.id
+
+    async def plan_routes(self, cutoff, settings, search) -> tuple[tuple[RoutedPart, ...], tuple[str, ...]]:
         question = cutoff.question
         if hasattr(self.classify, 'classify') and hasattr(self.classify, 'spec'):
             timeout_s = getattr(self.classify.spec, 'timeout_s', 5.0)
@@ -108,17 +122,17 @@ class IntentPlanner:
             except (LLMError, ValueError, TimeoutError):
                 parts = (IntentPart(Intent.UNKNOWN, 0, len(question)),)
         actionable = any(p.intent not in {Intent.GREETING, Intent.NO_ACTION} for p in parts)
-        jobs = []
+        routed: list[RoutedPart] = []
         for part in parts:
             sub = replace(cutoff, question=question[part.start:part.end].strip())
             empty = AnswerRequest(sub, InterviewSettings(), ())
             if part.intent == Intent.NO_ACTION or (part.intent == Intent.GREETING and actionable):
                 continue
             if part.intent == Intent.GREETING:
-                jobs.append(AnswerJob(empty, text='よろしくお願いいたします。'))
+                routed.append(RoutedPart(empty, fixed_text='よろしくお願いいたします。'))
                 break
             if part.intent == Intent.UNKNOWN:
-                jobs.append(AnswerJob(empty, text='質問の意図を確認してから答える。'))
+                routed.append(RoutedPart(empty, fixed_text='質問の意図を確認してから答える。'))
                 continue
             route = ROUTES[part.intent]
             if part.intent == Intent.KNOWLEDGE:
@@ -133,9 +147,23 @@ class IntentPlanner:
                 evidence = injected + ranked
             else:
                 evidence = ranked = search.search(sub)[:3] if part.intent == Intent.EXPERIENCE else ()
-            style = (' 必要なら説明を段階に分ける。' if route.effort == 'detailed'
-                     else ' 最大3項目、短い箇条書きか短文。')
-            jobs.append(AnswerJob(AnswerRequest(sub, answer_settings, evidence),
-                                  self.model_for_prompt(_GUIDE + route.instruction + style), ranked=ranked))
-        return AnswerPlan(tuple(jobs), tuple(dict.fromkeys(p.intent.value for p in parts
-                                if not (p.intent == Intent.GREETING and actionable))))
+            routed.append(RoutedPart(AnswerRequest(sub, answer_settings, evidence), route=route, ranked=ranked))
+        intents = tuple(dict.fromkeys(p.intent.value for p in parts
+                                      if not (p.intent == Intent.GREETING and actionable)))
+        return tuple(routed), intents
+
+    def build_plan(self, routed: tuple[RoutedPart, ...], intents: tuple[str, ...],
+                   *, responder: Responder | None = None) -> AnswerPlan:
+        active = responder or self.responder
+        jobs = []
+        for item in routed:
+            if item.route is None:
+                jobs.append(AnswerJob(item.request, text=item.fixed_text))
+                continue
+            prompt = active.build_prompt(item.route.instruction, effort=item.route.effort)
+            jobs.append(AnswerJob(item.request, self.model_for_prompt(prompt), ranked=item.ranked))
+        return AnswerPlan(tuple(jobs), intents)
+
+    async def prepare(self, cutoff, settings, search):
+        routed, intents = await self.plan_routes(cutoff, settings, search)
+        return self.build_plan(routed, intents)

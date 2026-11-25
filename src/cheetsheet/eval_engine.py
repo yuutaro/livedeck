@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from . import classifiers, core, generation, intent as intent_mod, llm, search as search_mod
+from . import classifiers, core, generation, intent as intent_mod, llm, responders, search as search_mod
 from .classifiers import DEFAULT_CLASSIFIER, build_classifier
 from .conversations import ConversationStore
 from .core import Cutoff, Interview, InterviewSettings, Speaker, Utterance
@@ -26,6 +26,7 @@ from .generation import generate_answer, routed_model
 from .intent import ROUTES, Intent, IntentPlanner
 from .llm import LLMConfig
 from .replay import checkpoints_for, cutoff_at, replay_turns
+from .responders import DEFAULT_RESPONDER
 from .search import DocumentIndex
 from .workspace import Strict, Workspace
 
@@ -168,6 +169,7 @@ class RunReport(Strict):
     git_sha: str = ''
     logic_sha256: str = ''
     classifier: str | None = None
+    responder: str | None = None
     model: str | None = None
     temperature: float | None = None
     qwen_thinking_disabled: bool | None = None
@@ -200,8 +202,10 @@ class DiffReport(Strict):
 
 def logic_hash() -> str:
     classifier_files = sorted(Path(classifiers.__file__).parent.glob('*.py'))
+    responder_files = sorted(Path(responders.__file__).parent.glob('*.py'))
     parts = [Path(m.__file__).read_bytes() for m in (core, generation, intent_mod, llm, search_mod)]
     parts.extend(p.read_bytes() for p in classifier_files)
+    parts.extend(p.read_bytes() for p in responder_files)
     return sha256(b'\0'.join(parts)).hexdigest()
 
 
@@ -561,6 +565,7 @@ async def run_suite(
     groups: set[str] | None = None,
     concurrency: int = 4,
     classifier_name: str = DEFAULT_CLASSIFIER,
+    responder_name: str = DEFAULT_RESPONDER,
     classifier=None,
     model_factory=routed_model,
     on_progress: Callable[[int, int, CaseResult], None] | None = None,
@@ -585,6 +590,7 @@ async def run_suite(
     results: list[CaseResult | None] = [None] * len(selected)
     done = 0
     used_classifier: str | None = None
+    used_responder: str | None = None
 
     def _record(idx: int, res: CaseResult) -> None:
         nonlocal done
@@ -621,9 +627,10 @@ async def run_suite(
 
         await asyncio.gather(*(_worker(i, c) for i, c in enumerate(selected)))
     else:
-        model = (routed_model(llm_config, classifier_name=classifier_name)
+        model = (routed_model(llm_config, classifier_name=classifier_name, responder_name=responder_name)
                  if model_factory is routed_model else model_factory(llm_config))
         used_classifier = getattr(model, 'classifier_id', classifier_name)
+        used_responder = getattr(model, 'responder_id', responder_name)
         sem = asyncio.Semaphore(max(1, concurrency))
 
         async def _worker(idx: int, case: EvalCase) -> None:
@@ -641,6 +648,7 @@ async def run_suite(
         git_sha=current_git_sha(repo_root),
         logic_sha256=logic_hash(),
         classifier=used_classifier,
+        responder=used_responder,
         model=llm_config.model if llm_config else None,
         temperature=llm_config.temperature if llm_config else None,
         qwen_thinking_disabled=llm_config.disable_qwen_thinking if llm_config else None,
@@ -765,7 +773,7 @@ def format_markdown(report: RunReport, diff: DiffReport | None = None,
         f'# Eval Report (`{report.stage}` · {report.suite})',
         '',
         f'- Run ID: `{report.id[:12]}` · Git: `{report.git_sha or "n/a"}` · Logic: `{report.logic_sha256[:12]}`',
-        f'- Classifier: `{report.classifier or "none"}` · Model: `{report.model or "none (offline)"}` · Qwen thinking off: `{report.qwen_thinking_disabled}` · Cases: `{s.total}` (failed: `{s.failed}`)',
+        f'- Classifier: `{report.classifier or "none"}` · Responder: `{report.responder or "none"}` · Model: `{report.model or "none (offline)"}` · Qwen thinking off: `{report.qwen_thinking_disabled}` · Cases: `{s.total}` (failed: `{s.failed}`)',
         '',
         '## Overall Summary',
         '',

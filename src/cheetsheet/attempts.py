@@ -10,8 +10,9 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from . import classifiers, core, generation, intent, llm, search
+from . import classifiers, core, generation, intent, llm, responders, search
 from .classifiers import DEFAULT_CLASSIFIER
+from .responders import DEFAULT_RESPONDER
 from .workspace import Strict, atomic_json
 
 
@@ -22,6 +23,7 @@ def digest(data):
 class Conditions(Strict):
     model: str
     classifier: str = DEFAULT_CLASSIFIER
+    responder: str = DEFAULT_RESPONDER
     temperature: float | None = Field(default=None, ge=0, le=2)
     qwen_thinking_disabled: bool
     logic_sha256: str
@@ -29,12 +31,16 @@ class Conditions(Strict):
     records_sha256: str
 
     @classmethod
-    def capture(cls, config, llm_config, records, *, classifier: str = DEFAULT_CLASSIFIER):
+    def capture(cls, config, llm_config, records, *, classifier: str = DEFAULT_CLASSIFIER,
+                responder: str = DEFAULT_RESPONDER):
         classifier_files = sorted(Path(classifiers.__file__).parent.glob('*.py'))
+        responder_files = sorted(Path(responders.__file__).parent.glob('*.py'))
         blobs = [Path(module.__file__).read_bytes() for module in (core, generation, intent, llm, search)]
         blobs.extend(p.read_bytes() for p in classifier_files)
+        blobs.extend(p.read_bytes() for p in responder_files)
         logic = b'\0'.join(blobs)
-        return cls(model=llm_config.model, classifier=classifier, temperature=llm_config.temperature,
+        return cls(model=llm_config.model, classifier=classifier, responder=responder,
+                   temperature=llm_config.temperature,
                    qwen_thinking_disabled=llm_config.disable_qwen_thinking,
                    logic_sha256=sha256(logic).hexdigest(), workspace_sha256=digest(config.model_dump(mode='json')),
                    records_sha256=digest(records.model_dump(mode='json')))

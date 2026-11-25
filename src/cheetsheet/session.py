@@ -7,8 +7,9 @@ from time import monotonic_ns
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from .audio import REPLAY_EOF_ID
+from .classifiers import DEFAULT_CLASSIFIER
 from .core import AnswerModel, AnswerPlanner, Cutoff, Interview, InterviewSettings, Search, Speaker, Utterance
-from .generation import Timing, generate_answer
+from .generation import Timing, generate_answer, generate_parallel_answers
 from .stt_engine import FRAME_NS
 
 
@@ -62,6 +63,68 @@ class AnswerGeneration(QThread):
     def run(self):
         try:
             asyncio.run(self._generate())
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self._task = self._loop = None
+
+
+class ParallelAnswerGeneration(QThread):
+    update = Signal(str, object)
+    outcome = Signal(str, object, str)
+    failed = Signal(str)
+
+    def __init__(self, cutoff, settings, search, llm_config, responder_names, started_ns, parent, *,
+                 classifier_name: str = DEFAULT_CLASSIFIER, planner=None):
+        super().__init__(parent)
+        self.cutoff = cutoff
+        self.settings = settings
+        self.search = search
+        self.llm_config = llm_config
+        self.responder_names = tuple(responder_names)
+        self.started_ns = started_ns
+        self.flush_ns = monotonic_ns()
+        self.classifier_name = classifier_name
+        self.planner = planner
+        self._loop = None
+        self._task = None
+
+    def cancel(self):
+        self.requestInterruption()
+        loop, task = self._loop, self._task
+        if loop is not None and task is not None:
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass
+
+    async def _run(self):
+        self._loop = asyncio.get_running_loop()
+        self._task = asyncio.current_task()
+        if self.isInterruptionRequested():
+            return
+        try:
+            await generate_parallel_answers(
+                self.cutoff,
+                self.settings,
+                self.search,
+                self.llm_config,
+                self.responder_names,
+                self.started_ns,
+                self.flush_ns,
+                lambda rid, proposal: self.update.emit(rid, proposal),
+                lambda rid, timing, error: self.outcome.emit(rid, timing, error),
+                classifier_name=self.classifier_name,
+                planner=self.planner,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.failed.emit(str(exc) or '並列比較の実行に失敗しました。')
+
+    def run(self):
+        try:
+            asyncio.run(self._run())
         except asyncio.CancelledError:
             pass
         finally:

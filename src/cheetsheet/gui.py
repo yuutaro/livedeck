@@ -12,9 +12,10 @@ from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QPlainTextEdit, QPushButton,
-    QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from .answer_view import AnswerViewHost, ParallelCompareDeck
 from .audio import PlaybackStream, list_playback_streams, list_sources
 from .classifiers import DEFAULT_CLASSIFIER, list_classifiers
 from .core import Interview, InterviewSettings, Proposal, Speaker
@@ -24,7 +25,8 @@ from .generation import routed_model
 from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
 from .attempts import Attempt, AttemptStore, Conditions
-from .session import AnswerGeneration
+from .responders import DEFAULT_RESPONDER, list_responders
+from .session import AnswerGeneration, ParallelAnswerGeneration
 from .llm import LLMConfig
 from .search import DocumentIndex
 from .transcript_layout import Fragment
@@ -57,9 +59,9 @@ QPushButton[primary="true"]:hover { background: #5754ea; }
 QPushButton[primary="true"]:pressed { background: #4c49d6; }
 QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus { border-color: #8f8dff; }
 QPushButton:disabled { background: #232a33; border-color: #343d48; color: #858f9e; }
-QLineEdit, QComboBox, QListWidget {
+QLineEdit, QComboBox, QDoubleSpinBox, QListWidget {
     background: #191e24; border: 1px solid #424d5b; border-radius: 6px; padding: 5px 8px;
-    selection-background-color: #403d91; selection-color: white;
+    color: #f1f3f6; selection-background-color: #403d91; selection-color: white;
 }
 QComboBox QAbstractItemView { background: #191e24; border: 1px solid #424d5b; selection-background-color: #403d91; }
 QGroupBox { background: #191e24; border: 1px solid #343d48; border-radius: 10px; }
@@ -110,6 +112,7 @@ def text_view():
 
 class SettingsPage(QWidget):
     classifier_changed = Signal(str)
+    responder_changed = Signal(str)
 
     def __init__(self, storage: QSettings, sources, playback_streams):
         super().__init__()
@@ -165,6 +168,11 @@ class SettingsPage(QWidget):
         self.classifier.currentIndexChanged.connect(self._on_classifier_changed)
         form.addRow('種別判定器', self.classifier)
         self.refresh_classifiers(selected=storage.value('dev/classifier', DEFAULT_CLASSIFIER))
+        self.responder = QComboBox()
+        self.responder.setAccessibleName('回答形式')
+        self.responder.currentIndexChanged.connect(self._on_responder_changed)
+        form.addRow('回答形式', self.responder)
+        self.refresh_responders(selected=storage.value('dev/responder', DEFAULT_RESPONDER))
         self.developer_mode.toggled.connect(self._update_developer_rows)
         self._update_developer_rows(self.developer_mode.isChecked())
         save = QPushButton("設定を保存")
@@ -265,11 +273,49 @@ class SettingsPage(QWidget):
 
     def _update_developer_rows(self, enabled: bool):
         self.form.setRowVisible(self.classifier, enabled)
+        self.form.setRowVisible(self.responder, enabled)
 
     def selected_classifier(self) -> str:
         if not self.developer_mode.isChecked():
             return DEFAULT_CLASSIFIER
         return self.classifier.currentData() or DEFAULT_CLASSIFIER
+
+    def refresh_responders(self, selected: str | None = None):
+        target = selected or self.responder.currentData() or DEFAULT_RESPONDER
+        self.responder.blockSignals(True)
+        try:
+            self.responder.clear()
+            for spec in list_responders():
+                self.responder.addItem(spec.label, spec.id)
+                self.responder.setItemData(self.responder.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+            idx = self.responder.findData(target)
+            self.responder.setCurrentIndex(max(0, idx))
+        finally:
+            self.responder.blockSignals(False)
+
+    def set_responder(self, name: str):
+        idx = self.responder.findData(name)
+        if idx < 0:
+            self.refresh_responders(selected=name)
+            return
+        if self.responder.currentIndex() != idx:
+            self.responder.blockSignals(True)
+            try:
+                self.responder.setCurrentIndex(idx)
+            finally:
+                self.responder.blockSignals(False)
+            self.storage.setValue('dev/responder', name)
+
+    def _on_responder_changed(self):
+        name = self.responder.currentData()
+        if name:
+            self.storage.setValue('dev/responder', name)
+            self.responder_changed.emit(name)
+
+    def selected_responder(self) -> str:
+        if not self.developer_mode.isChecked():
+            return DEFAULT_RESPONDER
+        return self.responder.currentData() or DEFAULT_RESPONDER
 
     def llm_config(self):
         return LLMConfig(self.url.text().strip(), self.model.text().strip(), self.key.text().strip(),
@@ -391,14 +437,19 @@ class InterviewPage(QWidget):
         self.intent_badges = IntentBadges(comparison=compare_intents, show_legend=not review)
         self.compare_intents = compare_intents
         answer_layout.addWidget(self.intent_badges)
+        self.answer_stack = QStackedWidget()
         answer_card = QGroupBox()
         answer_card.setObjectName('answerCard')
         body_layout = QVBoxLayout(answer_card)
         body_layout.setContentsMargins(9, 8, 9, 8)
-        self.answer = text_view()
-        self.answer.setObjectName("answer")
+        self.answer = AnswerViewHost()
         body_layout.addWidget(self.answer)
-        answer_layout.addWidget(answer_card, 1)
+        self.answer_card = answer_card
+        self.parallel_deck = ParallelCompareDeck()
+        self.answer_stack.addWidget(answer_card)
+        self.answer_stack.addWidget(self.parallel_deck)
+        self.answer_stack.setCurrentWidget(answer_card)
+        answer_layout.addWidget(self.answer_stack, 1)
         self.source_card = QGroupBox()
         self.source_card.setObjectName('sourceCard')
         source_layout = QVBoxLayout(self.source_card)
@@ -496,7 +547,10 @@ class InterviewPage(QWidget):
         intents = proposal.intents if proposal else ()
         if not self.compare_intents:
             self.intent_badges.show_intents(intents)
-        self.answer.setPlainText(proposal.text.lstrip() if proposal else "")
+        if proposal is None:
+            self.answer.clear()
+        else:
+            self.answer.set_proposal(replace(proposal, text=proposal.text.lstrip()))
         citations = proposal.citations if proposal else ()
         if citations != self._citations:
             selection = self.sources.currentRow()
@@ -533,33 +587,67 @@ class InterviewPage(QWidget):
 class ReplayPage(InterviewPage):
     busy_changed = Signal()
     classifier_changed = Signal(str)
+    responder_changed = Signal(str)
 
     def __init__(self, llm_config, model_factory):
         super().__init__(review=True, title_text='会話リプレイ', compare_intents=True)
         self.llm_config, self.model_factory = llm_config, model_factory
-        self.workspace = self.conversation = self.job = None
+        self.workspace = self.conversation = self.job = self.parallel_job = None
         self.turns = ()
         self.gold = {}
         self.latest_button.setText('選択解除')
         self.queue = []
         self.batch_size = self.batch_errors = 0
+        self._parallel_results = {}
+        self._parallel_view_active = False
         self.generate_all = QPushButton('一括生成')
         self.generate_all.clicked.connect(self.start_batch)
+        self.run_eval = QPushButton('評価を実行')
+        self.run_eval.clicked.connect(self.start_evaluation)
+        self.compare_responders_btn = QPushButton('3案並列比較')
+        self.compare_responders_btn.setProperty('primary', True)
+        self.compare_responders_btn.clicked.connect(self.start_parallel_compare)
+        self.single_view_btn = QPushButton('単独表示へ')
+        self.single_view_btn.clicked.connect(self._exit_parallel_view)
+        self.single_view_btn.hide()
         self.classifier = QComboBox()
         self.classifier.setAccessibleName('種別判定器')
+        self.classifier.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.classifier.setMinimumContentsLength(14)
         self.classifier.currentIndexChanged.connect(self._on_classifier_changed)
         self.refresh_classifiers()
+        self.responder = QComboBox()
+        self.responder.setAccessibleName('回答形式')
+        self.responder.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.responder.setMinimumContentsLength(14)
+        self.responder.currentIndexChanged.connect(self._on_responder_changed)
+        self.refresh_responders()
         self.temperature = QDoubleSpinBox()
         self.temperature.setRange(-0.01, 2.0)
         self.temperature.setSingleStep(0.1)
         self.temperature.setSpecialValueText('API 既定')
         self.temperature.setValue(-0.01)
         self.temperature.setAccessibleName('回答案の温度')
-        self.controls.addWidget(label('判定器'))
-        self.controls.addWidget(self.classifier)
-        self.controls.addWidget(label('温度'))
-        self.controls.addWidget(self.temperature)
-        self.controls.addWidget(self.generate_all)
+
+        def _nowrap(text):
+            w = label(text)
+            w.setWordWrap(False)
+            return w
+
+        self.gen_controls = QHBoxLayout()
+        self.gen_controls.setSpacing(8)
+        self.gen_controls.addWidget(_nowrap('判定器'))
+        self.gen_controls.addWidget(self.classifier)
+        self.gen_controls.addWidget(_nowrap('形式'))
+        self.gen_controls.addWidget(self.responder)
+        self.gen_controls.addWidget(_nowrap('温度'))
+        self.gen_controls.addWidget(self.temperature)
+        self.gen_controls.addWidget(self.generate_all)
+        self.gen_controls.addWidget(self.compare_responders_btn)
+        self.gen_controls.addWidget(self.single_view_btn)
+        self.gen_controls.addWidget(self.run_eval)
+        self.gen_controls.addStretch()
+        self.layout().insertLayout(self.layout().indexOf(self.session_splitter), self.gen_controls)
         self.controls.addStretch()
         self.attempts = QComboBox()
         self.attempts.setAccessibleName('選択中の発言の試行履歴')
@@ -571,9 +659,6 @@ class ReplayPage(InterviewPage):
         self._history = {}
         self._chosen = {}
         self.eval_store = self._eval_batch = self._evaluation = None
-        self.run_eval = QPushButton('評価を実行')
-        self.run_eval.clicked.connect(self.start_evaluation)
-        self.controls.insertWidget(self.controls.count() - 1, self.run_eval)
         self.eval_picker = QComboBox()
         self.eval_picker.setAccessibleName('表示する評価')
         self.eval_picker.currentIndexChanged.connect(self._choose_evaluation)
@@ -619,7 +704,74 @@ class ReplayPage(InterviewPage):
         if name:
             self.classifier_changed.emit(name)
 
+    def refresh_responders(self, selected: str | None = None):
+        target = selected or self.responder.currentData() or DEFAULT_RESPONDER
+        self.responder.blockSignals(True)
+        try:
+            self.responder.clear()
+            for spec in list_responders():
+                self.responder.addItem(spec.label, spec.id)
+                self.responder.setItemData(self.responder.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+            idx = self.responder.findData(target)
+            self.responder.setCurrentIndex(max(0, idx))
+        finally:
+            self.responder.blockSignals(False)
+
+    def set_responder(self, name: str):
+        idx = self.responder.findData(name)
+        if idx < 0:
+            self.refresh_responders(selected=name)
+            return
+        if self.responder.currentIndex() != idx:
+            self.responder.blockSignals(True)
+            try:
+                self.responder.setCurrentIndex(idx)
+            finally:
+                self.responder.blockSignals(False)
+
+    def _on_responder_changed(self):
+        name = self.responder.currentData()
+        if not name:
+            return
+        self.responder_changed.emit(name)
+        self._apply_responder_preview(name)
+
+    def _apply_responder_preview(self, name: str):
+        """Show matching cached attempt/parallel output when switching responder, or prompt to regenerate."""
+        if self._selected not in self._answers or self.job is not None or self.parallel_job is not None:
+            return
+        # Prefer an existing parallel result for this responder if present.
+        parallel = self._parallel_results.get(self._selected, {}).get(name)
+        if parallel and parallel[0] is not None:
+            prop, timing, err = parallel
+            self._parallel_view_active = False
+            self._answers[self._selected] = (prop.cutoff.question, prop, err or (
+                f'並列比較結果：{timing.completion_ms / 1000:.2f} 秒' if timing else ''
+            ))
+            self._refresh_answer()
+            return
+        # Otherwise look for the latest saved attempt generated with this responder.
+        rows = self._history.get(self._turn_id(self._selected), ())
+        matched = next((r for r in reversed(rows) if r.conditions.responder == name), None)
+        if matched is not None:
+            self._parallel_view_active = False
+            self._show_attempt(self._selected, matched)
+            self._refresh_answer()
+            return
+        label_text = self.responder.currentText()
+        self.status.setText(f'形式を「{label_text}」に変更しました（「生成」「一括生成」または「3案並列比較」で反映されます）。')
+
+    def _exit_parallel_view(self):
+        self._parallel_view_active = False
+        self.answer_stack.setCurrentWidget(self.answer_card)
+        self.single_view_btn.hide()
+        self._refresh_answer()
+
     def clear_conversation(self):
+        self._parallel_results.clear()
+        self._parallel_view_active = False
+        self.answer_stack.setCurrentWidget(self.answer_card)
+        self.single_view_btn.hide()
         self.workspace = self.conversation = self.attempt_store = self.eval_store = None
         self._evaluation = None
         self._set_evaluations([])
@@ -735,7 +887,8 @@ class ReplayPage(InterviewPage):
         self._chosen[key] = row.id
         cutoff = cutoff_at(self.turns, key)
         self._answers[key] = (cutoff.question, Proposal(cutoff, row.answer, row.sources(),
-                              tuple(i.value for i in row.predicted_intents)), self._result_label(row))
+                              tuple(i.value for i in row.predicted_intents),
+                              format_id=row.conditions.responder), self._result_label(row))
 
     def _choose_attempt(self, _index=None):
         if self._selected not in self._answers or self.job is not None:
@@ -759,7 +912,7 @@ class ReplayPage(InterviewPage):
                     title = f'試行 {number} · {temp}'
                     self.attempts.addItem(title, row.id)
                     self.attempts.setItemData(self.attempts.count() - 1,
-                                              f'{conditions.model} · 判定器: {conditions.classifier}\n'
+                                              f'{conditions.model} · 判定器: {conditions.classifier} · 形式: {conditions.responder}\n'
                                               f'生成ロジック版: {conditions.logic_sha256[:12]}'
                                               f'\n資料版: {conditions.records_sha256[:12]}',
                                               Qt.ItemDataRole.ToolTipRole)
@@ -771,9 +924,11 @@ class ReplayPage(InterviewPage):
 
     def _refresh_answer(self):
         super()._refresh_answer()
-        available = self.job is None and not self.queue
+        available = self.job is None and self.parallel_job is None and not self.queue
         self.generate_all.setEnabled(available and bool(self._answers))
+        self.compare_responders_btn.setEnabled(available and self._selected in self._answers)
         self.classifier.setEnabled(available and bool(self._answers))
+        self.responder.setEnabled(available and bool(self._answers))
         self.temperature.setEnabled(available and bool(self._answers))
         self.run_eval.setEnabled(available and bool(self.gold))
         self.eval_picker.setVisible(self.eval_picker.count() > 1)
@@ -781,6 +936,19 @@ class ReplayPage(InterviewPage):
         self._refresh_attempts(available and self._evaluation is None)
         self.attempts.setVisible(self.attempts.count() > 0 and self._evaluation is None)
         self.history.set_inline_generate(True, available)
+        if self._parallel_view_active and self._selected in self._parallel_results:
+            self.answer_stack.setCurrentWidget(self.parallel_deck)
+            self.single_view_btn.show()
+            self.source_card.hide()
+            saved_parallel = self._parallel_results[self._selected]
+            for rid, (prop, timing, err) in saved_parallel.items():
+                if prop is not None:
+                    self.parallel_deck.update_proposal(rid, prop)
+                if timing is not None or err:
+                    self.parallel_deck.set_outcome(rid, timing, err)
+        elif not self._parallel_view_active:
+            self.answer_stack.setCurrentWidget(self.answer_card)
+            self.single_view_btn.hide()
         score = self._show_evaluation()
         proposal = self._answers.get(self._selected, ('', None, None))[1]
         predicted = score.predicted_intents if score else proposal.intents if proposal else ()
@@ -789,17 +957,94 @@ class ReplayPage(InterviewPage):
         self.intent_badges.show_intents(predicted, gold)
 
     def generate_row(self, key):
-        if self.job is None and key in self._answers:
+        if self.job is None and self.parallel_job is None and key in self._answers:
+            self._parallel_view_active = False
             self.select_answer(key)
             self._begin([key], batch=False)
 
     def start_batch(self):
-        if self.job is None and self._answers:
+        if self.job is None and self.parallel_job is None and self._answers:
+            self._parallel_view_active = False
             self._begin(list(self._answers), batch=True)
 
     def start_evaluation(self):
-        if self.job is None and self.gold:
+        if self.job is None and self.parallel_job is None and self.gold:
+            self._parallel_view_active = False
             self._begin([], batch=True, evaluate=True)
+
+    def start_parallel_compare(self):
+        if self.job is not None or self.parallel_job is not None or self._selected not in self._answers:
+            return
+        try:
+            config = self.workspace.config()
+            settings = config.settings()
+            records = self.workspace.records()
+            search = self.workspace.validate(records, config=config)
+            llm_config = self.llm_config()
+            if self.temperature.value() >= 0:
+                llm_config = replace(llm_config, temperature=self.temperature.value())
+            classifier_name = self.classifier.currentData() or DEFAULT_CLASSIFIER
+            responder_ids = tuple(spec.id for spec in list_responders())
+            planner = None if self.model_factory is routed_model else self.model_factory(llm_config)
+        except (ValueError, OSError) as exc:
+            self.status.setText(str(exc))
+            return
+        key = self._selected
+        cutoff = cutoff_at(self.turns, key)
+        self._parallel_key = key
+        self._parallel_done = 0
+        self._parallel_total = len(responder_ids)
+        self._parallel_results[key] = {rid: (None, None, '') for rid in responder_ids}
+        self._parallel_view_active = True
+        self.parallel_deck.configure(responder_ids)
+        self.parallel_deck.reset('分類・検索中…')
+        self.answer_stack.setCurrentWidget(self.parallel_deck)
+        self.single_view_btn.show()
+        self.source_card.hide()
+        self.parallel_job = ParallelAnswerGeneration(
+            cutoff, settings, search, llm_config, responder_ids, monotonic_ns(), self,
+            classifier_name=classifier_name, planner=planner,
+        )
+        self.parallel_job.update.connect(self._parallel_update)
+        self.parallel_job.outcome.connect(self._parallel_outcome)
+        self.parallel_job.failed.connect(self._parallel_failed)
+        self.parallel_job.finished.connect(self._parallel_finished)
+        self.status.setText(f'3案並列比較を実行中（0 / {self._parallel_total} 完了）…')
+        self._refresh_answer()
+        self.busy_changed.emit()
+        self.parallel_job.start()
+
+    def _parallel_update(self, responder_id, proposal):
+        key = self._parallel_key
+        if key in self._parallel_results:
+            _, timing, err = self._parallel_results[key].get(responder_id, (None, None, ''))
+            self._parallel_results[key][responder_id] = (proposal, timing, err)
+        if self._selected == key and self._parallel_view_active:
+            self.parallel_deck.update_proposal(responder_id, proposal)
+            if proposal.intents:
+                self.intent_badges.show_intents(proposal.intents, self.gold.get(key))
+
+    def _parallel_outcome(self, responder_id, timing, error):
+        key = self._parallel_key
+        self._parallel_done += 1
+        if key in self._parallel_results:
+            prop, _, _ = self._parallel_results[key].get(responder_id, (None, None, ''))
+            self._parallel_results[key][responder_id] = (prop, timing, error)
+        if self._selected == key and self._parallel_view_active:
+            self.parallel_deck.set_outcome(responder_id, timing, error)
+        self.status.setText(f'3案並列比較を実行中（{self._parallel_done} / {self._parallel_total} 完了）…')
+
+    def _parallel_failed(self, message):
+        self.status.setText(message)
+
+    def _parallel_finished(self):
+        job, self.parallel_job = self.parallel_job, None
+        if job is not None:
+            job.deleteLater()
+        if self._parallel_done >= self._parallel_total:
+            self.status.setText(f'3案並列比較完了（{self._parallel_total}案）')
+        self._refresh_answer()
+        self.busy_changed.emit()
 
     def _begin(self, keys, *, batch, evaluate=False):
         try:
@@ -811,8 +1056,10 @@ class ReplayPage(InterviewPage):
             if self.temperature.value() >= 0:
                 llm_config = replace(llm_config, temperature=self.temperature.value())
             classifier_name = self.classifier.currentData() or DEFAULT_CLASSIFIER
-            self._conditions = Conditions.capture(config, llm_config, records, classifier=classifier_name)
-            self._model = (routed_model(llm_config, classifier_name=classifier_name)
+            responder_name = self.responder.currentData() or DEFAULT_RESPONDER
+            self._conditions = Conditions.capture(config, llm_config, records,
+                                                  classifier=classifier_name, responder=responder_name)
+            self._model = (routed_model(llm_config, classifier_name=classifier_name, responder_name=responder_name)
                            if self.model_factory is routed_model else self.model_factory(llm_config))
             eval_batch = EvaluationBatch(self.workspace, self.conversation, records, self._conditions) if evaluate else None
             if eval_batch:
@@ -991,11 +1238,20 @@ class MainWindow(QMainWindow):
         self.replay.classifier_changed.connect(self._sync_classifier)
         self.eval_page.classifier_changed.connect(self._sync_classifier)
         self._sync_classifier(self.settings.classifier.currentData() or DEFAULT_CLASSIFIER)
+        self.settings.responder_changed.connect(self._sync_responder)
+        self.replay.responder_changed.connect(self._sync_responder)
+        self.eval_page.responder_changed.connect(self._sync_responder)
+        self._sync_responder(self.settings.responder.currentData() or DEFAULT_RESPONDER)
 
     def _sync_classifier(self, name: str):
         self.settings.set_classifier(name)
         self.replay.set_classifier(name)
         self.eval_page.set_classifier(name)
+
+    def _sync_responder(self, name: str):
+        self.settings.set_responder(name)
+        self.replay.set_responder(name)
+        self.eval_page.set_responder(name)
 
     def _sync_workspace(self, *_):
         workspace = self.workspace_page.workspace
@@ -1068,11 +1324,13 @@ class MainWindow(QMainWindow):
         self.interview.test.setEnabled(self.session.can_start)
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
-        workspace_available = not self.session.capture.running and self.replay.job is None
+        workspace_available = (not self.session.capture.running and self.replay.job is None
+                               and self.replay.parallel_job is None)
         self.workspace_page.setEnabled(workspace_available)
         for button in self.workspace_buttons:
             button.setEnabled(workspace_available)
-        self.replay_sessions.setEnabled(self.replay.job is None and self.replay_sessions.count() > 0)
+        self.replay_sessions.setEnabled(self.replay.job is None and self.replay.parallel_job is None
+                                        and self.replay_sessions.count() > 0)
         self.replay_open.setEnabled(self.replay_sessions.isEnabled())
 
     def _start_test(self):
@@ -1084,7 +1342,9 @@ class MainWindow(QMainWindow):
             if self.workspace_page.job is not None:
                 raise ValueError('資料の準備が終わってから面接を開始してください。')
             monitor, mic, settings, search, config = self.settings.session_inputs(self.workspace_page.workspace)
-            model = (routed_model(config, classifier_name=self.settings.selected_classifier())
+            model = (routed_model(config,
+                                  classifier_name=self.settings.selected_classifier(),
+                                  responder_name=self.settings.selected_responder())
                      if self.model_factory is routed_model else self.model_factory(config))
             self.session.start(monitor, mic, settings, search, model,
                                auto_answer=self.settings.auto.isChecked())
@@ -1116,6 +1376,9 @@ class MainWindow(QMainWindow):
             self.replay.queue.clear()
             self.replay.job.cancel()
             self.replay.job.wait()
+        if self.replay.parallel_job is not None:
+            self.replay.parallel_job.cancel()
+            self.replay.parallel_job.wait()
         self.eval_page.stop_worker()
         self.session.close()
         super().closeEvent(event)

@@ -73,6 +73,8 @@ class Proposal:
     citations: tuple[Source, ...] = ()
     intents: tuple[str, ...] = ()
     ranked_record_ids: tuple[str, ...] = ()
+    format_id: str = "plain"
+    payload: dict | None = None
 
 
 class Search(Protocol):

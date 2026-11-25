@@ -36,6 +36,7 @@ from .eval_engine import (
     save_report,
 )
 from .generation import routed_model
+from .responders import DEFAULT_RESPONDER, list_responders
 
 
 class EvalWorker(QThread):
@@ -43,7 +44,7 @@ class EvalWorker(QThread):
     completed = Signal(object, str)
 
     def __init__(self, suite_path: Path, stage: str, repo_root: Path, llm_config,
-                 groups: set[str] | None, classifier_name: str, model_factory, parent=None):
+                 groups: set[str] | None, classifier_name: str, responder_name: str, model_factory, parent=None):
         super().__init__(parent)
         self.suite_path = suite_path
         self.stage = stage
@@ -51,6 +52,7 @@ class EvalWorker(QThread):
         self.llm_config = llm_config
         self.groups = groups
         self.classifier_name = classifier_name
+        self.responder_name = responder_name
         self.model_factory = model_factory
         self._loop = None
         self._task = None
@@ -77,6 +79,7 @@ class EvalWorker(QThread):
                 llm_config=self.llm_config,
                 groups=self.groups,
                 classifier_name=self.classifier_name,
+                responder_name=self.responder_name,
                 model_factory=self.model_factory,
                 on_progress=lambda done, total, res: self.progress.emit(done, total, res.case_id),
             )
@@ -96,6 +99,7 @@ class EvalWorker(QThread):
 class EvalBenchmarkPage(QWidget):
     busy_changed = Signal()
     classifier_changed = Signal(str)
+    responder_changed = Signal(str)
 
     def __init__(self, llm_config, *, repo_root: Path, model_factory=routed_model, parent=None):
         super().__init__(parent)
@@ -130,6 +134,9 @@ class EvalBenchmarkPage(QWidget):
         self.classifier_combo = QComboBox()
         self.classifier_combo.setAccessibleName('種別判定器')
         self.classifier_combo.currentIndexChanged.connect(self._on_classifier_changed)
+        self.responder_combo = QComboBox()
+        self.responder_combo.setAccessibleName('回答形式')
+        self.responder_combo.currentIndexChanged.connect(self._on_responder_changed)
         self.run_button = QPushButton('評価を実行')
         self.run_button.setProperty('primary', True)
         self.run_button.clicked.connect(self.start_run)
@@ -143,7 +150,7 @@ class EvalBenchmarkPage(QWidget):
         self.clear_compare_btn.clicked.connect(self.clear_baseline)
 
         for widget in (self.suite_label, self.pick_suite, self.group_combo, self.stage_combo,
-                       self.classifier_combo, self.run_button, self.stop_button,
+                       self.classifier_combo, self.responder_combo, self.run_button, self.stop_button,
                        self.open_report_btn, self.compare_btn, self.clear_compare_btn):
             top.addWidget(widget)
         top.addStretch()
@@ -212,6 +219,7 @@ class EvalBenchmarkPage(QWidget):
 
         self._load_suite_metadata(self.suite_path)
         self.refresh_classifiers()
+        self.refresh_responders()
         self._update_controls()
 
     def refresh_classifiers(self, selected: str | None = None):
@@ -248,6 +256,40 @@ class EvalBenchmarkPage(QWidget):
         if name:
             self.classifier_changed.emit(name)
 
+    def refresh_responders(self, selected: str | None = None):
+        current = selected or self.responder_combo.currentData() or DEFAULT_RESPONDER
+        self.responder_combo.blockSignals(True)
+        try:
+            self.responder_combo.clear()
+            for spec in list_responders():
+                self.responder_combo.addItem(spec.label, spec.id)
+                self.responder_combo.setItemData(
+                    self.responder_combo.count() - 1,
+                    spec.description,
+                    Qt.ItemDataRole.ToolTipRole,
+                )
+            idx = self.responder_combo.findData(current)
+            self.responder_combo.setCurrentIndex(max(0, idx))
+        finally:
+            self.responder_combo.blockSignals(False)
+
+    def set_responder(self, name: str):
+        idx = self.responder_combo.findData(name)
+        if idx < 0:
+            self.refresh_responders(selected=name)
+            return
+        if self.responder_combo.currentIndex() != idx:
+            self.responder_combo.blockSignals(True)
+            try:
+                self.responder_combo.setCurrentIndex(idx)
+            finally:
+                self.responder_combo.blockSignals(False)
+
+    def _on_responder_changed(self):
+        name = self.responder_combo.currentData()
+        if name:
+            self.responder_changed.emit(name)
+
     def _load_suite_metadata(self, path: Path):
         self.suite_path = path
         self.group_combo.clear()
@@ -281,6 +323,7 @@ class EvalBenchmarkPage(QWidget):
         self.group_combo.setEnabled(not running)
         self.stage_combo.setEnabled(not running)
         self.classifier_combo.setEnabled(not running)
+        self.responder_combo.setEnabled(not running)
         self.open_report_btn.setEnabled(not running)
         self.compare_btn.setEnabled(not running and self.report is not None)
         self.clear_compare_btn.setVisible(self.baseline is not None)
@@ -293,6 +336,7 @@ class EvalBenchmarkPage(QWidget):
         group = self.group_combo.currentData()
         groups = {group} if group else None
         classifier_name = self.classifier_combo.currentData() or DEFAULT_CLASSIFIER
+        responder_name = self.responder_combo.currentData() or DEFAULT_RESPONDER
         config = None
         needs_llm = stage == 'e2e'
         if stage == 'intent':
@@ -309,7 +353,7 @@ class EvalBenchmarkPage(QWidget):
                 return
         self.worker = EvalWorker(
             self.suite_path, stage, self.repo_root, config, groups,
-            classifier_name, self.model_factory, self,
+            classifier_name, responder_name, self.model_factory, self,
         )
         self.worker.progress.connect(self._on_progress)
         self.worker.completed.connect(self._on_completed)
@@ -412,6 +456,7 @@ class EvalBenchmarkPage(QWidget):
         parts = [
             f'ステージ: {self.report.stage}',
             f'判定器: {self.report.classifier or "—"}',
+            f'回答形式: {self.report.responder or "—"}',
             f'種別一致: {self._pct(s.intent_exact_match)}',
             f'Macro-F1: {self._pct(s.intent_macro_f1)}',
             f'Recall@3: {self._pct(s.recall_at_3)}',

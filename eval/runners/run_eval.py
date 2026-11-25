@@ -21,13 +21,16 @@ from cheetsheet.eval_engine import (
     save_report,
 )
 from cheetsheet.llm import LLMConfig
+from cheetsheet.responders import DEFAULT_RESPONDER, list_responders
 
 
-def default_output_path(repo_root: Path, stage: str, suite_name: str, classifier: str | None, model: str | None) -> Path:
+def default_output_path(repo_root: Path, stage: str, suite_name: str, classifier: str | None,
+                        responder: str | None, model: str | None) -> Path:
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     clf = (classifier or 'none').replace('/', '_')
+    rsp = f'-{responder}' if responder else ''
     tag = (model or 'offline').replace('/', '_').replace(':', '_')
-    return repo_root / 'artifacts' / 'eval' / 'runs' / f'{stamp}-{suite_name}-{stage}-{clf}-{tag}.json'
+    return repo_root / 'artifacts' / 'eval' / 'runs' / f'{stamp}-{suite_name}-{stage}-{clf}{rsp}-{tag}.json'
 
 
 def build_parser(repo_root: Path) -> argparse.ArgumentParser:
@@ -38,8 +41,12 @@ def build_parser(repo_root: Path) -> argparse.ArgumentParser:
                         help='Evaluation layer to execute')
     parser.add_argument('--classifier', default=DEFAULT_CLASSIFIER,
                         help=f'Intent classifier ID (default: {DEFAULT_CLASSIFIER})')
+    parser.add_argument('--responder', default=DEFAULT_RESPONDER,
+                        help=f'Answer responder strategy ID for e2e (default: {DEFAULT_RESPONDER})')
     parser.add_argument('--list-classifiers', action='store_true',
                         help='List registered intent classifiers and exit')
+    parser.add_argument('--list-responders', action='store_true',
+                        help='List registered answer responders and exit')
     parser.add_argument('--group', action='append', dest='groups',
                         help='Filter to specific workspace/dataset group ID (repeatable)')
     parser.add_argument('--base-url', help='OpenAI-compatible API base URL (required for LLM stages)')
@@ -64,14 +71,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser(repo_root)
     args = parser.parse_args(argv)
 
-    if args.list_classifiers:
-        for spec in list_classifiers():
-            llm_tag = 'LLM' if spec.requires_llm else 'offline'
-            print(f'{spec.id}\t[{llm_tag}]\t{spec.label} — {spec.description}')
+    if args.list_classifiers or args.list_responders:
+        if args.list_classifiers:
+            for spec in list_classifiers():
+                llm_tag = 'LLM' if spec.requires_llm else 'offline'
+                print(f'{spec.id}\t[{llm_tag}]\t{spec.label} — {spec.description}')
+        if args.list_responders:
+            for spec in list_responders():
+                print(f'{spec.id}\t[{spec.format_id}]\t{spec.label} — {spec.description}')
         return 0
 
     if not args.stage:
-        parser.error('--stage is required unless --list-classifiers is passed')
+        parser.error('--stage is required unless --list-classifiers / --list-responders is passed')
 
     llm_config: LLMConfig | None = None
     needs_llm = args.stage == 'e2e'
@@ -119,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
             groups=groups,
             concurrency=args.concurrency,
             classifier_name=args.classifier,
+            responder_name=args.responder,
             on_progress=on_progress,
         ))
     except (ValueError, OSError) as exc:
@@ -127,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     saved_path: Path | None = None
     if not args.no_save:
         out_path = args.output or default_output_path(
-            repo_root, args.stage, suite.name, report.classifier,
+            repo_root, args.stage, suite.name, report.classifier, report.responder,
             llm_config.model if llm_config else None,
         )
         saved_path = save_report(report, out_path)
