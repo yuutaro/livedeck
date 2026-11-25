@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from .audio import PlaybackStream, list_playback_streams, list_sources
 from .core import Interview, InterviewSettings, Proposal, Speaker
+from .eval_view import EvalBenchmarkPage
 from .full_eval import EvaluationBatch, EvaluationStore
 from .generation import routed_model
 from .intent_badges import IntentBadges
@@ -890,6 +891,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.replay, 1)
         self.replay.busy_changed.connect(self._buttons)
         self.tabs.addTab(self.review, '会話リプレイ')
+        self.eval_page = EvalBenchmarkPage(self.settings.llm_config,
+                                           repo_root=Path(__file__).resolve().parents[2],
+                                           model_factory=self.model_factory)
+        self.tabs.addTab(self.eval_page, '評価ベンチマーク')
 
     def _sync_workspace(self, *_):
         workspace = self.workspace_page.workspace
@@ -934,9 +939,10 @@ class MainWindow(QMainWindow):
         self._buttons()
 
     def _developer_mode(self, enabled):
-        if not enabled and self.tabs.currentWidget() is self.review:
+        if not enabled and self.tabs.currentWidget() in (self.review, self.eval_page):
             self.tabs.setCurrentWidget(self.settings)
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
+        self.tabs.setTabVisible(self.tabs.indexOf(self.eval_page), enabled)
 
     def _open_replay(self):
         if not self.settings.developer_mode.isChecked():
@@ -1007,5 +1013,6 @@ class MainWindow(QMainWindow):
             self.replay.queue.clear()
             self.replay.job.cancel()
             self.replay.job.wait()
+        self.eval_page.stop_worker()
         self.session.close()
         super().closeEvent(event)

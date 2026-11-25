@@ -1,0 +1,83 @@
+name: LLM Evaluation (Manual / Self-Hosted)
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Evaluation stage"
+        type: choice
+        default: intent
+        options:
+          - intent
+          - e2e
+      group:
+        description: "Optional group filter (e.g. niihama-beverage, single-turn-intent)"
+        type: string
+        default: ""
+      base_url:
+        description: "OpenAI-compatible base URL (or set LLM_BASE_URL secret)"
+        type: string
+        default: ""
+      model:
+        description: "Model ID (or set LLM_MODEL secret)"
+        type: string
+        default: ""
+      disable_qwen_thinking:
+        description: "Pass --disable-qwen-thinking"
+        type: boolean
+        default: true
+      gate:
+        description: "Fail workflow if suite gates are violated"
+        type: boolean
+        default: false
+
+jobs:
+  llm-eval:
+    # Switch to [self-hosted] if running inside the university network against local vLLM.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e '.[test]'
+
+      - name: Run LLM evaluation
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          BASE_URL: ${{ inputs.base_url || secrets.LLM_BASE_URL }}
+          MODEL_ID: ${{ inputs.model || secrets.LLM_MODEL }}
+          STAGE: ${{ inputs.stage }}
+          GROUP_FILTER: ${{ inputs.group }}
+          DISABLE_QWEN: ${{ inputs.disable_qwen_thinking }}
+          ENABLE_GATE: ${{ inputs.gate }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$MODEL_ID" ]; then
+            echo "Set base_url/model inputs or LLM_BASE_URL/LLM_MODEL secrets." >&2
+            exit 2
+          fi
+          set -- --stage "$STAGE" --base-url "$BASE_URL" --model "$MODEL_ID" \
+            --output "artifacts/eval/ci-${STAGE}.json" \
+            --markdown "artifacts/eval/ci-${STAGE}.md"
+          if [ -n "$GROUP_FILTER" ]; then
+            set -- "$@" --group "$GROUP_FILTER"
+          fi
+          if [ "$DISABLE_QWEN" = "true" ]; then
+            set -- "$@" --disable-qwen-thinking
+          fi
+          if [ "$ENABLE_GATE" = "true" ]; then
+            set -- "$@" --gate
+          fi
+          .venv/bin/python -m eval.runners.run_eval "$@"
+          cat "artifacts/eval/ci-${STAGE}.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload evaluation report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-${{ inputs.stage }}-report
+          path: artifacts/eval/ci-${{ inputs.stage }}.*

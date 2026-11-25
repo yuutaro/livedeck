@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "name": "default",
+  "workspaces": [
+    {
+      "id": "aoba-demo",
+      "workspace": "examples/workspaces/aoba-demo"
+    },
+    {
+      "id": "niihama-beverage",
+      "workspace": "examples/workspaces/niihama-beverage"
+    }
+  ],
+  "single_turn": [
+    {
+      "id": "single-turn-intent",
+      "dataset": "eval/datasets/single-turn/intent/cases.json"
+    }
+  ],
+  "gates": {
+    "retrieval": {
+      "min_recall_at_3": 0.70,
+      "min_precision_at_3": 0.25,
+      "max_unexpected_retrieval": 0,
+      "max_failed": 0
+    },
+    "intent": {
+      "max_failed": 0
+    },
+    "e2e": {
+      "max_failed": 0
+    }
+  }
+}
