@@ -72,4 +72,5 @@ class KeywordFlowResponder:
         return parse_keyword_flow(text)
 
 
-register_responder(KeywordFlowResponder())
+# Disabled per docs/answer-ux-design.md; kept for reference.
+# register_responder(KeywordFlowResponder())

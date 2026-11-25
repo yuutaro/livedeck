@@ -184,10 +184,11 @@ class AnswerViewHost(QWidget):
             self.rich_view.setHtml(_render_cue_card_html(payload))
             self.stack.setCurrentWidget(self.rich_view)
             return
-        if fmt == 'keyword_flow' and payload:
-            self.rich_view.setHtml(_render_keyword_flow_html(payload))
-            self.stack.setCurrentWidget(self.rich_view)
-            return
+        # Disabled per docs/answer-ux-design.md; _render_keyword_flow_html is kept for reference.
+        # if fmt == 'keyword_flow' and payload:
+        #     self.rich_view.setHtml(_render_keyword_flow_html(payload))
+        #     self.stack.setCurrentWidget(self.rich_view)
+        #     return
         self.plain_view.setPlainText(text)
         self.stack.setCurrentWidget(self.plain_view)
 

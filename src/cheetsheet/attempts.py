@@ -23,7 +23,7 @@ def digest(data):
 class Conditions(Strict):
     model: str
     classifier: str = DEFAULT_CLASSIFIER
-    responder: str = DEFAULT_RESPONDER
+    responder: str = 'plain'  # Legacy attempts predate responder tracking and used plain text.
     temperature: float | None = Field(default=None, ge=0, le=2)
     qwen_thinking_disabled: bool
     logic_sha256: str

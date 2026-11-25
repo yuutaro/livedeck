@@ -134,9 +134,10 @@ class EvalBenchmarkPage(QWidget):
         self.classifier_combo = QComboBox()
         self.classifier_combo.setAccessibleName('種別判定器')
         self.classifier_combo.currentIndexChanged.connect(self._on_classifier_changed)
-        self.responder_combo = QComboBox()
-        self.responder_combo.setAccessibleName('回答形式')
-        self.responder_combo.currentIndexChanged.connect(self._on_responder_changed)
+        # Responder selector omitted per docs/answer-ux-design.md (fixed to cue_card).
+        # self.responder_combo = QComboBox()
+        # self.responder_combo.setAccessibleName('回答形式')
+        # self.responder_combo.currentIndexChanged.connect(self._on_responder_changed)
         self.run_button = QPushButton('評価を実行')
         self.run_button.setProperty('primary', True)
         self.run_button.clicked.connect(self.start_run)
@@ -150,7 +151,7 @@ class EvalBenchmarkPage(QWidget):
         self.clear_compare_btn.clicked.connect(self.clear_baseline)
 
         for widget in (self.suite_label, self.pick_suite, self.group_combo, self.stage_combo,
-                       self.classifier_combo, self.responder_combo, self.run_button, self.stop_button,
+                       self.classifier_combo, self.run_button, self.stop_button,
                        self.open_report_btn, self.compare_btn, self.clear_compare_btn):
             top.addWidget(widget)
         top.addStretch()
@@ -219,7 +220,7 @@ class EvalBenchmarkPage(QWidget):
 
         self._load_suite_metadata(self.suite_path)
         self.refresh_classifiers()
-        self.refresh_responders()
+        # self.refresh_responders()
         self._update_controls()
 
     def refresh_classifiers(self, selected: str | None = None):
@@ -323,7 +324,7 @@ class EvalBenchmarkPage(QWidget):
         self.group_combo.setEnabled(not running)
         self.stage_combo.setEnabled(not running)
         self.classifier_combo.setEnabled(not running)
-        self.responder_combo.setEnabled(not running)
+        # self.responder_combo.setEnabled(not running)
         self.open_report_btn.setEnabled(not running)
         self.compare_btn.setEnabled(not running and self.report is not None)
         self.clear_compare_btn.setVisible(self.baseline is not None)
@@ -336,7 +337,7 @@ class EvalBenchmarkPage(QWidget):
         group = self.group_combo.currentData()
         groups = {group} if group else None
         classifier_name = self.classifier_combo.currentData() or DEFAULT_CLASSIFIER
-        responder_name = self.responder_combo.currentData() or DEFAULT_RESPONDER
+        responder_name = DEFAULT_RESPONDER  # self.responder_combo.currentData() or DEFAULT_RESPONDER
         config = None
         needs_llm = stage == 'e2e'
         if stage == 'intent':

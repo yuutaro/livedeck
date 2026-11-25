@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-DEFAULT_RESPONDER = 'plain'
+DEFAULT_RESPONDER = 'cue_card'
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +56,8 @@ def get_responder(name: str = DEFAULT_RESPONDER) -> Responder:
     return _REGISTRY[name]
 
 
-# Register built-in responders on import (UI order: plain -> cue_card -> keyword_flow).
-from . import plain as _plain  # noqa: E402, F401
+# Register built-in responders on import.
+# Non-cue_card responders are disabled per docs/answer-ux-design.md; implementation files are kept.
+# from . import plain as _plain  # noqa: E402, F401
 from . import cue_card as _cue_card  # noqa: E402, F401
-from . import keyword_flow as _keyword_flow  # noqa: E402, F401
+# from . import keyword_flow as _keyword_flow  # noqa: E402, F401
