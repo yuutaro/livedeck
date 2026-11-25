@@ -8,7 +8,10 @@
     },
     {
       "id": "niihama-beverage",
-      "workspace": "examples/workspaces/niihama-beverage"
+      "workspace": "examples/workspaces/niihama-beverage",
+      "sessions": [
+        "2027-04-15_05-30-00-main1"
+      ]
     }
   ],
   "single_turn": [

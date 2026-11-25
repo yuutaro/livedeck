@@ -34,3 +34,22 @@ def test_import_requires_valid_turn_ids_and_plain_conversation(tmp_path):
         c.read_turns(path)
     with pytest.raises(ValueError, match='セッション ID'):
         c.ConversationStore(tmp_path).load('../private')
+
+
+def test_derived_live_and_stt_session_ids_load_cleanly(tmp_path):
+    store = c.ConversationStore(tmp_path)
+    base_id = '2027-04-15_05-30-00-main1'
+    for sid, variant in [(f'{base_id}-live', 'live'), (f'{base_id}-live-stt', 'live_stt')]:
+        sdir = tmp_path / 'sessions' / sid
+        sdir.mkdir(parents=True)
+        (sdir / 'session.json').write_text(
+            f'{{"version":1,"name":"{variant}","kind":"example","started_at":"2027-04-15T05:30:00Z",'
+            f'"variant":"{variant}","base_session_id":"{base_id}"}}\n',
+            encoding='utf-8',
+        )
+        (sdir / 'conversation.jsonl').write_text('{"id":"t0001","speaker":"i","text":"聞こえますか？"}\n', encoding='utf-8')
+        loaded = store.load(sid)
+        assert loaded.id == sid
+        assert loaded.info.variant == variant
+        assert loaded.info.base_session_id == base_id
+    assert set(store.list_ids()) == {f'{base_id}-live', f'{base_id}-live-stt'}

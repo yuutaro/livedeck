@@ -12,7 +12,7 @@ from pydantic import Field, model_validator
 
 from .workspace import Strict, atomic_json
 
-_SESSION_ID = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-z0-9]{5}')
+_SESSION_ID = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-z0-9]{5}(?:-[a-z0-9]+)*')
 _ALPHABET = string.ascii_lowercase + string.digits
 
 
@@ -21,11 +21,15 @@ class SessionInfo(Strict):
     name: str = Field(min_length=1)
     kind: Literal['practice', 'interview', 'example'] = 'practice'
     started_at: datetime
+    variant: Literal['clean', 'live', 'live_stt'] = 'clean'
+    base_session_id: str | None = None
 
     @model_validator(mode='after')
     def require_timezone(self) -> Self:
         if self.started_at.utcoffset() is None or not self.name.strip():
             raise ValueError('セッションには表示名とタイムゾーン付きの日時が必要です。')
+        if self.base_session_id is not None and not _SESSION_ID.fullmatch(self.base_session_id):
+            raise ValueError('派生元のセッション ID が不正です。')
         return self
 
 
@@ -101,7 +105,7 @@ class ConversationStore:
         if any(p.is_symlink() for p in (path, info_path, turns_path)):
             raise ValueError('セッションにシンボリックリンクは使用できません。')
         info = SessionInfo.model_validate_json(info_path.read_bytes())
-        if session_id.rsplit('-', 1)[0] != _prefix(info.started_at):
+        if not session_id.startswith(f'{_prefix(info.started_at)}-'):
             raise ValueError('セッション ID と実施日時が一致しません。')
         return SavedConversation(session_id, info, read_turns(turns_path))
 
