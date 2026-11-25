@@ -58,3 +58,41 @@ def test_replay_page_defaults_to_topic_chat_a_and_renders_live_session():
     assert 'スーパー無糖飲料POP提案' in text
     assert '↳ 自分 #28 はい。' in text
     assert '↳ 面接官 #31 はい、なるほど。' in text
+
+
+def test_dialogue_eval_page_side_by_side_comparison_and_report_roundtrip(tmp_path):
+    from time import monotonic
+    from PySide6.QtTest import QTest
+    from cheetsheet.dialogue_eval import load_dialogue_report, save_dialogue_report
+    from cheetsheet.dialogue_eval_view import DialogueEvalPage
+
+    app = QApplication.instance() or QApplication([])
+    ws = Workspace(Path('examples/workspaces/niihama-beverage'))
+    page = DialogueEvalPage(lambda: None, repo_root=Path('.'))
+    page.set_workspace(ws)
+    assert page.conversation is not None and page.conversation.id == '2027-04-15_05-30-00-main1-live'
+    assert '学園祭受付の待機列分離' in page.gold_view.toPlainText()
+
+    idx = page.analyzer_combo.findData('heuristic_offline')
+    assert idx >= 0
+    page.analyzer_combo.setCurrentIndex(idx)
+    page.start_run()
+    deadline = monotonic() + 10
+    while page.worker is not None and monotonic() < deadline:
+        QTest.qWait(20)
+    app.processEvents()
+
+    assert page.report is not None
+    assert page.report.summary.total_turns_evaluated == 45
+    assert 'Action一致' in page.summary_bar.text()
+    assert page.predicted_view.toPlainText()
+    assert '[差分]' in page.predicted_view.toPlainText()
+    assert page.detail_view.toPlainText()
+
+    # Roundtrip save/load JSON report into the side-by-side view.
+    out = tmp_path / 'dialogue_report.json'
+    save_dialogue_report(out, page.report)
+    reloaded = load_dialogue_report(out)
+    assert reloaded.summary == page.report.summary
+    page.apply_report(reloaded)
+    assert page.report.session_id == '2027-04-15_05-30-00-main1-live'

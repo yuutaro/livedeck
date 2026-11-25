@@ -70,6 +70,7 @@ class TimelineLegend(QWidget):
 class TranscriptView(QTextEdit):
     question_selected = Signal(object)
     generate_requested = Signal(object)
+    turn_clicked = Signal(object)
 
     def __init__(self, *, turn_numbers=False):
         super().__init__()
@@ -80,11 +81,15 @@ class TranscriptView(QTextEdit):
         self._turns = ()
         self._topic_map: dict[int, TopicMeta] = {}
         self._answer_keys = frozenset()
+        self._mismatch_keys = frozenset()
         self._intent_marks = {}
         self._inline_generate = False
         self._generate_enabled = True
         self._selected_key = None
+        self._selected_turn_key = None
         self._row_keys = []
+        self._row_turn_keys = []
+        self._turn_row_cursors: dict[int, QTextCursor] = {}
         self._mode = DEFAULT_TRANSCRIPT_LAYOUT
         self._splitter = Bunkai()
         self._markers = []
@@ -192,15 +197,44 @@ class TranscriptView(QTextEdit):
         anchor = self.anchorAt(point)
         return int(anchor.split(':', 1)[1]) if anchor.startswith('generate:') else None
 
+    def set_mismatch_keys(self, keys):
+        normalized = frozenset(keys or ())
+        if normalized != self._mismatch_keys:
+            self._mismatch_keys = normalized
+            if self._mode == 'topic_chat_a':
+                self._render()
+
+    def set_selected_turn(self, turn_key, *, scroll: bool = False):
+        changed = turn_key != self._selected_turn_key
+        self._selected_turn_key = turn_key
+        if changed and self._mode == 'topic_chat_a':
+            self._render()
+        if scroll and turn_key is not None:
+            self.scroll_to_turn(turn_key)
+
+    def scroll_to_turn(self, turn_key) -> bool:
+        anchor = self._turn_row_cursors.get(turn_key)
+        if anchor is None:
+            return False
+        rect = self.cursorRect(anchor)
+        bar = self.verticalScrollBar()
+        target = bar.value() + rect.top() - self.viewport().height() // 3
+        bar.setValue(max(bar.minimum(), min(bar.maximum(), target)))
+        return True
+
     def _activate(self, cursor):
         row = cursor.block().userState()
         table = cursor.currentTable()
         if table is not None:
             row = table.cellAt(cursor).row()
+        emitted = False
+        if 0 <= row < len(self._row_turn_keys) and self._row_turn_keys[row] is not None:
+            self.turn_clicked.emit(self._row_turn_keys[row])
+            emitted = True
         if 0 <= row < len(self._row_keys) and self._row_keys[row] is not None:
             self.question_selected.emit(self._row_keys[row])
             return True
-        return False
+        return emitted
 
     def mouseReleaseEvent(self, event):
         super().mouseReleaseEvent(event)
@@ -370,6 +404,8 @@ class TranscriptView(QTextEdit):
         ])
         table = cursor.insertTable(len(row_specs), 3, table_format)
         self._row_keys = [None] * len(row_specs)
+        self._row_turn_keys = [None] * len(row_specs)
+        self._turn_row_cursors = {}
 
         for r_idx, (kind, payload) in enumerate(row_specs):
             rail_cell = table.cellAt(r_idx, 0)
@@ -407,6 +443,8 @@ class TranscriptView(QTextEdit):
             is_i = frag.speaker == Speaker.INTERVIEWER
             self._topic_rail_nodes.append((rail_anchor, item.topic.topic_id, item.topic.color, False, frag.speaker))
             self._row_keys[r_idx] = item.answer_key
+            turn_key = item.turn_index if self._turn_numbers else frag.end_ns
+            self._row_turn_keys[r_idx] = turn_key
 
             main_col = 1 if is_i else 2
             side_col = 2 if is_i else 1
@@ -414,9 +452,15 @@ class TranscriptView(QTextEdit):
             side_cell = table.cellAt(r_idx, side_col)
 
             # Style main utterance bubble
-            selected = item.answer_key is not None and item.answer_key == self._selected_key
+            selected = (
+                (item.answer_key is not None and item.answer_key == self._selected_key)
+                or (self._selected_turn_key is not None and turn_key == self._selected_turn_key)
+            )
+            mismatch = turn_key in self._mismatch_keys
             if selected:
-                bg, border = _TIMELINE_SELECTED, '#7d78f0'
+                bg, border = _TIMELINE_SELECTED, '#ff627d' if mismatch else '#7d78f0'
+            elif mismatch:
+                bg, border = '#36202b', '#ff627d'
             elif is_i:
                 bg = _CHAT_BG_INTERVIEWER_WAIT if item.waiting else _CHAT_BG_INTERVIEWER
                 border = _CHAT_BORDER_WAIT if item.waiting else _CHAT_BORDER_INTERVIEWER
@@ -425,18 +469,21 @@ class TranscriptView(QTextEdit):
 
             mfmt = main_cell.format().toTableCellFormat()
             mfmt.setBackground(QColor(bg))
-            mfmt.setBorder(1)
+            mfmt.setBorder(2 if mismatch else 1)
             mfmt.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
             mfmt.setBorderBrush(QColor(border))
             main_cell.setFormat(mfmt)
 
             mc = main_cell.firstCursorPosition()
+            self._turn_row_cursors[turn_key] = QTextCursor(mc)
             time_txt = f'#{item.turn_index:02d}' if self._turn_numbers else elapsed(frag.start_ns)
             accent = _SPEAKER_COLORS[frag.speaker]
             mc.insertText(f'{_LABELS[frag.speaker]} ', _ink(accent, small=True, bold=True))
             mc.insertText(f'{time_txt} ', _ink('#8f9baa', small=True))
             if is_i and item.waiting:
                 mc.insertText('[待機] ', _ink('#8f9baa', small=True))
+            if mismatch:
+                mc.insertText('[差分] ', _ink('#ff627d', small=True, bold=True))
             if item.answer_key is not None:
                 self._actions(mc, item.answer_key, accent)
             mc.insertBlock(QTextBlockFormat())

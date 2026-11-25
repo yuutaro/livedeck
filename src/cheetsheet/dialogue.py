@@ -229,7 +229,13 @@ class AnalyzerSpec:
 class DialogueAnalyzer(Protocol):
     spec: AnalyzerSpec
 
-    async def analyze(self, state: DialogueState, settings: InterviewSettings) -> TurnAnalysis: ...
+    async def analyze(
+        self,
+        state: DialogueState,
+        settings: InterviewSettings,
+        *,
+        catalog: Sequence[str] = (),
+    ) -> TurnAnalysis: ...
 
 
 _ANALYZER_REGISTRY: dict[str, tuple[AnalyzerSpec, Callable[[LLMConfig | None, TagRegistry], DialogueAnalyzer]]] = {}
@@ -406,7 +412,13 @@ class LLMDialogueAnalyzer:
         self.config = config
         self.tags = tags
 
-    async def analyze(self, state: DialogueState, settings: InterviewSettings) -> TurnAnalysis:
+    async def analyze(
+        self,
+        state: DialogueState,
+        settings: InterviewSettings,
+        *,
+        catalog: Sequence[str] = (),
+    ) -> TurnAnalysis:
         del settings
         pending = state.pending_interviewer_utterances()
         if not pending:
@@ -434,6 +446,9 @@ class LLMDialogueAnalyzer:
             '直近会話': recent,
             '未確定の面接官発話': pending_payload,
         }
+        if catalog:
+            # Lightweight reference catalog (record titles only) for topic naming & ASR homophone repair.
+            payload['応募者資料の話題カタログ'] = list(catalog[:24])
         try:
             async with AsyncOpenAI(
                 base_url=self.config.base_url,
@@ -483,8 +498,14 @@ class HeuristicDialogueAnalyzer:
     def __init__(self, tags: TagRegistry = DEFAULT_TAG_REGISTRY) -> None:
         self.tags = tags
 
-    async def analyze(self, state: DialogueState, settings: InterviewSettings) -> TurnAnalysis:
-        del settings
+    async def analyze(
+        self,
+        state: DialogueState,
+        settings: InterviewSettings,
+        *,
+        catalog: Sequence[str] = (),
+    ) -> TurnAnalysis:
+        del settings, catalog
         pending = state.pending_interviewer_utterances()
         if not pending:
             return TurnAnalysis(action=TurnAction.WAIT)

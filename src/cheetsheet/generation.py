@@ -99,10 +99,11 @@ async def analyze_and_generate(
     When `force` is True (manual user trigger), falls back to `cutoff_fallback` + `planner.prepare`.
     """
     working = state.clone()
+    catalog = search.catalog() if hasattr(search, 'catalog') else ()
     try:
         timeout_s = getattr(getattr(analyzer, 'spec', None), 'timeout_s', 12.0)
         async with asyncio.timeout(timeout_s):
-            analysis = await analyzer.analyze(working, settings)
+            analysis = await analyzer.analyze(working, settings, catalog=catalog)
     except TimeoutError:
         return None, None, '対話状態の解析がタイムアウトしました。'
     except LLMError as exc:

@@ -230,3 +230,24 @@ def test_plan_from_analysis_and_analyze_and_generate_two_hop():
     end3 = state.utterances[2].utterance.end_ns
     assert tmap_active[end1].waiting is False and tmap_active[end3].waiting is False
     assert tmap_active[end1].topic_id == tmap_active[end3].topic_id
+
+
+def test_document_index_catalog_and_dialogue_eval_engine():
+    from pathlib import Path
+    from cheetsheet.dialogue_eval import evaluate_dialogue_session
+    from cheetsheet.workspace import Workspace
+
+    ws = Workspace(Path('examples/workspaces/niihama-beverage'))
+    index = ws.load_index()
+    catalog = index.catalog()
+    assert catalog and any('無糖飲料' in item for item in catalog)
+
+    report = asyncio.run(evaluate_dialogue_session(
+        ws.root,
+        ws.root / 'dialogue_checkpoints.json',
+        analyzer_id='heuristic_offline',
+    ))
+    assert report.session_id == '2027-04-15_05-30-00-main1-live'
+    assert report.summary.total_turns_evaluated == 45
+    assert report.topics
+    assert report.mismatch_turn_indices()

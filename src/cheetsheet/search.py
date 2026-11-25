@@ -166,6 +166,20 @@ class DocumentIndex:
     def sources(self) -> tuple[Source, ...]:
         return tuple(source for source, _, _ in self._entries)
 
+    def catalog(self, *, max_items: int = 24) -> tuple[str, ...]:
+        """Lightweight title catalog for mid-stage topic naming and ASR proper-noun repair."""
+        items: list[str] = []
+        seen: set[str] = set()
+        for source, _, _ in self._entries:
+            title = (source.title or (source.headings[-1] if source.headings else '')).strip()
+            if not title or title in seen:
+                continue
+            seen.add(title)
+            items.append(f'[{source.kind}] {title}')
+            if len(items) >= max_items:
+                break
+        return tuple(items)
+
     @classmethod
     def load(cls, paths: Iterable[Path]) -> "DocumentIndex":
         files = set()

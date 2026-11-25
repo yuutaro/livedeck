@@ -20,6 +20,7 @@ from .audio import PlaybackStream, list_playback_streams, list_sources
 from .classifiers import DEFAULT_CLASSIFIER, list_classifiers
 from .core import Interview, InterviewSettings, Proposal, Speaker
 from .dialogue import DEFAULT_ANALYZER, DialogueState, TurnAction
+from .dialogue_eval_view import DialogueEvalPage
 from .eval_view import EvalBenchmarkPage
 from .full_eval import EvaluationBatch, EvaluationStore
 from .generation import dialogue_analyzer, routed_model
@@ -1046,6 +1047,10 @@ class MainWindow(QMainWindow):
         self.replay.controls.insertWidget(1, self.replay_open)
         layout.addWidget(self.replay, 1)
         self.replay.busy_changed.connect(self._buttons)
+        self.dialogue_eval_page = DialogueEvalPage(self.settings.llm_config,
+                                                   repo_root=Path(__file__).resolve().parents[2])
+        self.dialogue_eval_page.busy_changed.connect(self._buttons)
+        self.tabs.addTab(self.dialogue_eval_page, 'アナライザ評価')
         self.tabs.addTab(self.review, '会話リプレイ')
         self.eval_page = EvalBenchmarkPage(self.settings.llm_config,
                                            repo_root=Path(__file__).resolve().parents[2],
@@ -1101,11 +1106,13 @@ class MainWindow(QMainWindow):
             except (ValueError, OSError) as exc:
                 self.replay.status.setText(str(exc))
         choices.setCurrentIndex(max(0, choices.findData(selected)))
+        self.dialogue_eval_page.set_workspace(workspace)
         self._buttons()
 
     def _developer_mode(self, enabled):
-        if not enabled and self.tabs.currentWidget() in (self.review, self.eval_page):
+        if not enabled and self.tabs.currentWidget() in (self.dialogue_eval_page, self.review, self.eval_page):
             self.tabs.setCurrentWidget(self.settings)
+        self.tabs.setTabVisible(self.tabs.indexOf(self.dialogue_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.eval_page), enabled)
 
@@ -1132,7 +1139,8 @@ class MainWindow(QMainWindow):
         self.interview.test.setEnabled(self.session.can_start)
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
-        workspace_available = not self.session.capture.running and self.replay.job is None
+        workspace_available = (not self.session.capture.running and self.replay.job is None
+                               and self.dialogue_eval_page.worker is None)
         self.workspace_page.setEnabled(workspace_available)
         for button in self.workspace_buttons:
             button.setEnabled(workspace_available)
@@ -1187,6 +1195,7 @@ class MainWindow(QMainWindow):
             self.replay.queue.clear()
             self.replay.job.cancel()
             self.replay.job.wait()
+        self.dialogue_eval_page.stop_worker()
         self.eval_page.stop_worker()
         self.session.close()
         super().closeEvent(event)
