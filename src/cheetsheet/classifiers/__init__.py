@@ -72,3 +72,4 @@ def build_classifier(name: str = DEFAULT_CLASSIFIER, llm_config: LLMConfig | Non
 
 # Register built-in classifiers on import.
 from . import baseline as _baseline  # noqa: E402, F401
+from . import llm_v2 as _llm_v2  # noqa: E402, F401

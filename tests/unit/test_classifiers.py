@@ -13,6 +13,7 @@ from cheetsheet.classifiers import (
     register_classifier,
     unregister_classifier,
 )
+from cheetsheet.classifiers.llm_v2 import resolve_v2_parts
 from cheetsheet.core import Cutoff, InterviewSettings, Speaker, Utterance
 from cheetsheet.eval_engine import run_suite
 from cheetsheet.intent import Intent, IntentPlanner, validate_parts
@@ -25,13 +26,45 @@ DEFAULT_SUITE = REPO_ROOT / 'eval' / 'suites' / 'default.json'
 
 def test_baseline_classifier_is_registered_by_default():
     ids = [spec.id for spec in list_classifiers()]
-    assert DEFAULT_CLASSIFIER in ids
+    assert DEFAULT_CLASSIFIER in ids and 'llm_v2' in ids
     spec = get_classifier_spec(DEFAULT_CLASSIFIER)
     assert spec.requires_llm is True
     with pytest.raises(ValueError, match='未知の判定器'):
         get_classifier_spec('does-not-exist')
     with pytest.raises(ValueError, match='LLM 設定が必要'):
         build_classifier(DEFAULT_CLASSIFIER, None)
+
+
+def test_llm_v2_resolver_filters_incidental_labels_and_falls_back_on_span_mismatch():
+    q = 'こんにちは。音声は大丈夫ですか？自己紹介をお願いします。'
+    parts = resolve_v2_parts(q, [
+        {'intent': 'greeting', 'span': 'こんにちは。'},
+        {'intent': 'no_action', 'span': '音声は大丈夫ですか？'},
+        {'intent': 'self_intro', 'span': ''},
+    ])
+    assert [(p.intent, p.start, p.end) for p in parts] == [(Intent.INTRO, 0, len(q))]
+
+    # Exact spans preserved for compound knowledge + experience.
+    compound = 'DNSの仕組みと、あなたの実装を教えてください。'
+    exact = resolve_v2_parts(compound, [
+        {'intent': 'knowledge', 'span': 'DNSの仕組み'},
+        {'intent': 'experience', 'span': 'あなたの実装を教えてください。'},
+    ])
+    assert [(p.intent, compound[p.start:p.end]) for p in exact] == [
+        (Intent.KNOWLEDGE, 'DNSの仕組み'),
+        (Intent.EXPERIENCE, 'あなたの実装を教えてください。'),
+    ]
+
+    # Paraphrased / mismatched spans fall back to full-span multilabel instead of crashing to unknown.
+    recovered = resolve_v2_parts(compound, [
+        {'intent': 'knowledge', 'span': '言い換えたスパン'},
+        {'intent': 'experience', 'span': '別の言い換え'},
+    ])
+    assert [(p.intent, p.start, p.end) for p in recovered] == [
+        (Intent.KNOWLEDGE, 0, len(compound)),
+        (Intent.EXPERIENCE, 0, len(compound)),
+    ]
+    assert validate_parts(compound, recovered) == recovered
 
 
 def test_validate_parts_allows_full_span_multilabel_without_duplicates():
