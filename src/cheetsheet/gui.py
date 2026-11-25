@@ -30,6 +30,7 @@ from .session import AnswerGeneration  # , ParallelAnswerGeneration
 from .llm import LLMConfig
 from .search import DocumentIndex
 from .transcript_layout import Fragment
+from .transcript_topics import load_session_topic_map
 from .transcript_view import LAYOUTS, TimelineLegend, TranscriptView
 from .workspace_view import WorkspacePage
 
@@ -363,6 +364,7 @@ class InterviewPage(QWidget):
         history_header.addStretch()
         self.timeline_legend = TimelineLegend()
         history_header.addWidget(self.timeline_legend)
+        self.history_header = history_header
         self.history_mode = None
         if show_layout_selector:
             self.history_mode = QComboBox()
@@ -572,6 +574,12 @@ class ReplayPage(InterviewPage):
         self._parallel_view_active = False
         self.generate_all = QPushButton('一括生成')
         self.generate_all.clicked.connect(self.start_batch)
+        self.layout_picker = QComboBox()
+        self.layout_picker.setAccessibleName('会話の表示形式')
+        for mode_id, title in LAYOUTS:
+            self.layout_picker.addItem(title, mode_id)
+        self.layout_picker.currentIndexChanged.connect(self._change_replay_layout)
+        self.history_header.addWidget(self.layout_picker)
         self.run_eval = QPushButton('評価を実行')
         self.run_eval.clicked.connect(self.start_evaluation)
         # Parallel compare UI & responder selector omitted per docs/answer-ux-design.md.
@@ -738,6 +746,13 @@ class ReplayPage(InterviewPage):
         self.single_view_btn.hide()
         self._refresh_answer()
 
+    def _change_replay_layout(self, _index=None):
+        mode = self.layout_picker.currentData()
+        if not mode:
+            return
+        self.timeline_legend.setVisible(mode in ('timeline', 'topic_chat_a'))
+        self.history.set_mode(mode)
+
     def clear_conversation(self):
         self._parallel_results.clear()
         self._parallel_view_active = False
@@ -749,6 +764,7 @@ class ReplayPage(InterviewPage):
         self.turns = ()
         self.gold, self._history, self._chosen, self._answers = {}, {}, {}, {}
         self._selected = None
+        self.history.set_topic_map({})
         self.history.set_turns(())
         self.status.setText('保存済みの会話を選んでください。')
         self._refresh_answer()
@@ -766,6 +782,7 @@ class ReplayPage(InterviewPage):
         self._chosen = {}
         self._answers = {i: (t.text, None, None) for i, t in enumerate(self.turns, 1)
                          if t.speaker == Speaker.INTERVIEWER}
+        self.history.set_topic_map(load_session_topic_map(workspace.root, conversation))
         self.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in self.turns))
         self._selected = next(iter(self._answers), None)
         self.status.setText(conversation.info.name)

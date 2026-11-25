@@ -11,9 +11,14 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QTextEdit, QWid
 from .core import Speaker
 from .intent_badges import INTENT_STYLE
 from .transcript_layout import display_runs, sentence_offsets
+from .transcript_topics import (
+    TopicMeta,
+    build_topic_rows,
+    list_transcript_layouts,
+)
 
 
-LAYOUTS = (("timeline", "タイムライン"), ("log", "ログ"), ("blocks", "見出し付き"))
+LAYOUTS = tuple((spec.id, spec.label) for spec in list_transcript_layouts())
 _LABELS = {Speaker.INTERVIEWER: "面接官", Speaker.USER: "自分"}
 _SPEAKER_COLORS = {Speaker.INTERVIEWER: "#b4a8ff", Speaker.USER: "#71ddc1"}
 _RAIL_NEUTRAL = "#525f71"
@@ -22,6 +27,15 @@ _TIMELINE_ROW = '#1b222c'
 _TIMELINE_HOVER = '#262e38'
 _TIMELINE_SELECTED = '#343266'
 _TIMELINE_BORDER = '#303a48'
+_CHAT_BG_INTERVIEWER = '#22283a'
+_CHAT_BG_INTERVIEWER_WAIT = '#1b202b'
+_CHAT_BG_USER = '#172c2a'
+_CHAT_BG_BACKCHANNEL = '#191f28'
+_CHAT_BG_HEADER = '#1d2432'
+_CHAT_BORDER_INTERVIEWER = '#3c4666'
+_CHAT_BORDER_USER = '#2c5952'
+_CHAT_BORDER_WAIT = '#323a4a'
+_CHAT_BORDER_BACKCHANNEL = '#2d3746'
 
 
 def elapsed(start_ns):
@@ -63,6 +77,7 @@ class TranscriptView(QTextEdit):
         self.setReadOnly(True)
         self.setUndoRedoEnabled(False)
         self._turns = ()
+        self._topic_map: dict[int, TopicMeta] = {}
         self._answer_keys = frozenset()
         self._intent_marks = {}
         self._inline_generate = False
@@ -72,6 +87,7 @@ class TranscriptView(QTextEdit):
         self._mode = LAYOUTS[0][0]
         self._splitter = Bunkai()
         self._markers = []
+        self._topic_rail_nodes = []
         self._interim_ends = []
         self._caret_visible = True
         self._caret_timer = QTimer(self)
@@ -225,6 +241,13 @@ class TranscriptView(QTextEdit):
             self._turns = turns
             self._render()
 
+    def set_topic_map(self, topic_map):
+        normalized = dict(topic_map or {})
+        if normalized != self._topic_map:
+            self._topic_map = normalized
+            if self._mode == 'topic_chat_a':
+                self._render()
+
     def _body(self, cursor, run):
         confirmed = ''.join(turn.text for turn in run if turn.final)
         breaks = set(sentence_offsets(confirmed, self._splitter))
@@ -247,11 +270,36 @@ class TranscriptView(QTextEdit):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if not self._markers and not self._interim_ends:
+        if not self._markers and not self._topic_rail_nodes and not self._interim_ends:
             return
         painter = QPainter(self.viewport())
         painter.setClipRegion(event.region())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._topic_rail_nodes:
+            rail_pts = []
+            for anchor, topic_id, color, is_header, speaker in self._topic_rail_nodes:
+                rect = self.cursorRect(anchor)
+                point = QPointF(rect.left() + 8, rect.center().y())
+                rail_pts.append((point, topic_id, color, is_header, speaker))
+                if point.y() > self.viewport().height() + 24:
+                    break
+            # Thick colored line connects nodes within the same topic; breaks between topics.
+            for (p1, tid1, col1, _, _), (p2, tid2, _, _, _) in zip(rail_pts, rail_pts[1:]):
+                if tid1 == tid2 and p2.y() >= -12:
+                    painter.setPen(QPen(QColor(col1), 3.0))
+                    painter.drawLine(p1, p2)
+            for point, _tid, col, is_header, speaker in rail_pts:
+                if point.y() >= -10:
+                    qcol = QColor(col)
+                    if is_header:
+                        painter.setPen(Qt.PenStyle.NoPen)
+                        painter.setBrush(qcol)
+                        painter.drawEllipse(point, 5.0, 5.0)
+                    else:
+                        filled = speaker == Speaker.INTERVIEWER
+                        painter.setPen(Qt.PenStyle.NoPen if filled else QPen(qcol, 1.8))
+                        painter.setBrush(qcol if filled else QColor('#191e24'))
+                        painter.drawEllipse(point, 3.5, 3.5)
         points = []
         for anchor, speaker in self._markers:
             rect = self.cursorRect(anchor)
@@ -295,6 +343,135 @@ class TranscriptView(QTextEdit):
                 painter.fillRect(self.cursorRect(anchor), QColor(_INTERIM_COLOR))
         painter.end()
 
+    def _render_topic_chat_a(self, cursor):
+        """Plan A: Left/right chat bubbles (utterances) + thick left topic rail + same-height backchannel chips."""
+        paired = build_topic_rows(self._turns, topic_map=self._topic_map, answer_keys=self._answer_keys)
+        if not paired:
+            self._row_keys = []
+            return
+
+        # Pre-calculate table rows: 1 header row per topic start + 1 row per main utterance.
+        row_specs: list[tuple[str, object]] = []
+        for item in paired:
+            if item.is_topic_start:
+                row_specs.append(('header', item.topic))
+            row_specs.append(('turn', item))
+
+        table_format = QTextTableFormat()
+        table_format.setBorder(0)
+        table_format.setCellSpacing(5)
+        table_format.setCellPadding(6)
+        table_format.setWidth(QTextLength(QTextLength.Type.PercentageLength, 100))
+        table_format.setColumnWidthConstraints([
+            QTextLength(QTextLength.Type.FixedLength, 24),
+            QTextLength(QTextLength.Type.PercentageLength, 48),
+            QTextLength(QTextLength.Type.PercentageLength, 48),
+        ])
+        table = cursor.insertTable(len(row_specs), 3, table_format)
+        self._row_keys = [None] * len(row_specs)
+
+        for r_idx, (kind, payload) in enumerate(row_specs):
+            rail_cell = table.cellAt(r_idx, 0)
+            rail_fmt = rail_cell.format().toTableCellFormat()
+            rail_fmt.setBackground(QColor('#191e24'))
+            rail_cell.setFormat(rail_fmt)
+            rail_anchor = rail_cell.firstCursorPosition()
+
+            if kind == 'header':
+                topic = payload
+                self._topic_rail_nodes.append((rail_anchor, topic.topic_id, topic.color, True, Speaker.INTERVIEWER))
+                table.mergeCells(r_idx, 1, 1, 2)
+                hcell = table.cellAt(r_idx, 1)
+                hfmt = hcell.format().toTableCellFormat()
+                hfmt.setBackground(QColor(_CHAT_BG_HEADER))
+                hfmt.setTopBorder(2)
+                hfmt.setTopBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+                hfmt.setTopBorderBrush(QColor(topic.color))
+                hfmt.setBottomBorder(1)
+                hfmt.setBottomBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+                hfmt.setBottomBorderBrush(QColor('#2c3545'))
+                hcell.setFormat(hfmt)
+                hc = hcell.firstCursorPosition()
+                hc.insertText(f'話題  ', _ink(topic.color, small=True, bold=True))
+                hc.insertText(topic.label, _ink('#f1f3f6', bold=True))
+                if topic.intents:
+                    hc.insertText('   ', _ink('#8f9baa', small=True))
+                    for intent in topic.intents:
+                        name, icol = INTENT_STYLE.get(intent, (intent, '#aab7ca'))
+                        hc.insertText(f'● {name}  ', _ink(icol, small=True, bold=True))
+                continue
+
+            item = payload
+            frag = item.fragment
+            is_i = frag.speaker == Speaker.INTERVIEWER
+            self._topic_rail_nodes.append((rail_anchor, item.topic.topic_id, item.topic.color, False, frag.speaker))
+            self._row_keys[r_idx] = item.answer_key
+
+            main_col = 1 if is_i else 2
+            side_col = 2 if is_i else 1
+            main_cell = table.cellAt(r_idx, main_col)
+            side_cell = table.cellAt(r_idx, side_col)
+
+            # Style main utterance bubble
+            selected = item.answer_key is not None and item.answer_key == self._selected_key
+            if selected:
+                bg, border = _TIMELINE_SELECTED, '#7d78f0'
+            elif is_i:
+                bg = _CHAT_BG_INTERVIEWER_WAIT if item.waiting else _CHAT_BG_INTERVIEWER
+                border = _CHAT_BORDER_WAIT if item.waiting else _CHAT_BORDER_INTERVIEWER
+            else:
+                bg, border = _CHAT_BG_USER, _CHAT_BORDER_USER
+
+            mfmt = main_cell.format().toTableCellFormat()
+            mfmt.setBackground(QColor(bg))
+            mfmt.setBorder(1)
+            mfmt.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+            mfmt.setBorderBrush(QColor(border))
+            main_cell.setFormat(mfmt)
+
+            mc = main_cell.firstCursorPosition()
+            time_txt = f'#{item.turn_index:02d}' if self._turn_numbers else elapsed(frag.start_ns)
+            accent = _SPEAKER_COLORS[frag.speaker]
+            mc.insertText(f'{_LABELS[frag.speaker]} ', _ink(accent, small=True, bold=True))
+            mc.insertText(f'{time_txt} ', _ink('#8f9baa', small=True))
+            if is_i and item.waiting:
+                mc.insertText('[待機] ', _ink('#8f9baa', small=True))
+            if item.answer_key is not None:
+                self._actions(mc, item.answer_key, accent)
+            mc.insertBlock(QTextBlockFormat())
+            start_blk = mc.block()
+            self._body(mc, [frag])
+            while start_blk.isValid() and start_blk.position() <= mc.block().position():
+                start_blk.setUserState(r_idx)
+                start_blk = start_blk.next()
+
+            # Style opposite cell: compact same-height backchannel chip without stretching an empty dashed box
+            sfmt = side_cell.format().toTableCellFormat()
+            sfmt.setBackground(QColor('#191e24'))
+            side_cell.setFormat(sfmt)
+            if item.side_backchannels:
+                sc = side_cell.firstCursorPosition()
+                for bc_idx, (bc_num, bc_frag) in enumerate(item.side_backchannels):
+                    if bc_idx:
+                        sc.insertBlock(QTextBlockFormat())
+                    bc_blk = QTextBlockFormat()
+                    bc_blk.setTopMargin(2)
+                    bc_blk.setBottomMargin(2)
+                    bc_blk.setAlignment(Qt.AlignmentFlag.AlignRight if not is_i else Qt.AlignmentFlag.AlignLeft)
+                    sc.setBlockFormat(bc_blk)
+                    bc_accent = _SPEAKER_COLORS[bc_frag.speaker]
+                    chip_bg = QColor('#202733')
+                    lead_fmt = _ink(bc_accent, small=True, bold=True)
+                    lead_fmt.setBackground(chip_bg)
+                    sc.insertText(f' ↳ {_LABELS[bc_frag.speaker]} ', lead_fmt)
+                    if self._turn_numbers:
+                        num_fmt = _ink('#8f9baa', small=True)
+                        num_fmt.setBackground(chip_bg)
+                        sc.insertText(f'#{bc_num:02d} ', num_fmt)
+                    body_fmt = _ink('#d2dae6', small=True)
+                    body_fmt.setBackground(chip_bg)
+                    sc.insertText(f'{bc_frag.text} ', body_fmt)
+
     def _render(self):
         bar = self.verticalScrollBar()
         position, follow = bar.value(), bar.value() == bar.maximum()
@@ -302,6 +479,7 @@ class TranscriptView(QTextEdit):
         self._hover_row = None
         self._timeline_table = None
         self._markers.clear()
+        self._topic_rail_nodes.clear()
         self._interim_ends.clear()
         timeline = self._mode == "timeline"
         cursor = QTextCursor(self.document())
@@ -309,6 +487,13 @@ class TranscriptView(QTextEdit):
         cursor.select(QTextCursor.SelectionType.Document)
         cursor.removeSelectedText()
         cursor.setBlockFormat(QTextBlockFormat())
+        if self._mode == 'topic_chat_a':
+            self._render_topic_chat_a(cursor)
+            cursor.endEditBlock()
+            self._sync_caret_timer()
+            bar.setValue(bar.maximum() if follow else position)
+            self.viewport().update()
+            return
         runs = []
         for continuation, run in display_runs(self._turns):
             group = []

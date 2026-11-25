@@ -1,0 +1,63 @@
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from cheetsheet.conversations import ConversationStore
+from cheetsheet.core import Speaker
+from cheetsheet.gui import ReplayPage
+from cheetsheet.transcript_layout import Fragment
+from cheetsheet.transcript_topics import (
+    TopicMeta,
+    build_topic_rows,
+    list_transcript_layouts,
+    load_session_topic_map,
+)
+from cheetsheet.workspace import Workspace
+
+
+def test_build_topic_rows_pairs_backchannels_beside_primary_speaker():
+    frags = [
+        Fragment(Speaker.INTERVIEWER, 0, 1, '学園祭の受付班のお話から少しお聞きしていいですか？'),
+        Fragment(Speaker.USER, 1, 2, 'はい。'),
+        Fragment(Speaker.INTERVIEWER, 2, 3, '具体的にどういう状況で気づいたんですか？'),
+        Fragment(Speaker.USER, 3, 4, '大学2年生の秋の学園祭当日に気づきました。'),
+        Fragment(Speaker.INTERVIEWER, 4, 5, 'なるほど。'),
+        Fragment(Speaker.USER, 5, 6, '同期3人に相談して1人を案内専任にしました。'),
+    ]
+    tmap = {i: TopicMeta('festival', '学園祭受付の待機列分離', ('experience',), waiting=(i == 1)) for i in range(1, 7)}
+    rows = build_topic_rows(frags, topic_map=tmap, answer_keys=frozenset({1, 3}))
+
+    # 6 raw utterances collapse to 4 primary rows with 2 side backchannels paired at same height.
+    assert len(rows) == 4
+    assert rows[0].is_topic_start is True
+    assert rows[0].waiting is True
+    assert [(num, f.text) for num, f in rows[0].side_backchannels] == [(2, 'はい。')]
+    assert rows[1].fragment.speaker == Speaker.INTERVIEWER
+    assert rows[1].side_backchannels == ()
+    assert [(num, f.text) for num, f in rows[2].side_backchannels] == [(5, 'なるほど。')]
+    assert rows[-1].is_topic_end is True
+
+
+def test_replay_page_switches_to_topic_chat_a_and_renders_live_session():
+    app = QApplication.instance() or QApplication([])
+    ws = Workspace(Path('examples/workspaces/niihama-beverage'))
+    conv = ConversationStore(ws.root).load('2027-04-15_05-30-00-main1-live')
+    tmap = load_session_topic_map(ws.root, conv)
+    assert len(tmap) == len(conv.turns)
+
+    page = ReplayPage(lambda: None, lambda *a, **k: None)
+    page.load_conversation(ws, conv)
+    layout_ids = [spec.id for spec in list_transcript_layouts()]
+    assert 'timeline' in layout_ids and 'topic_chat_a' in layout_ids
+
+    idx = page.layout_picker.findData('topic_chat_a')
+    assert idx >= 0
+    page.layout_picker.setCurrentIndex(idx)
+    app.processEvents()
+
+    assert page.history._mode == 'topic_chat_a'
+    text = page.history.toPlainText()
+    assert '学園祭受付の待機列分離' in text
+    assert 'スーパー無糖飲料POP提案' in text
+    assert '↳ 自分 #28 はい。' in text
+    assert '↳ 面接官 #31 はい、なるほど。' in text
