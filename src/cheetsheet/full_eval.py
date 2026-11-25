@@ -9,6 +9,7 @@ from uuid import uuid4
 from pydantic import Field
 
 from .attempts import Attempt, AttemptStore, Conditions
+from .classifiers import DEFAULT_CLASSIFIER
 from .core import Interview
 from .generation import generate_answer, routed_model
 from .replay import Checkpoint, checkpoints_for, cutoff_at, replay_turns
@@ -121,18 +122,20 @@ class EvaluationBatch:
         return Evaluation(id=self.id, conditions=self.conditions, record_titles=titles, turns=turns)
 
 
-async def run_full_evaluation(workspace, conversation, llm_config, model_factory=routed_model):
+async def run_full_evaluation(workspace, conversation, llm_config, model_factory=routed_model,
+                              *, classifier_name: str = DEFAULT_CLASSIFIER):
     """Generate and persist a full-interview run without Qt or audio."""
     config = workspace.config()
     records = workspace.records()
     search = workspace.validate(records, config=config)
-    conditions = Conditions.capture(config, llm_config, records)
+    conditions = Conditions.capture(config, llm_config, records, classifier=classifier_name)
     batch = EvaluationBatch(workspace, conversation, records, conditions)
     store = AttemptStore(workspace, conversation)
     evaluations = EvaluationStore(store)
     evaluations.load()
     history = store.load()
-    model = model_factory(llm_config)
+    model = (routed_model(llm_config, classifier_name=classifier_name)
+             if model_factory is routed_model else model_factory(llm_config))
     turns = replay_turns(conversation)
     for position, turn in enumerate(conversation.turns, 1):
         if turn.id not in batch.points:

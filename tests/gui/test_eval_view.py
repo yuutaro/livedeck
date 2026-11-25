@@ -4,6 +4,13 @@ from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 
 from cheetsheet.audio import PulseCapture
+from cheetsheet.classifiers import (
+    DEFAULT_CLASSIFIER,
+    ClassifierSpec,
+    full_span_parts,
+    register_classifier,
+    unregister_classifier,
+)
 from cheetsheet.core import AnswerDelta
 from cheetsheet.eval_view import EvalBenchmarkPage
 from cheetsheet.gui import MainWindow
@@ -75,16 +82,61 @@ def test_eval_benchmark_page_runs_retrieval_and_compares_reports(tmp_path, qt_ap
 
 
 def test_main_window_toggles_eval_benchmark_tab_with_developer_mode(tmp_path, qt_app):
+    spec = ClassifierSpec(
+        id='gui-test-classifier',
+        label='GUI Test Classifier',
+        description='テスト用判定器',
+        requires_llm=False,
+    )
+
+    class DummyClassifier:
+        def __init__(self):
+            self.spec = spec
+
+        async def classify(self, cutoff, _settings):
+            return full_span_parts(cutoff.question, [Intent.EXPERIENCE])
+
+    register_classifier(spec, lambda _cfg: DummyClassifier(), replace=True)
     stt = LocalSTT(tmp_path)
     session = Session(stt, PulseCapture(stt.audio, stt.flush))
     storage = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
     window = MainWindow(session, storage=storage, sources=lambda: [], playback_streams=lambda: [])
-    eval_index = window.tabs.indexOf(window.eval_page)
-    assert eval_index >= 0
-    assert not window.tabs.isTabVisible(eval_index)
-    window.settings.developer_mode.setChecked(True)
-    assert window.tabs.isTabVisible(eval_index)
-    window.settings.developer_mode.setChecked(False)
-    assert not window.tabs.isTabVisible(eval_index)
-    window.close()
-    session.close()
+    window.show()
+    qt_app.processEvents()
+    try:
+        eval_index = window.tabs.indexOf(window.eval_page)
+        assert eval_index >= 0
+        # Developer mode OFF: benchmark tab and settings classifier selector are hidden, baseline forced.
+        assert not window.tabs.isTabVisible(eval_index)
+        assert window.settings.classifier.isHidden()
+        assert window.settings.selected_classifier() == DEFAULT_CLASSIFIER
+
+        # Developer mode ON: benchmark tab and settings classifier selector appear, and all 3 selectors sync.
+        window.settings.developer_mode.setChecked(True)
+        qt_app.processEvents()
+        assert window.tabs.isTabVisible(eval_index)
+        assert not window.settings.classifier.isHidden()
+
+        idx = window.settings.classifier.findData('gui-test-classifier')
+        assert idx >= 0
+        window.settings.classifier.setCurrentIndex(idx)
+        assert window.settings.selected_classifier() == 'gui-test-classifier'
+        assert window.replay.classifier.currentData() == 'gui-test-classifier'
+        assert window.eval_page.classifier_combo.currentData() == 'gui-test-classifier'
+
+        # Switching from eval_page syncs back to settings and replay.
+        window.eval_page.classifier_combo.setCurrentIndex(window.eval_page.classifier_combo.findData(DEFAULT_CLASSIFIER))
+        assert window.settings.classifier.currentData() == DEFAULT_CLASSIFIER
+        assert window.replay.classifier.currentData() == DEFAULT_CLASSIFIER
+
+        # Developer mode OFF again: hidden and falls back to baseline.
+        window.settings.classifier.setCurrentIndex(idx)
+        window.settings.developer_mode.setChecked(False)
+        qt_app.processEvents()
+        assert not window.tabs.isTabVisible(eval_index)
+        assert window.settings.classifier.isHidden()
+        assert window.settings.selected_classifier() == DEFAULT_CLASSIFIER
+    finally:
+        window.close()
+        session.close()
+        unregister_classifier('gui-test-classifier')

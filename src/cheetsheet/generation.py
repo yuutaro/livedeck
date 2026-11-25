@@ -6,8 +6,9 @@ from contextlib import aclosing
 from time import monotonic_ns
 from typing import NamedTuple
 
+from .classifiers import DEFAULT_CLASSIFIER, build_classifier
 from .intent import IntentPlanner
-from .llm import LLMError, OpenAIAnswerModel, classify_intent
+from .llm import LLMError, OpenAIAnswerModel
 
 _SENTENCE = re.compile(r"[。！？!?]|[^\s]\n")
 
@@ -18,9 +19,9 @@ class Timing(NamedTuple):
     completion_ms: int
 
 
-def routed_model(config):
-    return IntentPlanner(lambda question, history: classify_intent(config, question, history),
-                         lambda prompt: OpenAIAnswerModel(config, prompt=prompt))
+def routed_model(config, *, classifier_name: str = DEFAULT_CLASSIFIER):
+    classifier = build_classifier(classifier_name, config)
+    return IntentPlanner(classifier, lambda prompt: OpenAIAnswerModel(config, prompt=prompt))
 
 
 async def generate_answer(interview, cutoff, settings, search, model, started_ns, flush_ns, update):

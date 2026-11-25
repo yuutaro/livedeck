@@ -18,12 +18,13 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from . import core, generation, intent as intent_mod, llm, search as search_mod
+from . import classifiers, core, generation, intent as intent_mod, llm, search as search_mod
+from .classifiers import DEFAULT_CLASSIFIER, build_classifier
 from .conversations import ConversationStore
 from .core import Cutoff, Interview, InterviewSettings, Speaker, Utterance
 from .generation import generate_answer, routed_model
 from .intent import ROUTES, Intent, IntentPlanner
-from .llm import LLMConfig, classify_intent
+from .llm import LLMConfig
 from .replay import checkpoints_for, cutoff_at, replay_turns
 from .search import DocumentIndex
 from .workspace import Strict, Workspace
@@ -166,6 +167,7 @@ class RunReport(Strict):
     suite: str
     git_sha: str = ''
     logic_sha256: str = ''
+    classifier: str | None = None
     model: str | None = None
     temperature: float | None = None
     qwen_thinking_disabled: bool | None = None
@@ -197,8 +199,10 @@ class DiffReport(Strict):
 
 
 def logic_hash() -> str:
-    blobs = b'\0'.join(Path(m.__file__).read_bytes() for m in (core, generation, intent_mod, llm, search_mod))
-    return sha256(blobs).hexdigest()
+    classifier_files = sorted(Path(classifiers.__file__).parent.glob('*.py'))
+    parts = [Path(m.__file__).read_bytes() for m in (core, generation, intent_mod, llm, search_mod)]
+    parts.extend(p.read_bytes() for p in classifier_files)
+    return sha256(b'\0'.join(parts)).hexdigest()
 
 
 def current_git_sha(repo_root: Path) -> str:
@@ -350,13 +354,13 @@ def _eval_retrieval_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
     )
 
 
-async def _eval_intent_case(case: EvalCase, planner: IntentPlanner) -> CaseResult:
+async def _eval_intent_case(case: EvalCase, planner: IntentPlanner, settings: InterviewSettings) -> CaseResult:
     started = monotonic_ns()
     cutoff = _cutoff_from_case(case)
     error = ''
     predicted: list[str] = []
     try:
-        plan = await planner.prepare(cutoff, InterviewSettings(), DocumentIndex())
+        plan = await planner.prepare(cutoff, settings, DocumentIndex())
         predicted = list(plan.intents)
     except Exception as exc:
         error = str(exc) or '意図判定に失敗しました。'
@@ -556,6 +560,7 @@ async def run_suite(
     llm_config: LLMConfig | None = None,
     groups: set[str] | None = None,
     concurrency: int = 4,
+    classifier_name: str = DEFAULT_CLASSIFIER,
     classifier=None,
     model_factory=routed_model,
     on_progress: Callable[[int, int, CaseResult], None] | None = None,
@@ -574,11 +579,12 @@ async def run_suite(
     if not selected:
         raise ValueError(f'ステージ {stage} の対象ケースがありません。')
 
-    if stage in {'intent', 'e2e'} and llm_config is None and classifier is None and model_factory is routed_model:
+    if stage == 'e2e' and llm_config is None and model_factory is routed_model:
         raise ValueError(f'ステージ {stage} には LLM 設定が必要です。')
 
     results: list[CaseResult | None] = [None] * len(selected)
     done = 0
+    used_classifier: str | None = None
 
     def _record(idx: int, res: CaseResult) -> None:
         nonlocal done
@@ -593,22 +599,31 @@ async def run_suite(
             _record(idx, _eval_retrieval_case(case, ws, index, titles))
     elif stage == 'intent':
         if classifier is not None:
-            classify_fn = classifier
+            classify_obj = classifier
+            spec = getattr(classifier, 'spec', None)
+            used_classifier = spec.id if spec is not None else 'custom'
         elif model_factory is not routed_model:
-            classify_fn = model_factory(llm_config).classify
+            built = model_factory(llm_config)
+            classify_obj = built.classify
+            used_classifier = getattr(built, 'classifier_id', 'custom')
         else:
-            classify_fn = lambda q, h: classify_intent(llm_config, q, h)
-        planner = IntentPlanner(classify_fn, lambda _prompt: None)
+            classify_obj = build_classifier(classifier_name, llm_config)
+            used_classifier = classify_obj.spec.id
+        planner = IntentPlanner(classify_obj, lambda _prompt: None)
         sem = asyncio.Semaphore(max(1, concurrency))
 
         async def _worker(idx: int, case: EvalCase) -> None:
+            settings = (workspaces[case.workspace_path][0].config().settings()
+                        if case.workspace_path in workspaces else InterviewSettings())
             async with sem:
-                res = await _eval_intent_case(case, planner)
+                res = await _eval_intent_case(case, planner, settings)
             _record(idx, res)
 
         await asyncio.gather(*(_worker(i, c) for i, c in enumerate(selected)))
     else:
-        model = model_factory(llm_config)
+        model = (routed_model(llm_config, classifier_name=classifier_name)
+                 if model_factory is routed_model else model_factory(llm_config))
+        used_classifier = getattr(model, 'classifier_id', classifier_name)
         sem = asyncio.Semaphore(max(1, concurrency))
 
         async def _worker(idx: int, case: EvalCase) -> None:
@@ -625,6 +640,7 @@ async def run_suite(
         suite=suite.name,
         git_sha=current_git_sha(repo_root),
         logic_sha256=logic_hash(),
+        classifier=used_classifier,
         model=llm_config.model if llm_config else None,
         temperature=llm_config.temperature if llm_config else None,
         qwen_thinking_disabled=llm_config.disable_qwen_thinking if llm_config else None,
@@ -749,7 +765,7 @@ def format_markdown(report: RunReport, diff: DiffReport | None = None,
         f'# Eval Report (`{report.stage}` · {report.suite})',
         '',
         f'- Run ID: `{report.id[:12]}` · Git: `{report.git_sha or "n/a"}` · Logic: `{report.logic_sha256[:12]}`',
-        f'- Model: `{report.model or "none (offline)"}` · Qwen thinking off: `{report.qwen_thinking_disabled}` · Cases: `{s.total}` (failed: `{s.failed}`)',
+        f'- Classifier: `{report.classifier or "none"}` · Model: `{report.model or "none (offline)"}` · Qwen thinking off: `{report.qwen_thinking_disabled}` · Cases: `{s.total}` (failed: `{s.failed}`)',
         '',
         '## Overall Summary',
         '',

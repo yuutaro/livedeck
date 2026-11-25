@@ -57,10 +57,20 @@ _GUIDE = '''面接中の応募者が一瞥で使う日本語の支援を出す�
 _GREETING = re.compile(r'(?:本日は)?(?:どうぞ)?よろしくお願い(?:いた)?します[。！!\s]*')
 
 
+def is_pure_greeting(question: str) -> bool:
+    return bool(_GREETING.fullmatch(question.strip()))
+
+
 def validate_parts(question, parts):
-    previous = 0
     if not 1 <= len(parts) <= 4:
         raise ValueError('invalid intent count')
+    # Allow label-only classifiers that return unique intents spanning the entire question.
+    if (question.strip() and all(type(p.start) is int and type(p.end) is int
+                                 and p.start == 0 and p.end == len(question) for p in parts)):
+        if len({p.intent for p in parts}) != len(parts):
+            raise ValueError('duplicate full-span intent')
+        return tuple(parts)
+    previous = 0
     for part in parts:
         if (type(part.start) is not int or type(part.end) is not int
                 or not previous <= part.start < part.end <= len(question)
@@ -75,9 +85,21 @@ class IntentPlanner:
         self.classify = classify
         self.model_for_prompt = model_for_prompt
 
+    @property
+    def classifier_id(self) -> str:
+        spec = getattr(self.classify, 'spec', None)
+        return spec.id if spec is not None else 'custom'
+
     async def prepare(self, cutoff, settings, search):
         question = cutoff.question
-        if _GREETING.fullmatch(question.strip()):
+        if hasattr(self.classify, 'classify') and hasattr(self.classify, 'spec'):
+            timeout_s = getattr(self.classify.spec, 'timeout_s', 5.0)
+            try:
+                async with asyncio.timeout(timeout_s):
+                    parts = validate_parts(question, await self.classify.classify(cutoff, settings))
+            except (LLMError, ValueError, TimeoutError):
+                parts = (IntentPart(Intent.UNKNOWN, 0, len(question)),)
+        elif is_pure_greeting(question):
             parts = (IntentPart(Intent.GREETING, 0, len(question)),)
         else:
             try:

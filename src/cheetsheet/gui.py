@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .audio import PlaybackStream, list_playback_streams, list_sources
+from .classifiers import DEFAULT_CLASSIFIER, list_classifiers
 from .core import Interview, InterviewSettings, Proposal, Speaker
 from .eval_view import EvalBenchmarkPage
 from .full_eval import EvaluationBatch, EvaluationStore
@@ -108,6 +109,8 @@ def text_view():
 
 
 class SettingsPage(QWidget):
+    classifier_changed = Signal(str)
+
     def __init__(self, storage: QSettings, sources, playback_streams):
         super().__init__()
         self.storage, self.sources, self.playback_streams = storage, sources, playback_streams
@@ -125,6 +128,7 @@ class SettingsPage(QWidget):
         layout.setContentsMargins(24, 18, 24, 16)
         layout.setSpacing(9)
         form = QFormLayout()
+        self.form = form
         form.setHorizontalSpacing(18)
         form.setVerticalSpacing(6)
         layout.addLayout(form)
@@ -156,6 +160,13 @@ class SettingsPage(QWidget):
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
         form.addRow('開発者モード', self.developer_mode)
+        self.classifier = QComboBox()
+        self.classifier.setAccessibleName('種別判定器')
+        self.classifier.currentIndexChanged.connect(self._on_classifier_changed)
+        form.addRow('種別判定器', self.classifier)
+        self.refresh_classifiers(selected=storage.value('dev/classifier', DEFAULT_CLASSIFIER))
+        self.developer_mode.toggled.connect(self._update_developer_rows)
+        self._update_developer_rows(self.developer_mode.isChecked())
         save = QPushButton("設定を保存")
         save.setProperty("primary", True)
         save.clicked.connect(self.save)
@@ -219,6 +230,46 @@ class SettingsPage(QWidget):
             self.show_notice("設定を保存しました。")
         else:
             self.show_notice("設定をディスクに保存できませんでした。", "error")
+
+    def refresh_classifiers(self, selected: str | None = None):
+        target = selected or self.classifier.currentData() or DEFAULT_CLASSIFIER
+        self.classifier.blockSignals(True)
+        try:
+            self.classifier.clear()
+            for spec in list_classifiers():
+                self.classifier.addItem(spec.label, spec.id)
+                self.classifier.setItemData(self.classifier.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+            idx = self.classifier.findData(target)
+            self.classifier.setCurrentIndex(max(0, idx))
+        finally:
+            self.classifier.blockSignals(False)
+
+    def set_classifier(self, name: str):
+        idx = self.classifier.findData(name)
+        if idx < 0:
+            self.refresh_classifiers(selected=name)
+            return
+        if self.classifier.currentIndex() != idx:
+            self.classifier.blockSignals(True)
+            try:
+                self.classifier.setCurrentIndex(idx)
+            finally:
+                self.classifier.blockSignals(False)
+            self.storage.setValue('dev/classifier', name)
+
+    def _on_classifier_changed(self):
+        name = self.classifier.currentData()
+        if name:
+            self.storage.setValue('dev/classifier', name)
+            self.classifier_changed.emit(name)
+
+    def _update_developer_rows(self, enabled: bool):
+        self.form.setRowVisible(self.classifier, enabled)
+
+    def selected_classifier(self) -> str:
+        if not self.developer_mode.isChecked():
+            return DEFAULT_CLASSIFIER
+        return self.classifier.currentData() or DEFAULT_CLASSIFIER
 
     def llm_config(self):
         return LLMConfig(self.url.text().strip(), self.model.text().strip(), self.key.text().strip(),
@@ -481,6 +532,7 @@ class InterviewPage(QWidget):
 
 class ReplayPage(InterviewPage):
     busy_changed = Signal()
+    classifier_changed = Signal(str)
 
     def __init__(self, llm_config, model_factory):
         super().__init__(review=True, title_text='会話リプレイ', compare_intents=True)
@@ -493,12 +545,18 @@ class ReplayPage(InterviewPage):
         self.batch_size = self.batch_errors = 0
         self.generate_all = QPushButton('一括生成')
         self.generate_all.clicked.connect(self.start_batch)
+        self.classifier = QComboBox()
+        self.classifier.setAccessibleName('種別判定器')
+        self.classifier.currentIndexChanged.connect(self._on_classifier_changed)
+        self.refresh_classifiers()
         self.temperature = QDoubleSpinBox()
         self.temperature.setRange(-0.01, 2.0)
         self.temperature.setSingleStep(0.1)
         self.temperature.setSpecialValueText('API 既定')
         self.temperature.setValue(-0.01)
         self.temperature.setAccessibleName('回答案の温度')
+        self.controls.addWidget(label('判定器'))
+        self.controls.addWidget(self.classifier)
         self.controls.addWidget(label('温度'))
         self.controls.addWidget(self.temperature)
         self.controls.addWidget(self.generate_all)
@@ -530,6 +588,36 @@ class ReplayPage(InterviewPage):
         self.history.set_inline_generate(True)
         self.history.generate_requested.connect(self.generate_row)
         self.clear_conversation()
+
+    def refresh_classifiers(self, selected: str | None = None):
+        target = selected or self.classifier.currentData() or DEFAULT_CLASSIFIER
+        self.classifier.blockSignals(True)
+        try:
+            self.classifier.clear()
+            for spec in list_classifiers():
+                self.classifier.addItem(spec.label, spec.id)
+                self.classifier.setItemData(self.classifier.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+            idx = self.classifier.findData(target)
+            self.classifier.setCurrentIndex(max(0, idx))
+        finally:
+            self.classifier.blockSignals(False)
+
+    def set_classifier(self, name: str):
+        idx = self.classifier.findData(name)
+        if idx < 0:
+            self.refresh_classifiers(selected=name)
+            return
+        if self.classifier.currentIndex() != idx:
+            self.classifier.blockSignals(True)
+            try:
+                self.classifier.setCurrentIndex(idx)
+            finally:
+                self.classifier.blockSignals(False)
+
+    def _on_classifier_changed(self):
+        name = self.classifier.currentData()
+        if name:
+            self.classifier_changed.emit(name)
 
     def clear_conversation(self):
         self.workspace = self.conversation = self.attempt_store = self.eval_store = None
@@ -671,7 +759,8 @@ class ReplayPage(InterviewPage):
                     title = f'試行 {number} · {temp}'
                     self.attempts.addItem(title, row.id)
                     self.attempts.setItemData(self.attempts.count() - 1,
-                                              f'{conditions.model}\n生成ロジック版: {conditions.logic_sha256[:12]}'
+                                              f'{conditions.model} · 判定器: {conditions.classifier}\n'
+                                              f'生成ロジック版: {conditions.logic_sha256[:12]}'
                                               f'\n資料版: {conditions.records_sha256[:12]}',
                                               Qt.ItemDataRole.ToolTipRole)
                 self.attempts.setCurrentIndex(self.attempts.findData(self._chosen.get(self._selected)))
@@ -684,6 +773,7 @@ class ReplayPage(InterviewPage):
         super()._refresh_answer()
         available = self.job is None and not self.queue
         self.generate_all.setEnabled(available and bool(self._answers))
+        self.classifier.setEnabled(available and bool(self._answers))
         self.temperature.setEnabled(available and bool(self._answers))
         self.run_eval.setEnabled(available and bool(self.gold))
         self.eval_picker.setVisible(self.eval_picker.count() > 1)
@@ -720,8 +810,10 @@ class ReplayPage(InterviewPage):
             llm_config = self.llm_config()
             if self.temperature.value() >= 0:
                 llm_config = replace(llm_config, temperature=self.temperature.value())
-            self._conditions = Conditions.capture(config, llm_config, records)
-            self._model = self.model_factory(llm_config)
+            classifier_name = self.classifier.currentData() or DEFAULT_CLASSIFIER
+            self._conditions = Conditions.capture(config, llm_config, records, classifier=classifier_name)
+            self._model = (routed_model(llm_config, classifier_name=classifier_name)
+                           if self.model_factory is routed_model else self.model_factory(llm_config))
             eval_batch = EvaluationBatch(self.workspace, self.conversation, records, self._conditions) if evaluate else None
             if eval_batch:
                 keys = [key for key in self._answers if self._turn_id(key) in eval_batch.points]
@@ -895,6 +987,15 @@ class MainWindow(QMainWindow):
                                            repo_root=Path(__file__).resolve().parents[2],
                                            model_factory=self.model_factory)
         self.tabs.addTab(self.eval_page, '評価ベンチマーク')
+        self.settings.classifier_changed.connect(self._sync_classifier)
+        self.replay.classifier_changed.connect(self._sync_classifier)
+        self.eval_page.classifier_changed.connect(self._sync_classifier)
+        self._sync_classifier(self.settings.classifier.currentData() or DEFAULT_CLASSIFIER)
+
+    def _sync_classifier(self, name: str):
+        self.settings.set_classifier(name)
+        self.replay.set_classifier(name)
+        self.eval_page.set_classifier(name)
 
     def _sync_workspace(self, *_):
         workspace = self.workspace_page.workspace
@@ -983,7 +1084,9 @@ class MainWindow(QMainWindow):
             if self.workspace_page.job is not None:
                 raise ValueError('資料の準備が終わってから面接を開始してください。')
             monitor, mic, settings, search, config = self.settings.session_inputs(self.workspace_page.workspace)
-            self.session.start(monitor, mic, settings, search, self.model_factory(config),
+            model = (routed_model(config, classifier_name=self.settings.selected_classifier())
+                     if self.model_factory is routed_model else self.model_factory(config))
+            self.session.start(monitor, mic, settings, search, model,
                                auto_answer=self.settings.auto.isChecked())
         except (ValueError, OSError) as exc:
             self.tabs.setCurrentWidget(self.settings)

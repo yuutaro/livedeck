@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sys
 
+from cheetsheet.classifiers import DEFAULT_CLASSIFIER, get_classifier_spec, list_classifiers
 from cheetsheet.eval_engine import (
     check_gates,
     compare_reports,
@@ -22,22 +23,27 @@ from cheetsheet.eval_engine import (
 from cheetsheet.llm import LLMConfig
 
 
-def default_output_path(repo_root: Path, stage: str, suite_name: str, model: str | None) -> Path:
+def default_output_path(repo_root: Path, stage: str, suite_name: str, classifier: str | None, model: str | None) -> Path:
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    clf = (classifier or 'none').replace('/', '_')
     tag = (model or 'offline').replace('/', '_').replace(':', '_')
-    return repo_root / 'artifacts' / 'eval' / 'runs' / f'{stamp}-{suite_name}-{stage}-{tag}.json'
+    return repo_root / 'artifacts' / 'eval' / 'runs' / f'{stamp}-{suite_name}-{stage}-{clf}-{tag}.json'
 
 
 def build_parser(repo_root: Path) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--suite', type=Path, default=repo_root / 'eval/suites/default.json',
                         help='Suite JSON path (default: eval/suites/default.json)')
-    parser.add_argument('--stage', choices=('retrieval', 'intent', 'e2e'), required=True,
+    parser.add_argument('--stage', choices=('retrieval', 'intent', 'e2e'),
                         help='Evaluation layer to execute')
+    parser.add_argument('--classifier', default=DEFAULT_CLASSIFIER,
+                        help=f'Intent classifier ID (default: {DEFAULT_CLASSIFIER})')
+    parser.add_argument('--list-classifiers', action='store_true',
+                        help='List registered intent classifiers and exit')
     parser.add_argument('--group', action='append', dest='groups',
                         help='Filter to specific workspace/dataset group ID (repeatable)')
-    parser.add_argument('--base-url', help='OpenAI-compatible API base URL (required for intent/e2e)')
-    parser.add_argument('--model', help='Model ID (required for intent/e2e)')
+    parser.add_argument('--base-url', help='OpenAI-compatible API base URL (required for LLM stages)')
+    parser.add_argument('--model', help='Model ID (required for LLM stages)')
     parser.add_argument('--disable-qwen-thinking', action='store_true')
     parser.add_argument('--temperature', type=float)
     parser.add_argument('--concurrency', type=int, default=4,
@@ -58,10 +64,34 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser(repo_root)
     args = parser.parse_args(argv)
 
+    if args.list_classifiers:
+        for spec in list_classifiers():
+            llm_tag = 'LLM' if spec.requires_llm else 'offline'
+            print(f'{spec.id}\t[{llm_tag}]\t{spec.label} — {spec.description}')
+        return 0
+
+    if not args.stage:
+        parser.error('--stage is required unless --list-classifiers is passed')
+
     llm_config: LLMConfig | None = None
-    if args.stage in {'intent', 'e2e'}:
+    needs_llm = args.stage == 'e2e'
+    if args.stage == 'intent':
+        try:
+            needs_llm = get_classifier_spec(args.classifier).requires_llm
+        except ValueError as exc:
+            parser.exit(2, f'{exc}\n')
+
+    if needs_llm:
         if not args.base_url or not args.model:
-            parser.error(f'--stage {args.stage} requires --base-url and --model')
+            parser.error(f'--stage {args.stage} with classifier {args.classifier} requires --base-url and --model')
+        llm_config = LLMConfig(
+            args.base_url,
+            args.model,
+            api_key=os.getenv('OPENAI_API_KEY', ''),
+            disable_qwen_thinking=args.disable_qwen_thinking,
+            temperature=args.temperature,
+        )
+    elif args.base_url and args.model:
         llm_config = LLMConfig(
             args.base_url,
             args.model,
@@ -88,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
             llm_config=llm_config,
             groups=groups,
             concurrency=args.concurrency,
+            classifier_name=args.classifier,
             on_progress=on_progress,
         ))
     except (ValueError, OSError) as exc:
@@ -95,8 +126,10 @@ def main(argv: list[str] | None = None) -> int:
 
     saved_path: Path | None = None
     if not args.no_save:
-        out_path = args.output or default_output_path(repo_root, args.stage, suite.name,
-                                                      llm_config.model if llm_config else None)
+        out_path = args.output or default_output_path(
+            repo_root, args.stage, suite.name, report.classifier,
+            llm_config.model if llm_config else None,
+        )
         saved_path = save_report(report, out_path)
 
     diff = None
