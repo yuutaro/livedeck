@@ -68,7 +68,7 @@ def test_dialogue_eval_page_side_by_side_comparison_and_report_roundtrip(tmp_pat
 
     app = QApplication.instance() or QApplication([])
     ws = Workspace(Path('examples/workspaces/niihama-beverage'))
-    page = DialogueEvalPage(lambda: None, repo_root=Path('.'))
+    page = DialogueEvalPage(lambda: None, repo_root=tmp_path, results_dir=tmp_path / 'results')
     page.set_workspace(ws)
     assert page.conversation is not None and page.conversation.id == '2027-04-15_05-30-00-main1-live'
     assert '学園祭受付の待機列分離' in page.gold_view.toPlainText()

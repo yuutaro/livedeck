@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "record_id": "527791f8",
+  "runner": "yuutaro-DESKTOP",
+  "host": "R7-7700-DESKTOP-CachyOS",
+  "git_sha": "18d0bc0",
+  "updated_at": "2026-11-26T09:46:25.193506Z",
+  "dataset": {
+    "workspace": "niihama-beverage",
+    "session_id": "2027-04-15_05-30-00-main1-live",
+    "situation": "new_grad_sales"
+  },
+  "system": {
+    "analyzer": "heuristic_offline",
+    "model": ""
+  },
+  "summary": {
+    "total_turns_evaluated": 45,
+    "topics_created": 11,
+    "expected_topics_count": 13,
+    "action_exact_match": 0.8,
+    "trigger_precision": 0.8125,
+    "trigger_recall": 0.8667,
+    "trigger_f1": 0.8387,
+    "trigger_tp": 13,
+    "trigger_fp": 3,
+    "trigger_fn": 2,
+    "intent_exact_match_on_triggers": 0.7333,
+    "live_recall_at_3": 0.8,
+    "topic_bcubed_precision": 0.6549,
+    "topic_bcubed_recall": 0.7434,
+    "topic_bcubed_f1": 0.6964,
+    "topic_boundary_precision": 0.4545,
+    "topic_boundary_recall": 0.3846,
+    "topic_boundary_f1": 0.4167,
+    "topic_leak_count": 4,
+    "title_similarity": {
+      "gemini_embedding_001": 0.8223,
+      "char_bigram": 0.0556
+    },
+    "latency_p50_ms": 0,
+    "latency_p95_ms": 0
+  }
+}
