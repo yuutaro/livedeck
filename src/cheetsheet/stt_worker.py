@@ -107,7 +107,8 @@ def load_faster_whisper(
         except Exception:
             resolved_device = "cpu"
     resolved_compute = compute_type or ("float16" if resolved_device == "cuda" else "int8")
-    model = WhisperModel(model_name, device=resolved_device, compute_type=resolved_compute)
+    cpu_threads = min(8, os.cpu_count() or 4)
+    model = WhisperModel(model_name, device=resolved_device, compute_type=resolved_compute, cpu_threads=cpu_threads)
     prompt = initial_prompt.strip() or None
 
     def decode(pcm: bytes) -> str:
@@ -179,6 +180,7 @@ def run_worker(
     load_vad=None,
     silence_frames: int = 8800,
     interviewer_silence_frames: int = AUTO_PAUSE_FRAMES,
+    interim_frames: int = 19200,
     cap_frames: int = 12 * SAMPLE_RATE,
 ) -> int:
     def emit(event: dict) -> None:
@@ -191,6 +193,7 @@ def run_worker(
                 emit,
                 silence_frames=silence_frames,
                 interviewer_silence_frames=interviewer_silence_frames,
+                interim_frames=interim_frames,
                 cap_frames=cap_frames,
                 vad=load_vad() if load_vad is not None else None,
             )
@@ -231,6 +234,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vad", choices=("auto", "silero", "rms"), default="auto")
     parser.add_argument("--silence-ms", type=int, default=550, help="Applicant silence threshold in ms (default: 550)")
     parser.add_argument("--interviewer-silence-ms", type=int, default=900, help="Interviewer silence threshold in ms (default: 900)")
+    parser.add_argument("--interim-ms", type=int, default=1200, help="Interim decode interval in ms; 0 disables interim decodes (default: 1200)")
     parser.add_argument("--cap-sec", type=float, default=12.0, help="Hard segment cap in seconds (default: 12.0)")
     return parser
 
@@ -259,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
 
     silence_frames = max(1, int(args.silence_ms * SAMPLE_RATE / 1000))
     interviewer_silence_frames = max(1, int(args.interviewer_silence_ms * SAMPLE_RATE / 1000))
+    interim_frames = 0 if args.interim_ms <= 0 else max(1, int(args.interim_ms * SAMPLE_RATE / 1000))
     cap_frames = max(SAMPLE_RATE, int(args.cap_sec * SAMPLE_RATE))
     return run_worker(
         make_decoder,
@@ -267,6 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         load_vad=lambda: _load_vad_mode(args.vad),
         silence_frames=silence_frames,
         interviewer_silence_frames=interviewer_silence_frames,
+        interim_frames=interim_frames,
         cap_frames=cap_frames,
     )
 

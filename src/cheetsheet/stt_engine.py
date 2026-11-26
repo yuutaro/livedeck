@@ -10,6 +10,7 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from struct import iter_unpack
+from time import monotonic_ns
 from typing import Any
 
 SAMPLE_RATE = 16_000
@@ -39,6 +40,7 @@ class _Track:
     last_final: int = 0
     decoded_at: int = 0
     decoded_text: str = ""
+    last_decode_ms: int = 0
     pending: bytearray = field(default_factory=bytearray)
     pending_start: int = 0
     preroll: bytearray = field(default_factory=bytearray)
@@ -53,6 +55,7 @@ class _Track:
         self.silence = 0
         self.decoded_at = 0
         self.decoded_text = ""
+        self.last_decode_ms = 0
         self.voiced_ranges.clear()
 
 
@@ -82,7 +85,9 @@ class Segmenter:
             if voiced < VAD_MIN_VOICED:
                 return ""
         if count != track.decoded_at:
+            t0 = monotonic_ns()
             track.decoded_text = self.decode(bytes(track.audio[:count * BYTES_PER_FRAME])).strip()
+            track.last_decode_ms = (monotonic_ns() - t0) // 1_000_000
             track.decoded_at = count
         return track.decoded_text
 
@@ -93,7 +98,8 @@ class Segmenter:
         if final:
             track.last_final = end
         event: Event = {"type": "final" if final else "interim", "speaker": speaker,
-                        "start_frame": track.start, "end_frame": end, "text": text, "pause": pause}
+                        "start_frame": track.start, "end_frame": end, "text": text, "pause": pause,
+                        "decode_ms": track.last_decode_ms}
         if reason:
             event["reason"] = reason
         self.emit(event)
@@ -159,7 +165,7 @@ class Segmenter:
             self._result(speaker, track, track.frames, final=True, pause=paused,
                          reason="pause" if paused else "cap")
             track.reset_segment()
-        elif track.frames - track.decoded_at >= self.interim_frames:
+        elif self.interim_frames > 0 and track.frames - track.decoded_at >= self.interim_frames:
             self._result(speaker, track, track.frames, final=False, reason="interim")
 
     def flush(self, cutoff: int, request_id: int) -> None:

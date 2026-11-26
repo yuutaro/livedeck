@@ -16,6 +16,7 @@ import re
 from statistics import mean
 import subprocess
 import sys
+import threading
 from time import monotonic_ns
 from typing import Literal
 import unicodedata
@@ -499,6 +500,7 @@ def run_stt_session_eval(
             '--vad', vad,
             '--silence-ms', str(silence_ms),
             '--interviewer-silence-ms', str(interviewer_silence_ms),
+            '--interim-ms', '0',
             '--cap-sec', str(cap_sec),
         ]
         if backend == 'kotoba':
@@ -534,22 +536,34 @@ def run_stt_session_eval(
             if ready_evt.get('type') != 'ready':
                 raise RuntimeError(f'想定外の STT イベント: {ready_evt}')
 
-            for frame in range(0, total_frames, MAX_CHUNK):
-                end = min(total_frames, frame + MAX_CHUNK)
-                for spk, buf in (('i', i_pcm), ('u', u_pcm)):
-                    pkt = {
-                        'type': 'audio',
-                        'speaker': spk,
-                        'start_frame': frame,
-                        'pcm': base64.b64encode(buf[frame * 2:end * 2]).decode('ascii'),
-                    }
-                    proc.stdin.write(json.dumps(pkt, separators=(',', ':')) + '\n')
-                if on_progress is not None and (frame == 0 or end == total_frames or (frame // MAX_CHUNK) % 50 == 0):
-                    on_progress(end, total_frames, f'送信 {end / SAMPLE_RATE:.1f}s / {total_frames / SAMPLE_RATE:.1f}s')
-            proc.stdin.write(json.dumps({'type': 'flush', 'end_frame': total_frames, 'request_id': 1}) + '\n')
-            proc.stdin.write(json.dumps({'type': 'shutdown'}) + '\n')
-            proc.stdin.flush()
-            proc.stdin.close()
+            writer_error: list[BaseException] = []
+
+            def _feed_audio() -> None:
+                assert proc.stdin is not None
+                try:
+                    for frame in range(0, total_frames, MAX_CHUNK):
+                        end = min(total_frames, frame + MAX_CHUNK)
+                        for spk, buf in (('i', i_pcm), ('u', u_pcm)):
+                            pkt = {
+                                'type': 'audio',
+                                'speaker': spk,
+                                'start_frame': frame,
+                                'pcm': base64.b64encode(buf[frame * 2:end * 2]).decode('ascii'),
+                            }
+                            proc.stdin.write(json.dumps(pkt, separators=(',', ':')) + '\n')
+                    proc.stdin.write(json.dumps({'type': 'flush', 'end_frame': total_frames, 'request_id': 1}) + '\n')
+                    proc.stdin.write(json.dumps({'type': 'shutdown'}) + '\n')
+                    proc.stdin.flush()
+                except BaseException as exc:
+                    writer_error.append(exc)
+                finally:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+
+            feeder = threading.Thread(target=_feed_audio, daemon=True)
+            feeder.start()
 
             seq = 0
             for raw_line in proc.stdout:
@@ -575,8 +589,17 @@ def run_stt_session_eval(
                         text=text,
                         pause=bool(evt.get('pause', False)),
                         reason=str(evt.get('reason') or ''),
+                        decode_ms=int(evt.get('decode_ms') or 0),
                     ))
+                    if on_progress is not None:
+                        cur_sec = end_ns / 1e9
+                        tot_sec = total_frames / SAMPLE_RATE
+                        on_progress(int(evt['end_frame']), total_frames,
+                                    f'#{seq} {cur_sec:.1f}s / {tot_sec:.1f}s ({evt["speaker"]}): {text[:24]}')
+            feeder.join(timeout=10)
             proc.wait(timeout=30)
+            if writer_error and not chunks:
+                raise writer_error[0]
         finally:
             if proc.poll() is None:
                 proc.kill()
