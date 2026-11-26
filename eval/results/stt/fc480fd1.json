@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "record_id": "fc480fd1",
+  "runner": "yuutaro-DESKTOP",
+  "host": "R7-7700-DESKTOP-CachyOS",
+  "git_sha": "18d0bc0",
+  "updated_at": "2026-11-26T09:17:52.583922Z",
+  "dataset": {
+    "workspace": "niihama-beverage",
+    "session_id": "2027-04-15_05-30-00-main1-live",
+    "situation": "new_grad_sales"
+  },
+  "system": {
+    "backend": "kotoba",
+    "model": "kotoba-whisper-v2.0",
+    "segmenter": "fixed_cap_v1",
+    "vad": "silero",
+    "device": "cuda",
+    "silence_ms": 550,
+    "interviewer_silence_ms": 900,
+    "cap_sec": 24.0,
+    "prompt_strategy": "none",
+    "initial_prompt_sha256": ""
+  },
+  "summary": {
+    "total_turns": 84,
+    "total_final_chunks": 102,
+    "fragmentation_ratio": 1.275,
+    "mid_utterance_cut_count": 20,
+    "mid_utterance_cut_rate": 0.2381,
+    "cap_cut_count": 16,
+    "pause_trigger_count": 41,
+    "missed_turn_count": 4,
+    "cer": 0.1815,
+    "interviewer_cer": 0.2287,
+    "applicant_cer": 0.147,
+    "key_term_total": 58,
+    "key_term_hits": 38,
+    "term_recall": 0.6552,
+    "hallucination_count": 0,
+    "end_to_final_p50_ms": 757,
+    "end_to_final_p95_ms": 1078,
+    "decode_p50_ms": 169,
+    "decode_p95_ms": 306,
+    "expected_trigger_count": 15,
+    "trigger_hit_count": 15,
+    "trigger_miss_count": 0,
+    "trigger_recall": 1.0,
+    "spurious_pause_count": 19
+  }
+}

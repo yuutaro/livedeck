@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
 from ..stt_engine import BYTES_PER_FRAME, Event, SAMPLE_RATE, Segmenter, _Track
 from . import SegmenterConfig, SegmenterSpec, register_segmenter
@@ -18,11 +19,13 @@ class SoftPauseSegmenter(Segmenter):
         *,
         soft_cap_frames: int = 10 * SAMPLE_RATE,
         soft_pause_frames: int = 4480,
+        long_pause_rule: tuple[int, int] | None = None,
         **kwargs,
     ) -> None:
         super().__init__(decode, emit, **kwargs)
         self.soft_cap_frames = soft_cap_frames
         self.soft_pause_frames = soft_pause_frames
+        self.long_pause_rule = long_pause_rule
 
     def _consume(self, speaker: str, track: _Track, start: int, pcm: bytes, voiced: bool):
         count = len(pcm) // BYTES_PER_FRAME
@@ -38,7 +41,12 @@ class SoftPauseSegmenter(Segmenter):
 
         # If speech resumes after a natural breath pause and the buffer already passed soft_cap_frames,
         # finalize the completed clause cleanly before starting the next sentence.
-        if voiced and track.frames >= self.soft_cap_frames and track.silence >= self.soft_pause_frames:
+        pause_frames = self.soft_pause_frames
+        if self.long_pause_rule is not None:
+            long_frames, short_pause = self.long_pause_rule
+            if track.frames >= long_frames:
+                pause_frames = min(pause_frames, short_pause)
+        if voiced and track.frames >= self.soft_cap_frames and track.silence >= pause_frames:
             self._result(speaker, track, track.frames, final=True, pause=False, reason='soft_pause')
             track.reset_segment()
             track.start = start
@@ -130,23 +138,66 @@ register_segmenter(
     ),
 )
 
+
+def _build_soft_pause(
+    decode, emit, cfg: SegmenterConfig, *, minimum_cap_sec: int = 24,
+    long_pause_rule: tuple[int, int] | None = None,
+) -> SoftPauseSegmenter:
+    return SoftPauseSegmenter(
+        decode,
+        emit,
+        silence_frames=cfg.silence_frames,
+        interviewer_silence_frames=cfg.interviewer_silence_frames,
+        interim_frames=cfg.interim_frames,
+        cap_frames=max(cfg.cap_frames, minimum_cap_sec * SAMPLE_RATE),
+        rms_threshold=cfg.rms_threshold,
+        vad=cfg.vad,
+        soft_cap_frames=cfg.soft_cap_frames,
+        soft_pause_frames=cfg.soft_pause_frames,
+        long_pause_rule=long_pause_rule,
+    )
+
+
 register_segmenter(
     SegmenterSpec(
         id='soft_pause_v1',
         label='息継ぎソフト分割 v1 (Soft Pause)',
         description='一定秒数超過後に短い無音（約280msの息継ぎ）を探して自然な切れ目で分割し、文途中ブツ切りを抑える。',
     ),
-    lambda decode, emit, cfg: SoftPauseSegmenter(
-        decode,
-        emit,
-        silence_frames=cfg.silence_frames,
-        interviewer_silence_frames=cfg.interviewer_silence_frames,
-        interim_frames=cfg.interim_frames,
-        cap_frames=max(cfg.cap_frames, 24 * SAMPLE_RATE),
-        rms_threshold=cfg.rms_threshold,
-        vad=cfg.vad,
-        soft_cap_frames=cfg.soft_cap_frames,
-        soft_pause_frames=cfg.soft_pause_frames,
+    _build_soft_pause,
+)
+
+register_segmenter(
+    SegmenterSpec(
+        id='soft_pause_6s_v1',
+        label='息継ぎソフト分割 v1 (6秒から探索)',
+        description='soft_pause_v1 と同じ短い無音分割を、発話の蓄積6秒から試す比較用設定。',
+    ),
+    lambda decode, emit, cfg: _build_soft_pause(
+        decode, emit, replace(cfg, soft_cap_frames=6 * SAMPLE_RATE),
+    ),
+)
+
+register_segmenter(
+    SegmenterSpec(
+        id='soft_pause_6s_cap18_v1',
+        label='息継ぎソフト分割 v1 (6秒から探索 / 18秒上限)',
+        description='6秒版の短い無音分割は維持し、強制分割の既定上限を18秒にした比較用設定。',
+    ),
+    lambda decode, emit, cfg: _build_soft_pause(
+        decode, emit, replace(cfg, soft_cap_frames=6 * SAMPLE_RATE), minimum_cap_sec=18,
+    ),
+)
+
+register_segmenter(
+    SegmenterSpec(
+        id='soft_pause_6s_cap18_relax_v1',
+        label='息継ぎソフト分割 v1 (長尺時のみ短い間を許容)',
+        description='6秒・18秒上限版を基に、バッファ16秒以降だけ192msの短い無音を区切り候補にする。',
+    ),
+    lambda decode, emit, cfg: _build_soft_pause(
+        decode, emit, replace(cfg, soft_cap_frames=6 * SAMPLE_RATE), minimum_cap_sec=18,
+        long_pause_rule=(16 * SAMPLE_RATE, 3072),
     ),
 )
 

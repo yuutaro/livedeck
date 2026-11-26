@@ -229,6 +229,77 @@ def test_pluggable_stt_segmenters_and_asr_registries():
     assert finals[1]['reason'] == 'pause' and finals[1]['pause'] is True
 
 
+def test_soft_pause_6s_changes_only_when_short_pause_splitting_starts():
+    from cheetsheet.stt import SegmenterConfig, build_segmenter
+
+    cfg = SegmenterConfig(interim_frames=0, cap_frames=12 * SAMPLE_RATE)
+    voiced = struct.pack('<h', 2000) * 3200
+    silent = b'\x00\x00' * 3200
+    # A 6.4 s utterance, a 400 ms gap, another 600 ms of voice, and end silence.
+    packets = [voiced] * 32 + [silent] * 2 + [voiced] * 3 + [silent] * 5
+    for sid, expected in (
+        ('soft_pause_v1', [('pause', True)]),
+        ('soft_pause_6s_v1', [('soft_pause', False), ('pause', True)]),
+    ):
+        events = []
+        seg = build_segmenter(sid, lambda _pcm: '発話', events.append, cfg)
+        assert seg.cap_frames == 24 * SAMPLE_RATE
+        assert seg.soft_pause_frames == cfg.soft_pause_frames
+        for index, pcm in enumerate(packets):
+            seg.audio('i', index * 3200, pcm)
+        finals = [evt for evt in events if evt['type'] == 'final']
+        assert [(evt['reason'], evt['pause']) for evt in finals] == expected
+        assert finals[0]['start_frame'] == 0
+        if sid == 'soft_pause_6s_v1':
+            assert finals[0]['end_frame'] == finals[1]['start_frame'] == 34 * 3200
+
+
+def test_soft_pause_6s_cap18_preserves_soft_boundary_and_limits_continuous_audio():
+    from cheetsheet.stt import SegmenterConfig, build_segmenter
+
+    cfg = SegmenterConfig(interim_frames=0)
+    voiced = struct.pack('<h', 2000) * 3200
+    silent = b'\x00\x00' * 3200
+    cases = (
+        ([voiced] * 32 + [silent] * 2 + [voiced], 'soft_pause', 34 * 3200),
+        ([voiced] * 121, 'cap', None),
+    )
+    for sid, cap_sec in [('soft_pause_6s_v1', 24), ('soft_pause_6s_cap18_v1', 18)]:
+        for packets, reason, end in cases:
+            events = []
+            seg = build_segmenter(sid, lambda _pcm: '発話', events.append, cfg)
+            assert seg.cap_frames == cap_sec * SAMPLE_RATE
+            for index, pcm in enumerate(packets):
+                seg.audio('i', index * 3200, pcm)
+            finals = [evt for evt in events if evt['type'] == 'final']
+            assert [(evt['reason'], evt['end_frame']) for evt in finals] == [
+                (reason, end if end is not None else cap_sec * SAMPLE_RATE),
+            ]
+
+
+def test_soft_pause_relaxes_short_gap_only_with_long_buffer():
+    from cheetsheet.stt import SegmenterConfig, build_segmenter
+
+    cfg = SegmenterConfig(interim_frames=0, cap_frames=19 * SAMPLE_RATE + SAMPLE_RATE // 2)
+    voiced = struct.pack('<h', 2000) * 3200
+    silent = b'\x00\x00' * 3200
+    for sid, lead_packets, soft_split in (
+        ('soft_pause_6s_cap18_relax_v1', 85, True),
+        ('soft_pause_6s_cap18_relax_v1', 50, False),
+        ('soft_pause_6s_cap18_v1', 85, False),
+    ):
+        events = []
+        seg = build_segmenter(sid, lambda _pcm: '発話', events.append, cfg)
+        assert seg.cap_frames == cfg.cap_frames
+        packets = [voiced] * lead_packets + [silent, voiced] + [silent] * 5
+        for index, pcm in enumerate(packets):
+            seg.audio('i', index * 3200, pcm)
+        finals = [evt for evt in events if evt['type'] == 'final']
+        assert [evt['reason'] for evt in finals] == (['soft_pause', 'pause'] if soft_split else ['pause'])
+        if soft_split:
+            assert finals[0]['end_frame'] == finals[1]['start_frame'] == (lead_packets + 1) * 3200
+
+
 def _make_sample_report(
     *,
     workspace: str = 'niihama-beverage',
