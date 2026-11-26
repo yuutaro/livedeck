@@ -157,6 +157,9 @@ class SettingsPage(QWidget):
         self.auto = QCheckBox("相手の発話が約0.9秒止まったら回答案を生成する")
         self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
         form.addRow("自動生成", self.auto)
+        self.avoid_repetition = QCheckBox("同じ話題で既に話した内容の重複提案を抑える")
+        self.avoid_repetition.setChecked(storage.value("interview/avoid_repetition", True, type=bool))
+        form.addRow("重複防止", self.avoid_repetition)
         self.developer_mode = QCheckBox()
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
@@ -224,6 +227,7 @@ class SettingsPage(QWidget):
             "llm/url": self.url.text().strip(), "llm/model": self.model.text().strip(),
             "llm/disable_thinking": self.thinking.isChecked(),
             "interview/auto_answer": self.auto.isChecked(),
+            "interview/avoid_repetition": self.avoid_repetition.isChecked(),
         }.items():
             self.storage.setValue(key, value)
         self.storage.sync()
@@ -553,6 +557,9 @@ class ReplayPage(InterviewPage):
         self.temperature.setSpecialValueText('API 既定')
         self.temperature.setValue(-0.01)
         self.temperature.setAccessibleName('回答案の温度')
+        self.avoid_repetition = QCheckBox('既出重複防止')
+        self.avoid_repetition.setChecked(True)
+        self.avoid_repetition.setToolTip('同じ話題で応募者が既に話した要点をプロンプトへ渡し、重複提案を抑えます')
 
         def _nowrap(text):
             w = label(text)
@@ -565,6 +572,7 @@ class ReplayPage(InterviewPage):
         self.gen_controls.addWidget(self.analyzer)
         self.gen_controls.addWidget(_nowrap('温度'))
         self.gen_controls.addWidget(self.temperature)
+        self.gen_controls.addWidget(self.avoid_repetition)
         self.gen_controls.addWidget(self.generate_all)
         self.gen_controls.addWidget(self.run_eval)
         self.gen_controls.addStretch()
@@ -786,6 +794,7 @@ class ReplayPage(InterviewPage):
         self.generate_all.setEnabled(available and bool(self._answers))
         self.analyzer.setEnabled(available and bool(self._answers))
         self.temperature.setEnabled(available and bool(self._answers))
+        self.avoid_repetition.setEnabled(available and bool(self._answers))
         self.run_eval.setEnabled(available and bool(self.gold))
         self.eval_picker.setVisible(self.eval_picker.count() > 1)
         self.eval_picker.setEnabled(available)
@@ -877,6 +886,7 @@ class ReplayPage(InterviewPage):
                 monotonic_ns(),
                 self,
                 force=force,
+                avoid_repetition=self.avoid_repetition.isChecked(),
             )
             self.job.analysis_ready.connect(self._replay_analysis_ready)
             self.job.question_ready.connect(self._replay_question_ready)
@@ -1155,7 +1165,9 @@ class MainWindow(QMainWindow):
                      if use_default else self.model_factory(config))
             analyzer = dialogue_analyzer(config, analyzer_name=analyzer_name) if use_default else None
             self.session.start(monitor, mic, settings, search, model,
-                               auto_answer=self.settings.auto.isChecked(), analyzer=analyzer)
+                               auto_answer=self.settings.auto.isChecked(),
+                               avoid_repetition=self.settings.avoid_repetition.isChecked(),
+                               analyzer=analyzer)
         except (ValueError, OSError) as exc:
             self.tabs.setCurrentWidget(self.settings)
             self.settings.show_notice(str(exc), "error")

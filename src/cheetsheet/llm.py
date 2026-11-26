@@ -74,13 +74,76 @@ class _Citations:
 
 
 def _payload(request: AnswerRequest) -> str:
-    return json.dumps({
+    body = {
         "面接設定": request.settings.situation,
         "回答方針": request.settings.answer_policy,
         "実会話": [{"話者": turn.speaker, "発言": turn.text} for turn in request.cutoff.history],
         "最新の質問": request.cutoff.question,
         "参照資料": [{"ID": source.id, "抜粋": source.text} for source in request.evidence],
-    }, ensure_ascii=False)
+    }
+    if request.spoken_points:
+        body["この話題で応募者が既に話した要点"] = list(request.spoken_points)
+    return json.dumps(body, ensure_ascii=False)
+
+
+_SPOKEN_POINTS_PROMPT = """面接で応募者本人が実際に話した発話から、この話題で既に伝えた事実・行動・数値を短い箇条書き要点として最大3件抽出する。
+発話にない事実を作らない。各要点は28文字以内の簡潔な体言止めにする。JSONのみ出力する。"""
+
+_SPOKEN_POINTS_SCHEMA = {
+    'name': 'spoken_points_extraction',
+    'strict': True,
+    'schema': {
+        'type': 'object',
+        'additionalProperties': False,
+        'required': ['points'],
+        'properties': {
+            'points': {
+                'type': 'array',
+                'minItems': 0,
+                'maxItems': 3,
+                'items': {'type': 'string'},
+            },
+        },
+    },
+}
+
+
+async def extract_spoken_points_llm(
+    config: LLMConfig,
+    utterance_text: str,
+    *,
+    topic_label: str = '',
+    existing_points: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Background LLM extractor that distills an applicant's utterance into concise spoken points."""
+    try:
+        async with AsyncOpenAI(
+            base_url=config.base_url,
+            api_key=config.api_key or 'EMPTY',
+            max_retries=0,
+            timeout=min(8.0, config.timeout_s),
+            http_client=DefaultAsyncHttpxClient(follow_redirects=False),
+        ) as client:
+            result = await client.chat.completions.create(
+                model=config.model,
+                temperature=0,
+                max_tokens=160,
+                response_format={'type': 'json_schema', 'json_schema': _SPOKEN_POINTS_SCHEMA},
+                extra_body={'chat_template_kwargs': {'enable_thinking': False}}
+                if config.disable_qwen_thinking else None,
+                messages=[
+                    {'role': 'system', 'content': _SPOKEN_POINTS_PROMPT},
+                    {'role': 'user', 'content': json.dumps({
+                        '話題': topic_label,
+                        '既存要点': list(existing_points),
+                        '応募者発話': utterance_text,
+                    }, ensure_ascii=False)},
+                ],
+            )
+        rows = json.loads(result.choices[0].message.content).get('points') or []
+        return tuple(dict.fromkeys(str(p).strip()[:36] for p in rows if str(p).strip()))[:3]
+    except (APIError, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, IndexError):
+        return ()
 
 
 class OpenAIAnswerModel:

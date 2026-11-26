@@ -102,7 +102,8 @@ class IntentPlanner:
     def responder_id(self) -> str:
         return self.responder.spec.id
 
-    def _route_parts(self, cutoff, items, settings, search) -> tuple[tuple[RoutedPart, ...], tuple[str, ...]]:
+    def _route_parts(self, cutoff, items, settings, search, *, spoken_points: tuple[str, ...] = ()
+                     ) -> tuple[tuple[RoutedPart, ...], tuple[str, ...]]:
         """Map (Intent, question_text) pairs to RoutedParts using local retrieval policy."""
         actionable = any(intent not in {Intent.GREETING, Intent.NO_ACTION} for intent, _ in items)
         routed: list[RoutedPart] = []
@@ -123,14 +124,20 @@ class IntentPlanner:
                 # or the full interview history to the knowledge-answer request.
                 sub = replace(sub, history=())
                 answer_settings = InterviewSettings()
+                part_spoken = ()
             else:
                 answer_settings = settings
+                part_spoken = spoken_points
             if isinstance(search, DocumentIndex):
                 injected, ranked = search.route_sources(sub, route.fixed, route.searchable, settings.target_id)
                 evidence = injected + ranked
             else:
                 evidence = ranked = search.search(sub)[:3] if intent == Intent.EXPERIENCE else ()
-            routed.append(RoutedPart(AnswerRequest(sub, answer_settings, evidence), route=route, ranked=ranked))
+            routed.append(RoutedPart(
+                AnswerRequest(sub, answer_settings, evidence, spoken_points=part_spoken),
+                route=route,
+                ranked=ranked,
+            ))
         intents = tuple(dict.fromkeys(intent.value for intent, _ in items
                                       if not (intent == Intent.GREETING and actionable)))
         return tuple(routed), intents
@@ -169,7 +176,16 @@ class IntentPlanner:
         items = tuple((part.intent, question[part.start:part.end].strip()) for part in parts)
         return self._route_parts(cutoff, items, settings, search)
 
-    def plan_from_analysis(self, cutoff, analysis, settings, search, *, responder: Responder | None = None) -> AnswerPlan:
+    def plan_from_analysis(
+        self,
+        cutoff,
+        analysis,
+        settings,
+        search,
+        *,
+        responder: Responder | None = None,
+        spoken_points: tuple[str, ...] = (),
+    ) -> AnswerPlan:
         """Build an AnswerPlan directly from a mid-stage TurnAnalysis (no second classifier hop)."""
         from .dialogue import TurnAction
 
@@ -182,7 +198,7 @@ class IntentPlanner:
             except ValueError:
                 intent = Intent.UNKNOWN
             items.append((intent, part.question or analysis.resolved_question or cutoff.question))
-        routed, intents = self._route_parts(cutoff, tuple(items), settings, search)
+        routed, intents = self._route_parts(cutoff, tuple(items), settings, search, spoken_points=spoken_points)
         return self.build_plan(routed, intents, responder=responder)
 
     def build_plan(self, routed: tuple[RoutedPart, ...], intents: tuple[str, ...],

@@ -82,6 +82,31 @@ def is_backchannel(text: str) -> bool:
     return bool(_BACKCHANNEL_RE.fullmatch(stripped))
 
 
+_SENTENCE_SPLIT_RE = re.compile(r'[。！？!?]+|\n+')
+_LEAD_FILLER_RE = re.compile(
+    r'^(?:(?:はい|ええ|あ|あー|えーと|ええと|あの|まあ|そうですね|ありがとうございます|よろしくお願いいたします)[、,\s]+)+'
+)
+_MAX_SPOKEN_POINTS = 12
+
+
+def extract_spoken_points_local(text: str, *, max_points: int = 3) -> tuple[str, ...]:
+    """0ms deterministic extraction of concise spoken points from an applicant's finalized utterance."""
+    points: list[str] = []
+    for raw in _SENTENCE_SPLIT_RE.split(text.strip()):
+        segment = raw.strip()
+        if not segment or is_backchannel(segment):
+            continue
+        cleaned = _LEAD_FILLER_RE.sub('', segment).strip('、, ')
+        if not cleaned or len(cleaned) < 8 or is_backchannel(cleaned):
+            continue
+        compact = cleaned if len(cleaned) <= 42 else cleaned[:41].rstrip('、, ') + '…'
+        if compact not in points:
+            points.append(compact)
+        if len(points) >= max_points:
+            break
+    return tuple(points)
+
+
 class DialogueState:
     """Maintains Layer 1 (immutable raw utterances) and Layer 2 (structured TopicSegments)."""
 
@@ -153,18 +178,45 @@ class DialogueState:
             # unanswered setup/confirmation buffer (e.g., connectivity check answered by user).
             if not bc:
                 self._pending_interviewer_ids.clear()
-                self._attach_to_active_topic((turn_id,))
+                self._attach_to_active_topic((turn_id,), spoken_points=extract_spoken_points_local(utterance.text))
         return rec
 
-    def _attach_to_active_topic(self, turn_ids: Sequence[str]) -> None:
+    def _attach_to_active_topic(self, turn_ids: Sequence[str], *, spoken_points: Sequence[str] = ()) -> None:
         if not turn_ids or not self._topics:
             return
         for idx in range(len(self._topics) - 1, -1, -1):
             if self._topics[idx].status == TopicStatus.ACTIVE:
                 cur = self._topics[idx]
                 merged = tuple(dict.fromkeys((*cur.utterance_ids, *turn_ids)))
-                self._topics[idx] = replace(cur, utterance_ids=merged)
+                merged_points = tuple(dict.fromkeys((*cur.spoken_points, *(p.strip() for p in spoken_points if p.strip()))))[-_MAX_SPOKEN_POINTS:]
+                self._topics[idx] = replace(cur, utterance_ids=merged, spoken_points=merged_points)
                 return
+
+    def record_spoken_points(
+        self,
+        points: Sequence[str],
+        *,
+        topic_id: str | None = None,
+        replace_existing: bool = False,
+    ) -> TopicSegment | None:
+        """Append (or refine) concise applicant spoken points on a topic without blocking generation."""
+        cleaned = tuple(dict.fromkeys(p.strip() for p in points if isinstance(p, str) and p.strip()))
+        if not cleaned:
+            return self.active_topic
+        for idx in range(len(self._topics) - 1, -1, -1):
+            cur = self._topics[idx]
+            if (topic_id is not None and cur.topic_id == topic_id) or (topic_id is None and cur.status == TopicStatus.ACTIVE):
+                merged = cleaned[-_MAX_SPOKEN_POINTS:] if replace_existing else tuple(
+                    dict.fromkeys((*cur.spoken_points, *cleaned))
+                )[-_MAX_SPOKEN_POINTS:]
+                updated = replace(cur, spoken_points=merged)
+                self._topics[idx] = updated
+                return updated
+        return None
+
+    def active_spoken_points(self) -> tuple[str, ...]:
+        topic = self.active_topic
+        return topic.spoken_points if topic is not None else ()
 
     def apply_analysis(self, analysis: TurnAnalysis) -> TopicSegment | None:
         """Apply a mid-stage analyzer decision to Layer 2 TopicSegments."""

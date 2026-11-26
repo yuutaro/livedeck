@@ -18,11 +18,13 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from . import analyzers, core, dialogue, generation, intent as intent_mod, llm, responders, search as search_mod
+from . import analyzers, core, cue_card_eval, dialogue, generation, intent as intent_mod, llm, responders, search as search_mod
 from .analyzers import DEFAULT_ANALYZER, build_analyzer
 from .conversations import ConversationStore
 from .core import Cutoff, Interview, InterviewSettings, Speaker, Utterance
-from .generation import generate_answer, routed_model
+from .cue_card_eval import CueCardQuality, evaluate_cue_card
+from .dialogue import DialogueState, extract_spoken_points_local
+from .generation import analyze_and_generate, generate_answer, routed_model
 from .intent import ROUTES, Intent, IntentPlanner
 from .llm import LLMConfig
 from .replay import checkpoints_for, cutoff_at, replay_turns
@@ -107,6 +109,8 @@ class CaseResult(Strict):
     precision_at_3: float | None = None
     unexpected_retrieval: bool | None = None
     answer: str = ''
+    spoken_points: list[str] = Field(default_factory=list)
+    cue_card: CueCardQuality | None = None
     latency_ms: int | None = None
     first_sentence_ms: int | None = None
     error: str = ''
@@ -137,6 +141,13 @@ class GroupSummary(Strict):
     retrieval_count: int = 0
     unexpected_retrieval: int = 0
     no_retrieval_count: int = 0
+    cue_card_count: int = 0
+    cue_card_structure_rate: float | None = None
+    cue_card_glanceable_rate: float | None = None
+    citation_clean_rate: float | None = None
+    ungrounded_number_rate: float | None = None
+    first_sentence_p50_ms: float | None = None
+    first_sentence_p95_ms: float | None = None
     latency_p50_ms: float | None = None
     latency_p95_ms: float | None = None
 
@@ -155,6 +166,13 @@ class RunSummary(Strict):
     retrieval_count: int = 0
     unexpected_retrieval: int = 0
     no_retrieval_count: int = 0
+    cue_card_count: int = 0
+    cue_card_structure_rate: float | None = None
+    cue_card_glanceable_rate: float | None = None
+    citation_clean_rate: float | None = None
+    ungrounded_number_rate: float | None = None
+    first_sentence_p50_ms: float | None = None
+    first_sentence_p95_ms: float | None = None
     latency_p50_ms: float | None = None
     latency_p95_ms: float | None = None
     by_group: dict[str, GroupSummary] = Field(default_factory=dict)
@@ -173,6 +191,7 @@ class RunReport(Strict):
     model: str | None = None
     temperature: float | None = None
     qwen_thinking_disabled: bool | None = None
+    avoid_repetition: bool | None = None
     summary: RunSummary
     cases: list[CaseResult]
 
@@ -390,7 +409,8 @@ async def _eval_intent_case(case: EvalCase, planner: IntentPlanner, settings: In
 
 
 async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, titles: dict[str, str],
-                         model) -> CaseResult:
+                         model, *, state: DialogueState | None = None,
+                         avoid_repetition: bool = True) -> CaseResult:
     settings = ws.config().settings()
     cutoff = _cutoff_from_case(case)
     proposal = None
@@ -400,12 +420,28 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
         proposal = value
 
     now = monotonic_ns()
-    timing, error = await generate_answer(Interview(), cutoff, settings, index, model, now, now, update)
+    spoken_used: tuple[str, ...] = ()
+    analyzer = getattr(model, 'classify', None)
+    if state is not None and hasattr(analyzer, 'analyze') and hasattr(analyzer, 'spec') and isinstance(model, IntentPlanner):
+        analysis, timing, error = await analyze_and_generate(
+            Interview(), state, cutoff, settings, index, analyzer, model, now, now, update,
+            force=True, avoid_repetition=avoid_repetition,
+        )
+        if analysis is not None and analysis.action.value != 'wait':
+            state.apply_analysis(analysis)
+        spoken_used = state.active_spoken_points() if avoid_repetition else ()
+    else:
+        timing, error = await generate_answer(Interview(), cutoff, settings, index, model, now, now, update)
+        if avoid_repetition:
+            prior_user = [t.text for t in case.turns[:-1] if t.speaker == 'u'][-2:]
+            spoken_used = tuple(p for txt in prior_user for p in extract_spoken_points_local(txt))
+
     predicted = list(proposal.intents) if proposal else []
     ranked_raw = list(proposal.ranked_record_ids) if proposal else ([] if not error else None)
     ranked_top = None if ranked_raw is None else list(dict.fromkeys(ranked_raw))[:K]
     cited = [s.document_id for s in (proposal.citations if proposal else ())]
     fixed_ids: list[str] = []
+    evidence_texts: list[str] = []
     for raw in predicted:
         try:
             route = ROUTES.get(Intent(raw))
@@ -413,13 +449,32 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
             route = None
         if route:
             sub = replace(cutoff, history=()) if raw == Intent.KNOWLEDGE.value else cutoff
-            injected, _ = index.route_sources(sub, route.fixed, (), settings.target_id)
+            injected, ranked_srcs = index.route_sources(sub, route.fixed, route.searchable, settings.target_id)
             fixed_ids.extend(s.document_id for s in injected if s.document_id)
+            evidence_texts.extend(s.text for s in (*injected, *ranked_srcs))
+    if proposal and proposal.citations:
+        evidence_texts.extend(s.text for s in proposal.citations)
     fixed_unique = list(dict.fromkeys(fixed_ids))
     gold = [i.value for i in case.gold_intents]
     exact = set(predicted) == set(gold)
     recall, precision, unexpected = _score_retrieval(case.relevant_record_ids, ranked_top)
     used_ids = set(case.relevant_record_ids or ()) | set(fixed_unique) | set(ranked_top or ()) | set(cited)
+
+    answer_text = proposal.text if proposal else ''
+    grounding_texts = [
+        settings.situation,
+        settings.answer_policy,
+        *(t.text for t in case.turns),
+        *evidence_texts,
+    ]
+    prior_spoken_texts = list(spoken_used) if spoken_used else [t.text for t in case.turns[:-1] if t.speaker == 'u'][-1:]
+    cue_quality = evaluate_cue_card(
+        answer_text,
+        intents=predicted or gold,
+        grounding_texts=grounding_texts,
+        prior_spoken_texts=prior_spoken_texts,
+        error=error,
+    )
     return CaseResult(
         case_id=case.id,
         group=case.group,
@@ -440,7 +495,9 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
         recall_at_3=recall,
         precision_at_3=precision,
         unexpected_retrieval=unexpected,
-        answer=proposal.text if proposal else '',
+        answer=answer_text,
+        spoken_points=list(spoken_used),
+        cue_card=cue_quality,
         latency_ms=timing.completion_ms if timing else None,
         first_sentence_ms=timing.first_sentence_ms if timing else None,
         error=error,
@@ -511,6 +568,8 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
         precisions = [r.precision_at_3 for r in rows if r.precision_at_3 is not None]
         negatives = [r.unexpected_retrieval for r in rows if r.unexpected_retrieval is not None]
         latencies = [r.latency_ms for r in rows if r.latency_ms is not None]
+        first_ms = [r.first_sentence_ms for r in rows if r.first_sentence_ms is not None]
+        cue_rows = [r.cue_card for r in rows if r.cue_card is not None and r.cue_card.applicable]
         _, macro_f1, _ = _compute_intent_metrics(rows)
         unknown_rate = (sum(Intent.UNKNOWN.value in r.predicted_intents for r in intent_rows) / len(intent_rows)
                         if intent_rows else None)
@@ -526,6 +585,13 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
             retrieval_count=len(recalls),
             unexpected_retrieval=sum(bool(x) for x in negatives),
             no_retrieval_count=len(negatives),
+            cue_card_count=len(cue_rows),
+            cue_card_structure_rate=(mean(int(bool(c.structure_ok)) for c in cue_rows) if cue_rows else None),
+            cue_card_glanceable_rate=(mean(int(bool(c.glanceable_ok)) for c in cue_rows) if cue_rows else None),
+            citation_clean_rate=(mean(int(bool(c.citation_clean)) for c in cue_rows) if cue_rows else None),
+            ungrounded_number_rate=(mean(int(bool(c.ungrounded_numbers)) for c in cue_rows) if cue_rows else None),
+            first_sentence_p50_ms=_percentile(first_ms, 0.50),
+            first_sentence_p95_ms=_percentile(first_ms, 0.95),
             latency_p50_ms=_percentile(latencies, 0.50),
             latency_p95_ms=_percentile(latencies, 0.95),
         )
@@ -550,6 +616,13 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
         retrieval_count=overall.retrieval_count,
         unexpected_retrieval=overall.unexpected_retrieval,
         no_retrieval_count=overall.no_retrieval_count,
+        cue_card_count=overall.cue_card_count,
+        cue_card_structure_rate=overall.cue_card_structure_rate,
+        cue_card_glanceable_rate=overall.cue_card_glanceable_rate,
+        citation_clean_rate=overall.citation_clean_rate,
+        ungrounded_number_rate=overall.ungrounded_number_rate,
+        first_sentence_p50_ms=overall.first_sentence_p50_ms,
+        first_sentence_p95_ms=overall.first_sentence_p95_ms,
         latency_p50_ms=overall.latency_p50_ms,
         latency_p95_ms=overall.latency_p95_ms,
         by_group=by_group,
@@ -566,6 +639,7 @@ async def run_suite(
     concurrency: int = 4,
     analyzer_name: str = DEFAULT_ANALYZER,
     responder_name: str = DEFAULT_RESPONDER,
+    avoid_repetition: bool = True,
     analyzer=None,
     model_factory=routed_model,
     on_progress: Callable[[int, int, CaseResult], None] | None = None,
@@ -631,15 +705,48 @@ async def run_suite(
                  if model_factory is routed_model else model_factory(llm_config))
         used_classifier = getattr(model, 'classifier_id', analyzer_name)
         used_responder = getattr(model, 'responder_id', responder_name)
-        sem = asyncio.Semaphore(max(1, concurrency))
+        use_stateful = (
+            isinstance(model, IntentPlanner)
+            and hasattr(getattr(model, 'classify', None), 'analyze')
+            and hasattr(getattr(model, 'classify', None), 'spec')
+        )
+        if use_stateful:
+            # Run each session sequentially to maintain DialogueState & spoken_points across turns;
+            # independent sessions still run concurrently up to `concurrency`.
+            by_session: dict[tuple[str | None, str | None], list[tuple[int, EvalCase]]] = defaultdict(list)
+            for idx, case in enumerate(selected):
+                by_session[(case.workspace_path, case.session_id)].append((idx, case))
+            sem = asyncio.Semaphore(max(1, concurrency))
 
-        async def _worker(idx: int, case: EvalCase) -> None:
-            ws, index, titles = workspaces[case.workspace_path]
-            async with sem:
-                res = await _eval_e2e_case(case, ws, index, titles, model)
-            _record(idx, res)
+            async def _session_worker(items: list[tuple[int, EvalCase]]) -> None:
+                async with sem:
+                    state = DialogueState()
+                    recorded_len = 0
+                    for idx, case in items:
+                        ws, index, titles = workspaces[case.workspace_path]
+                        for pos in range(recorded_len, len(case.turns)):
+                            t = case.turns[pos]
+                            tid = f't{pos + 1:04d}'
+                            state.record(tid, Utterance(Speaker(t.speaker), pos, pos + 1, t.text))
+                        recorded_len = len(case.turns)
+                        res = await _eval_e2e_case(
+                            case, ws, index, titles, model, state=state, avoid_repetition=avoid_repetition,
+                        )
+                        _record(idx, res)
 
-        await asyncio.gather(*(_worker(i, c) for i, c in enumerate(selected)))
+            await asyncio.gather(*(_session_worker(items) for items in by_session.values()))
+        else:
+            sem = asyncio.Semaphore(max(1, concurrency))
+
+            async def _worker(idx: int, case: EvalCase) -> None:
+                ws, index, titles = workspaces[case.workspace_path]
+                async with sem:
+                    res = await _eval_e2e_case(
+                        case, ws, index, titles, model, avoid_repetition=avoid_repetition,
+                    )
+                _record(idx, res)
+
+            await asyncio.gather(*(_worker(i, c) for i, c in enumerate(selected)))
 
     final_results = [r for r in results if r is not None]
     return RunReport(
@@ -652,6 +759,7 @@ async def run_suite(
         model=llm_config.model if llm_config else None,
         temperature=llm_config.temperature if llm_config else None,
         qwen_thinking_disabled=llm_config.disable_qwen_thinking if llm_config else None,
+        avoid_repetition=avoid_repetition if stage == 'e2e' else None,
         summary=summarize_results(final_results),
         cases=final_results,
     )
@@ -678,11 +786,16 @@ def check_gates(report: RunReport, thresholds: dict[str, float]) -> list[str]:
         'min_intent_macro_f1': ('種別 Macro-F1', s.intent_macro_f1),
         'min_recall_at_3': ('Recall@3', s.recall_at_3),
         'min_precision_at_3': ('Precision@3', s.precision_at_3),
+        'min_cue_card_structure_rate': ('カンペ構造遵守率', s.cue_card_structure_rate),
+        'min_cue_card_glanceable_rate': ('一瞥合格率', s.cue_card_glanceable_rate),
+        'min_citation_clean_rate': ('生ID漏れなし率', s.citation_clean_rate),
     }
     max_checks = {
         'max_failed': ('失敗件数', float(s.failed)),
         'max_unexpected_retrieval': ('不要な検索件数', float(s.unexpected_retrieval)),
         'max_unknown_fallback_rate': ('unknown フォールバック率', s.unknown_fallback_rate),
+        'max_ungrounded_number_rate': ('根拠外数値の出現率', s.ungrounded_number_rate),
+        'max_first_sentence_p95_ms': ('初速 p95 (ms)', s.first_sentence_p95_ms),
     }
     for key, (label, actual) in min_checks.items():
         if key in thresholds:
@@ -699,7 +812,11 @@ def check_gates(report: RunReport, thresholds: dict[str, float]) -> list[str]:
 
 
 def compare_reports(baseline: RunReport, current: RunReport) -> DiffReport:
-    metrics = ('intent_exact_match', 'intent_macro_f1', 'recall_at_3', 'precision_at_3', 'unknown_fallback_rate')
+    metrics = (
+        'intent_exact_match', 'intent_macro_f1', 'recall_at_3', 'precision_at_3',
+        'unknown_fallback_rate', 'cue_card_structure_rate', 'cue_card_glanceable_rate',
+        'citation_clean_rate', 'ungrounded_number_rate',
+    )
     deltas: dict[str, tuple[float | None, float | None, float | None]] = {}
     for key in metrics:
         b = getattr(baseline.summary, key)
@@ -773,7 +890,12 @@ def format_markdown(report: RunReport, diff: DiffReport | None = None,
         f'# Eval Report (`{report.stage}` · {report.suite})',
         '',
         f'- Run ID: `{report.id[:12]}` · Git: `{report.git_sha or "n/a"}` · Logic: `{report.logic_sha256[:12]}`',
-        f'- Classifier: `{report.classifier or "none"}` · Responder: `{report.responder or "none"}` · Model: `{report.model or "none (offline)"}` · Qwen thinking off: `{report.qwen_thinking_disabled}` · Cases: `{s.total}` (failed: `{s.failed}`)',
+        (
+            f'- Classifier: `{report.classifier or "none"}` · Responder: `{report.responder or "none"}` '
+            f'· Model: `{report.model or "none (offline)"}` · Qwen thinking off: `{report.qwen_thinking_disabled}`'
+            + (f' · Avoid repetition: `{report.avoid_repetition}`' if report.avoid_repetition is not None else '')
+            + f' · Cases: `{s.total}` (failed: `{s.failed}`)'
+        ),
         '',
         '## Overall Summary',
         '',
@@ -785,7 +907,10 @@ def format_markdown(report: RunReport, diff: DiffReport | None = None,
         f'| Recall@3 | {_fmt_pct(s.recall_at_3)} ({s.retrieval_count} cases) |',
         f'| Precision@3 | {_fmt_pct(s.precision_at_3)} |',
         f'| Unexpected Retrieval | {s.unexpected_retrieval}/{s.no_retrieval_count} |',
-        f'| Latency p50 / p95 | {s.latency_p50_ms or 0:.0f} ms / {s.latency_p95_ms or 0:.0f} ms |',
+        f'| Cue Card Structure / Glanceable | {_fmt_pct(s.cue_card_structure_rate)} / {_fmt_pct(s.cue_card_glanceable_rate)} ({s.cue_card_count} cases) |',
+        f'| Citation Clean / Ungrounded Numbers | {_fmt_pct(s.citation_clean_rate)} / {_fmt_pct(s.ungrounded_number_rate)} |',
+        f'| First Sentence p50 / p95 | {s.first_sentence_p50_ms or 0:.0f} ms / {s.first_sentence_p95_ms or 0:.0f} ms |',
+        f'| Completion Latency p50 / p95 | {s.latency_p50_ms or 0:.0f} ms / {s.latency_p95_ms or 0:.0f} ms |',
     ]
 
     if gate_failures is not None:
@@ -844,9 +969,13 @@ def format_markdown(report: RunReport, diff: DiffReport | None = None,
                 for item in items[:20]:
                     lines.append(f'- `{item.case_id}`: {"; ".join(item.details)}')
 
-    mismatches = [r for r in report.cases if r.error or r.intent_exact is False or (r.recall_at_3 is not None and r.recall_at_3 < 1.0) or r.unexpected_retrieval]
+    mismatches = [
+        r for r in report.cases
+        if (r.error or r.intent_exact is False or (r.recall_at_3 is not None and r.recall_at_3 < 1.0)
+            or r.unexpected_retrieval or (r.cue_card is not None and r.cue_card.has_warning))
+    ]
     if mismatches:
-        lines.extend(['', '## Mismatches & Errors', ''])
+        lines.extend(['', '## Mismatches & Warnings', ''])
         for r in mismatches[:30]:
             parts = []
             if r.intent_exact is False:
@@ -855,6 +984,8 @@ def format_markdown(report: RunReport, diff: DiffReport | None = None,
                 parts.append(f'recall@3={r.recall_at_3:.2f} gold={r.gold_record_ids} ranked={r.ranked_record_ids}')
             if r.unexpected_retrieval:
                 parts.append(f'unexpected_retrieval={r.ranked_record_ids}')
+            if r.cue_card is not None and r.cue_card.has_warning:
+                parts.append('cue_card: ' + '; '.join(r.cue_card.warnings))
             if r.error:
                 parts.append(f'error={r.error}')
             q_short = r.question[:50] + ('…' if len(r.question) > 50 else '')

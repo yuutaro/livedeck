@@ -10,6 +10,7 @@ from .audio import REPLAY_EOF_ID
 from .core import AnswerModel, AnswerPlanner, Cutoff, Interview, InterviewSettings, Search, Speaker, Utterance
 from .dialogue import DialogueAnalyzer, DialogueState, TurnAction, TurnAnalysis
 from .generation import Timing, analyze_and_generate, generate_answer
+from .llm import LLMConfig, extract_spoken_points_llm
 from .stt_engine import FRAME_NS
 
 
@@ -89,6 +90,7 @@ class DialogueAnswerGeneration(QThread):
         parent,
         *,
         force: bool = False,
+        avoid_repetition: bool = True,
     ):
         super().__init__(parent)
         self.interview = interview
@@ -101,6 +103,7 @@ class DialogueAnswerGeneration(QThread):
         self.started_ns = started_ns
         self.flush_ns = monotonic_ns()
         self.force = force
+        self.avoid_repetition = avoid_repetition
         self._loop = None
         self._task = None
         self.has_answer = False
@@ -150,6 +153,7 @@ class DialogueAnswerGeneration(QThread):
             self.flush_ns,
             update,
             force=self.force,
+            avoid_repetition=self.avoid_repetition,
             on_analysis=on_analysis,
             on_question=on_question,
         )
@@ -158,6 +162,53 @@ class DialogueAnswerGeneration(QThread):
     def run(self):
         try:
             asyncio.run(self._generate())
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self._task = self._loop = None
+
+
+class SpokenPointsExtraction(QThread):
+    """Non-blocking background worker distilling finalized applicant utterances into spoken_points."""
+    extracted = Signal(str, tuple)
+
+    def __init__(self, llm_config: LLMConfig, topic_id: str, topic_label: str,
+                 existing_points: tuple[str, ...], utterance_text: str, parent=None):
+        super().__init__(parent)
+        self.llm_config = llm_config
+        self.topic_id = topic_id
+        self.topic_label = topic_label
+        self.existing_points = existing_points
+        self.utterance_text = utterance_text
+        self._loop = None
+        self._task = None
+
+    def cancel(self):
+        self.requestInterruption()
+        loop, task = self._loop, self._task
+        if loop is not None and task is not None:
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass
+
+    async def _run(self):
+        self._loop = asyncio.get_running_loop()
+        self._task = asyncio.current_task()
+        if self.isInterruptionRequested():
+            return
+        points = await extract_spoken_points_llm(
+            self.llm_config,
+            self.utterance_text,
+            topic_label=self.topic_label,
+            existing_points=self.existing_points,
+        )
+        if points and not self.isInterruptionRequested():
+            self.extracted.emit(self.topic_id, points)
+
+    def run(self):
+        try:
+            asyncio.run(self._run())
         except asyncio.CancelledError:
             pass
         finally:
@@ -185,12 +236,14 @@ class Session(QObject):
         self.status_severity = "normal"
         self._capture_ready = False
         self._auto_answer = False
+        self._avoid_repetition = True
         self._test_mode = False
         self._test_finished = False
         self._closing = False
         self._previous_cut_ns = None
         self._pending = None
         self._generation = None
+        self._spoken_workers: list[SpokenPointsExtraction] = []
         self._reask_after_cancel = False
         self._seen_requests = 0
         self._settings: InterviewSettings | None = None
@@ -228,7 +281,7 @@ class Session(QObject):
 
     def start(self, monitor: str, microphone: str, settings: InterviewSettings, search: Search,
               model: AnswerModel | AnswerPlanner, *, auto_answer: bool = False,
-              analyzer: DialogueAnalyzer | None = None):
+              avoid_repetition: bool = True, analyzer: DialogueAnalyzer | None = None):
         if not self.can_start:
             return
         self._test_mode = False
@@ -236,6 +289,7 @@ class Session(QObject):
         self._reset_transcript()
         self._settings, self._search, self._model, self._analyzer = settings, search, model, analyzer
         self._auto_answer = auto_answer
+        self._avoid_repetition = avoid_repetition
         self._status("音声入力を開始しています…")
         try:
             self.capture.start(monitor, microphone)
@@ -335,6 +389,8 @@ class Session(QObject):
                 self.interview.record(utterance)
                 self._turn_seq += 1
                 recorded = self.dialogue.record(f"t{self._turn_seq:04d}", utterance)
+                if self._avoid_repetition and speaker is Speaker.USER and not recorded.backchannel:
+                    self._schedule_spoken_points(text)
                 self.topics_changed.emit()
         self.transcript_changed.emit()
         if (self._auto_answer and speaker is Speaker.INTERVIEWER
@@ -378,6 +434,7 @@ class Session(QObject):
                 pending.started_ns,
                 self,
                 force=pending.force,
+                avoid_repetition=self._avoid_repetition,
             )
             self._generation = generation
             generation.analysis_ready.connect(self._analysis_ready)
@@ -453,6 +510,39 @@ class Session(QObject):
             self._reask_after_cancel = False
             self.ask(force=False)
 
+    def _schedule_spoken_points(self, utterance_text: str):
+        topic = self.dialogue.active_topic
+        config = getattr(self._analyzer, 'config', None)
+        if topic is None or not isinstance(config, LLMConfig) or self._closing:
+            return
+        worker = SpokenPointsExtraction(
+            config, topic.topic_id, topic.label, topic.spoken_points, utterance_text, self,
+        )
+        worker.extracted.connect(self._on_spoken_points_extracted)
+        worker.finished.connect(lambda w=worker: self._cleanup_spoken_worker(w))
+        self._spoken_workers.append(worker)
+        worker.start()
+
+    @Slot(str, tuple)
+    def _on_spoken_points_extracted(self, topic_id: str, points: tuple):
+        if self._closing:
+            return
+        self.dialogue.record_spoken_points(points, topic_id=topic_id)
+        self.topics_changed.emit()
+
+    def _cleanup_spoken_worker(self, worker: SpokenPointsExtraction):
+        if worker in self._spoken_workers:
+            self._spoken_workers.remove(worker)
+        worker.deleteLater()
+
+    def _cancel_spoken_workers(self, *, wait: bool = False):
+        for worker in list(self._spoken_workers):
+            worker.cancel()
+            if wait:
+                worker.wait()
+        if wait:
+            self._spoken_workers.clear()
+
     @Slot()
     def end(self):
         if self._closing or not self.capture.running:
@@ -463,6 +553,7 @@ class Session(QObject):
         self.stt.stop()
         if self._generation is not None:
             self._generation.cancel()
+        self._cancel_spoken_workers(wait=False)
         self.interims.clear()
         self.interim_starts.clear()
         self.transcript_changed.emit()
@@ -480,3 +571,4 @@ class Session(QObject):
         if self._generation is not None:
             self._generation.cancel()
             self._generation.wait()
+        self._cancel_spoken_workers(wait=True)

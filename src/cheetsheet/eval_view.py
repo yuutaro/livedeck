@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QGroupBox,
@@ -24,6 +25,8 @@ from PySide6.QtWidgets import (
 )
 
 from .analyzers import DEFAULT_ANALYZER, get_analyzer_spec, list_analyzers
+from .answer_view import AnswerViewHost
+from .core import Cutoff, Proposal, Speaker, Utterance
 from .eval_engine import (
     CaseResult,
     DiffReport,
@@ -44,7 +47,8 @@ class EvalWorker(QThread):
     completed = Signal(object, str)
 
     def __init__(self, suite_path: Path, stage: str, repo_root: Path, llm_config,
-                 groups: set[str] | None, analyzer_name: str, responder_name: str, model_factory, parent=None):
+                 groups: set[str] | None, analyzer_name: str, responder_name: str, model_factory, parent=None, *,
+                 avoid_repetition: bool = True):
         super().__init__(parent)
         self.suite_path = suite_path
         self.stage = stage
@@ -54,6 +58,7 @@ class EvalWorker(QThread):
         self.analyzer_name = analyzer_name
         self.responder_name = responder_name
         self.model_factory = model_factory
+        self.avoid_repetition = avoid_repetition
         self._loop = None
         self._task = None
 
@@ -80,6 +85,7 @@ class EvalWorker(QThread):
                 groups=self.groups,
                 analyzer_name=self.analyzer_name,
                 responder_name=self.responder_name,
+                avoid_repetition=self.avoid_repetition,
                 model_factory=self.model_factory,
                 on_progress=lambda done, total, res: self.progress.emit(done, total, res.case_id),
             )
@@ -133,6 +139,9 @@ class EvalBenchmarkPage(QWidget):
         self.analyzer_combo = QComboBox()
         self.analyzer_combo.setAccessibleName('中段アナライザ')
         self.analyzer_combo.currentIndexChanged.connect(self._on_analyzer_changed)
+        self.avoid_repetition = QCheckBox('既出重複防止')
+        self.avoid_repetition.setChecked(True)
+        self.avoid_repetition.setToolTip('E2E 実行時に既出の spoken_points を回答生成プロンプトへ渡して重複を抑えます')
         self.run_button = QPushButton('評価を実行')
         self.run_button.setProperty('primary', True)
         self.run_button.clicked.connect(self.start_run)
@@ -146,7 +155,7 @@ class EvalBenchmarkPage(QWidget):
         self.clear_compare_btn.clicked.connect(self.clear_baseline)
 
         for widget in (self.suite_label, self.pick_suite, self.group_combo, self.stage_combo,
-                       self.analyzer_combo, self.run_button, self.stop_button,
+                       self.analyzer_combo, self.avoid_repetition, self.run_button, self.stop_button,
                        self.open_report_btn, self.compare_btn, self.clear_compare_btn):
             top.addWidget(widget)
         top.addStretch()
@@ -160,7 +169,7 @@ class EvalBenchmarkPage(QWidget):
         self.filter_combo = QComboBox()
         self.filter_combo.setAccessibleName('ケース絞り込み')
         self.filter_combo.addItem('すべて表示', 'all')
-        self.filter_combo.addItem('不一致・失敗のみ', 'mismatch')
+        self.filter_combo.addItem('不一致・失敗・品質警告のみ', 'mismatch')
         self.filter_combo.addItem('比較で変化ありのみ', 'diff')
         self.filter_combo.currentIndexChanged.connect(self._refresh_list)
         status_row.addWidget(self.status, 1)
@@ -189,15 +198,13 @@ class EvalBenchmarkPage(QWidget):
         answers_split = QSplitter(Qt.Orientation.Horizontal)
         cur_box = QGroupBox('現在の回答案')
         cur_layout = QVBoxLayout(cur_box)
-        self.answer_view = QPlainTextEdit()
-        self.answer_view.setReadOnly(True)
+        self.answer_view = AnswerViewHost()
         cur_layout.addWidget(self.answer_view)
         answers_split.addWidget(cur_box)
 
         self.base_box = QGroupBox('ベースラインの回答案')
         base_layout = QVBoxLayout(self.base_box)
-        self.base_answer_view = QPlainTextEdit()
-        self.base_answer_view.setReadOnly(True)
+        self.base_answer_view = AnswerViewHost()
         base_layout.addWidget(self.base_answer_view)
         answers_split.addWidget(self.base_box)
         self.base_box.hide()
@@ -284,6 +291,7 @@ class EvalBenchmarkPage(QWidget):
         self.group_combo.setEnabled(not running)
         self.stage_combo.setEnabled(not running)
         self.analyzer_combo.setEnabled(not running)
+        self.avoid_repetition.setEnabled(not running)
         self.open_report_btn.setEnabled(not running)
         self.compare_btn.setEnabled(not running and self.report is not None)
         self.clear_compare_btn.setVisible(self.baseline is not None)
@@ -314,6 +322,7 @@ class EvalBenchmarkPage(QWidget):
         self.worker = EvalWorker(
             self.suite_path, stage, self.repo_root, config, groups,
             analyzer_name, responder_name, self.model_factory, self,
+            avoid_repetition=self.avoid_repetition.isChecked(),
         )
         self.worker.progress.connect(self._on_progress)
         self.worker.completed.connect(self._on_completed)
@@ -415,15 +424,21 @@ class EvalBenchmarkPage(QWidget):
         s = self.report.summary
         parts = [
             f'ステージ: {self.report.stage}',
-            f'判定器: {self.report.classifier or "—"}',
-            f'回答形式: {self.report.responder or "—"}',
+            f'アナライザ: {self.report.classifier or "—"}',
             f'種別一致: {self._pct(s.intent_exact_match)}',
-            f'Macro-F1: {self._pct(s.intent_macro_f1)}',
             f'Recall@3: {self._pct(s.recall_at_3)}',
-            f'Precision@3: {self._pct(s.precision_at_3)}',
             f'不要検索: {s.unexpected_retrieval}/{s.no_retrieval_count}',
-            f'失敗: {s.failed}/{s.total}',
         ]
+        if s.cue_card_count > 0:
+            parts.extend([
+                f'構造遵守: {self._pct(s.cue_card_structure_rate)}',
+                f'一瞥合格: {self._pct(s.cue_card_glanceable_rate)}',
+                f'ID清潔: {self._pct(s.citation_clean_rate)}',
+                f'根拠外数値: {self._pct(s.ungrounded_number_rate)}',
+            ])
+        if s.first_sentence_p50_ms is not None:
+            parts.append(f'初速p50: {s.first_sentence_p50_ms:.0f}ms')
+        parts.append(f'失敗: {s.failed}/{s.total}')
         if self.diff is not None:
             parts.append(f'比較: 改善 {len(self.diff.improved)} / 悪化 {len(self.diff.regressed)} / 変化 {len(self.diff.changed)}')
         self.summary_bar.setText('   '.join(parts))
@@ -447,17 +462,19 @@ class EvalBenchmarkPage(QWidget):
             return
         mode = self.filter_combo.currentData()
         for row in self.report.cases:
+            has_quality_warn = bool(row.cue_card is not None and row.cue_card.has_warning)
             is_mismatch = bool(
                 row.error or row.intent_exact is False
                 or (row.recall_at_3 is not None and row.recall_at_3 < 1.0)
                 or row.unexpected_retrieval
+                or has_quality_warn
             )
             diff_tag = self._case_diff_tag(row.case_id)
             if mode == 'mismatch' and not is_mismatch:
                 continue
             if mode == 'diff' and not diff_tag:
                 continue
-            badge = '[ERR]' if row.error else ('[NG]' if is_mismatch else '[OK]')
+            badge = '[ERR]' if row.error else ('[NG]' if (row.intent_exact is False or (row.recall_at_3 is not None and row.recall_at_3 < 1.0) or row.unexpected_retrieval) else ('[WARN]' if has_quality_warn else '[OK]'))
             prefix = f'{badge}{diff_tag} ' if diff_tag else f'{badge} '
             q_short = row.question[:42] + ('…' if len(row.question) > 42 else '')
             item = QListWidgetItem(f'{prefix}{row.case_id} | {q_short}')
@@ -504,6 +521,18 @@ class EvalBenchmarkPage(QWidget):
                 f'Recall@3: {self._pct(res.recall_at_3)}  ／  Precision@3: {self._pct(res.precision_at_3)}'
                 + (f'  ／  不要検索: {res.unexpected_retrieval}' if res.unexpected_retrieval is not None else '')
             )
+        if res.cue_card is not None and res.cue_card.applicable:
+            cc = res.cue_card
+            overlap = '—' if cc.spoken_overlap_ratio is None else f'{cc.spoken_overlap_ratio:.0%}'
+            meta_lines.append(
+                f'カンペ品質: 構造={"OK" if cc.structure_ok else "NG"} / 一瞥={"OK" if cc.glanceable_ok else "NG"} / '
+                f'一言={cc.hook_chars}字 / 順={cc.step_count}件(最大{cc.max_step_chars}字) / 全体={cc.total_chars}字 / '
+                f'ID清潔={"OK" if cc.citation_clean else "NG"} / 既出重複={overlap}'
+            )
+            if cc.warnings:
+                meta_lines.append('品質警告: ' + '； '.join(cc.warnings))
+        if res.spoken_points:
+            meta_lines.append('既出要点 (spoken_points): ' + ' ／ '.join(res.spoken_points))
         if res.latency_ms is not None:
             first = f' ／ 最初の一文: {res.first_sentence_ms} ms' if res.first_sentence_ms is not None else ''
             meta_lines.append(f'処理時間: {res.latency_ms} ms{first}')
@@ -518,10 +547,19 @@ class EvalBenchmarkPage(QWidget):
                 meta_lines.append(f'[{who}] {turn.text}')
 
         self.case_meta.setPlainText('\n'.join(meta_lines))
-        self.answer_view.setPlainText(res.answer or '（このステージでは回答生成なし）')
+        dummy_cutoff = Cutoff(1, (Utterance(Speaker.INTERVIEWER, 0, 1, res.question or ' '),), res.question or ' ')
+        fmt = self.report.responder or DEFAULT_RESPONDER
+        if res.answer:
+            self.answer_view.set_proposal(Proposal(dummy_cutoff, res.answer, format_id=fmt))
+        else:
+            self.answer_view.setPlainText('（このステージでは回答生成なし）')
         if base is not None:
             self.base_box.show()
-            self.base_answer_view.setPlainText(base.answer or '（回答なし）')
+            base_fmt = self.baseline.responder if self.baseline and self.baseline.responder else fmt
+            if base.answer:
+                self.base_answer_view.set_proposal(Proposal(dummy_cutoff, base.answer, format_id=base_fmt))
+            else:
+                self.base_answer_view.setPlainText('（回答なし）')
         else:
             self.base_box.hide()
             self.base_answer_view.clear()

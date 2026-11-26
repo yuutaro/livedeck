@@ -58,6 +58,7 @@ class AnswerRequest:
     cutoff: Cutoff
     settings: InterviewSettings
     evidence: tuple[Source, ...]
+    spoken_points: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -89,6 +89,7 @@ async def analyze_and_generate(
     update,
     *,
     force: bool = False,
+    avoid_repetition: bool = True,
     on_analysis=None,
     on_question=None,
 ) -> tuple[TurnAnalysis | None, Timing | None, str]:
@@ -140,7 +141,8 @@ async def analyze_and_generate(
     if on_question is not None:
         on_question(cutoff.question)
 
-    plan = planner.plan_from_analysis(cutoff, analysis, settings, search)
+    spoken_points = working.active_spoken_points() if avoid_repetition else ()
+    plan = planner.plan_from_analysis(cutoff, analysis, settings, search, spoken_points=spoken_points)
     static_model = _StaticPlanner(plan, getattr(planner, 'responder', None))
     timing, error = await generate_answer(
         interview, cutoff, settings, search, static_model, started_ns, flush_ns, update,

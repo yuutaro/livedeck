@@ -52,6 +52,8 @@ def build_parser(repo_root: Path) -> argparse.ArgumentParser:
     parser.add_argument('--base-url', help='OpenAI-compatible API base URL (required for LLM stages)')
     parser.add_argument('--model', help='Model ID (required for LLM stages)')
     parser.add_argument('--disable-qwen-thinking', action='store_true')
+    parser.add_argument('--no-avoid-repetition', action='store_true',
+                        help='Disable injecting prior spoken_points into the e2e answer prompt')
     parser.add_argument('--temperature', type=float)
     parser.add_argument('--concurrency', type=int, default=4,
                         help='Max concurrent LLM requests for intent/e2e (default: 4)')
@@ -131,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
             concurrency=args.concurrency,
             analyzer_name=args.analyzer,
             responder_name=args.responder,
+            avoid_repetition=not args.no_avoid_repetition,
             on_progress=on_progress,
         ))
     except (ValueError, OSError) as exc:

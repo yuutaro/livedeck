@@ -149,3 +149,47 @@ def test_main_window_toggles_eval_benchmark_tab_with_developer_mode(tmp_path, qt
         window.close()
         session.close()
         unregister_analyzer('gui-test-analyzer')
+
+
+def test_eval_benchmark_page_renders_stage4_cue_card_and_quality_warnings(qt_app):
+    class MixedCueModel:
+        def __init__(self):
+            self.calls = 0
+
+        async def stream(self, _request):
+            self.calls += 1
+            if self.calls == 1:
+                yield AnswerDelta('一言: 結論から簡潔に話します\n順1: 資料に基づく具体例\n注意: 盛らない')
+            else:
+                # Deliberate raw ID leak + ungrounded number warning.
+                yield AnswerDelta('一言: S18の通り売上99%増です\n順1: 根拠外の数字を出す')
+
+    async def classify(question, _history):
+        return [IntentPart(Intent.EXPERIENCE, 0, len(question))]
+
+    model = MixedCueModel()
+    page = EvalBenchmarkPage(
+        lambda: LLMConfig('http://localhost:8000/v1', 'mock-model'),
+        repo_root=REPO_ROOT,
+        model_factory=lambda _cfg: IntentPlanner(classify, lambda _prompt: model),
+    )
+    page.show()
+    qt_app.processEvents()
+    try:
+        page.group_combo.setCurrentIndex(page.group_combo.findData('aoba-demo'))
+        page.stage_combo.setCurrentIndex(page.stage_combo.findData('e2e'))
+        QTest.mouseClick(page.run_button, Qt.MouseButton.LeftButton)
+        _wait_worker(page, qt_app)
+
+        assert page.report is not None and page.report.stage == 'e2e'
+        assert '構造遵守' in page.summary_bar.text()
+        assert 'ID清潔' in page.summary_bar.text()
+        assert '根拠外数値' in page.summary_bar.text()
+        assert page.answer_view.stack.currentWidget() is page.answer_view.rich_view
+
+        # Select a warned case and verify quality diagnostics appear in case_meta.
+        page.filter_combo.setCurrentIndex(page.filter_combo.findData('mismatch'))
+        assert page.case_list.count() > 0
+        assert 'カンペ品質' in page.case_meta.toPlainText()
+    finally:
+        page.close()
