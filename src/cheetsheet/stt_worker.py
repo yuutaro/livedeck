@@ -1,13 +1,18 @@
-"""Offline Kotoba-Whisper worker. Run with the dedicated STT Python environment."""
+"""Pluggable STT worker supporting local Kotoba-Whisper (CUDA/CPU), faster-whisper, and OpenAI-compatible HTTP API."""
+
+from __future__ import annotations
 
 import argparse
-import json
-import sys
-import traceback
 from collections.abc import Callable
 from contextlib import redirect_stdout
+import io
+import json
+import os
 from pathlib import Path
+import sys
+import traceback
 from typing import TextIO
+import wave
 
 from .stt_engine import AUTO_PAUSE_FRAMES, SAMPLE_RATE, SPEAKERS, Segmenter
 
@@ -32,43 +37,167 @@ class SileroVAD:
         self.models[speaker].reset_states()
 
 
-def load_kotoba(model_path: Path) -> Callable[[bytes], str]:
+def _pcm_to_wav_bytes(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm)
+    return buf.getvalue()
+
+
+def load_kotoba(model_path: Path, *, device: str = "auto", initial_prompt: str = "") -> Callable[[bytes], str]:
     if not (model_path / "model.safetensors").is_file():
         raise FileNotFoundError("Kotoba-Whisper v2.0 model.safetensors is missing")
     import numpy as np
     import torch
     from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
 
-    if not torch.cuda.is_available():
+    has_cuda = torch.cuda.is_available()
+    if device == "cuda" and not has_cuda:
         raise RuntimeError("CUDA is not available in the STT environment")
+    use_cuda = (device == "cuda") or (device == "auto" and has_cuda)
+    target_device = "cuda:0" if use_cuda else "cpu"
+    dtype = torch.bfloat16 if use_cuda else torch.float32
+
     model = AutoModelForSpeechSeq2Seq.from_pretrained(
         str(model_path), local_files_only=True, use_safetensors=True,
-        trust_remote_code=False, dtype=torch.bfloat16, attn_implementation="sdpa",
+        trust_remote_code=False, dtype=dtype,
+        attn_implementation="sdpa" if use_cuda else "eager",
     )
     processor = AutoProcessor.from_pretrained(str(model_path), local_files_only=True, trust_remote_code=False)
     asr = pipeline("automatic-speech-recognition", model=model, tokenizer=processor.tokenizer,
-                   feature_extractor=processor.feature_extractor, device="cuda:0")
+                   feature_extractor=processor.feature_extractor, device=target_device)
+
+    generate_kwargs: dict = {"language": "ja", "task": "transcribe"}
+    prompt_text = initial_prompt.strip()
+    if prompt_text and hasattr(processor, "get_prompt_ids"):
+        try:
+            prompt_ids = processor.get_prompt_ids(prompt_text, return_tensors="pt")
+            if use_cuda:
+                prompt_ids = prompt_ids.to("cuda:0")
+            generate_kwargs["prompt_ids"] = prompt_ids
+        except Exception:
+            pass
 
     def decode(pcm: bytes) -> str:
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
         return asr({"raw": samples, "sampling_rate": SAMPLE_RATE},
-                   generate_kwargs={"language": "ja", "task": "transcribe"})["text"]
+                   generate_kwargs=generate_kwargs)["text"]
 
     return decode
 
 
-def run_worker(load_decoder: Callable[[], Callable[[bytes], str]], stdin: TextIO, stdout: TextIO,
-               *, load_vad=None) -> int:
+def load_faster_whisper(
+    model_name: str,
+    *,
+    device: str = "auto",
+    compute_type: str = "",
+    initial_prompt: str = "",
+) -> Callable[[bytes], str]:
+    import numpy as np
+    from faster_whisper import WhisperModel
+
+    resolved_device = device
+    if device == "auto":
+        try:
+            import torch
+            resolved_device = "cuda" if torch.cuda.is_available() else "cpu"
+        except Exception:
+            resolved_device = "cpu"
+    resolved_compute = compute_type or ("float16" if resolved_device == "cuda" else "int8")
+    model = WhisperModel(model_name, device=resolved_device, compute_type=resolved_compute)
+    prompt = initial_prompt.strip() or None
+
+    def decode(pcm: bytes) -> str:
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+        segments, _ = model.transcribe(
+            samples,
+            language="ja",
+            beam_size=1 if resolved_device == "cpu" else 3,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            initial_prompt=prompt,
+        )
+        return "".join(seg.text for seg in segments).strip()
+
+    return decode
+
+
+def load_openai_api(
+    base_url: str,
+    model: str,
+    *,
+    api_key: str = "",
+    language: str = "ja",
+    initial_prompt: str = "",
+    timeout_s: float = 30.0,
+) -> Callable[[bytes], str]:
+    import httpx
+
+    endpoint = f"{base_url.rstrip('/')}/audio/transcriptions"
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    client = httpx.Client(timeout=timeout_s, follow_redirects=False)
+    prompt = initial_prompt.strip()
+
+    def decode(pcm: bytes) -> str:
+        wav_bytes = _pcm_to_wav_bytes(pcm, SAMPLE_RATE)
+        data = {"model": model, "language": language, "response_format": "json"}
+        if prompt:
+            data["prompt"] = prompt
+        resp = client.post(
+            endpoint,
+            headers=headers,
+            data=data,
+            files={"file": ("segment.wav", wav_bytes, "audio/wav")},
+        )
+        resp.raise_for_status()
+        body = resp.json()
+        return str(body.get("text", "")).strip()
+
+    return decode
+
+
+def _load_vad_mode(mode: str):
+    if mode == "rms":
+        return None
+    if mode == "silero":
+        return SileroVAD()
+    # auto: prefer Silero VAD if available, otherwise fall back to RMS
+    try:
+        return SileroVAD()
+    except Exception:
+        return None
+
+
+def run_worker(
+    load_decoder: Callable[[], Callable[[bytes], str]],
+    stdin: TextIO,
+    stdout: TextIO,
+    *,
+    load_vad=None,
+    silence_frames: int = 8800,
+    interviewer_silence_frames: int = AUTO_PAUSE_FRAMES,
+    cap_frames: int = 12 * SAMPLE_RATE,
+) -> int:
     def emit(event: dict) -> None:
         print(json.dumps(event, ensure_ascii=False, separators=(",", ":")), file=stdout, flush=True)
 
     with redirect_stdout(sys.stderr):
         try:
-            segmenter = Segmenter(load_decoder(), emit, interviewer_silence_frames=AUTO_PAUSE_FRAMES,
-                                  vad=load_vad() if load_vad is not None else None)
-        except Exception:
+            segmenter = Segmenter(
+                load_decoder(),
+                emit,
+                silence_frames=silence_frames,
+                interviewer_silence_frames=interviewer_silence_frames,
+                cap_frames=cap_frames,
+                vad=load_vad() if load_vad is not None else None,
+            )
+        except Exception as exc:
             traceback.print_exc(file=sys.stderr)
-            emit({"type": "error", "code": "setup", "message": "Kotoba-Whisper v2.0 を起動できません。モデル・CUDA・STT の依存関係を確認してください。"})
+            emit({"type": "error", "code": "setup",
+                  "message": f"文字起こしエンジンを起動できません: {exc}"})
             return 1
         emit({"type": "ready"})
         for line in stdin:
@@ -89,12 +218,58 @@ def run_worker(load_decoder: Callable[[], Callable[[bytes], str]], stdin: TextIO
     return 0
 
 
-if __name__ == "__main__":
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model-dir", type=Path, required=True)
-    parser.add_argument("--vad", choices=("silero", "rms"), default="silero", help="rms is for baseline comparison")
-    args = parser.parse_args()
+    parser.add_argument("--backend", choices=("kotoba", "faster_whisper", "openai_api"), default="kotoba")
+    parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
+    parser.add_argument("--model-dir", type=Path, help="Local Kotoba-Whisper model directory (for --backend kotoba)")
+    parser.add_argument("--model", default="", help="Model ID for faster_whisper or openai_api")
+    parser.add_argument("--base-url", default="", help="Base URL for OpenAI-compatible transcription API")
+    parser.add_argument("--api-key", default="", help="API key for OpenAI-compatible transcription API (falls back to OPENAI_API_KEY)")
+    parser.add_argument("--compute-type", default="", help="faster-whisper compute type (e.g. int8, float16)")
+    parser.add_argument("--initial-prompt", default="", help="Optional vocabulary/domain hint prompt")
+    parser.add_argument("--vad", choices=("auto", "silero", "rms"), default="auto")
+    parser.add_argument("--silence-ms", type=int, default=550, help="Applicant silence threshold in ms (default: 550)")
+    parser.add_argument("--interviewer-silence-ms", type=int, default=900, help="Interviewer silence threshold in ms (default: 900)")
+    parser.add_argument("--cap-sec", type=float, default=12.0, help="Hard segment cap in seconds (default: 12.0)")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    raise SystemExit(run_worker(lambda: load_kotoba(args.model_dir.resolve()), sys.stdin, sys.stdout,
-                                load_vad=SileroVAD if args.vad == "silero" else None))
+
+    def make_decoder() -> Callable[[bytes], str]:
+        if args.backend == "kotoba":
+            if args.model_dir is None:
+                raise ValueError("--model-dir is required for --backend kotoba")
+            return load_kotoba(args.model_dir.resolve(), device=args.device, initial_prompt=args.initial_prompt)
+        if args.backend == "faster_whisper":
+            model_id = args.model or (str(args.model_dir.resolve()) if args.model_dir else "kotoba-tech/kotoba-whisper-v2.0-faster")
+            return load_faster_whisper(
+                model_id, device=args.device, compute_type=args.compute_type, initial_prompt=args.initial_prompt,
+            )
+        if not args.base_url:
+            raise ValueError("--base-url is required for --backend openai_api")
+        model_id = args.model or "whisper-1"
+        key = args.api_key or os.getenv("OPENAI_API_KEY", "")
+        return load_openai_api(args.base_url, model_id, api_key=key, initial_prompt=args.initial_prompt)
+
+    silence_frames = max(1, int(args.silence_ms * SAMPLE_RATE / 1000))
+    interviewer_silence_frames = max(1, int(args.interviewer_silence_ms * SAMPLE_RATE / 1000))
+    cap_frames = max(SAMPLE_RATE, int(args.cap_sec * SAMPLE_RATE))
+    return run_worker(
+        make_decoder,
+        sys.stdin,
+        sys.stdout,
+        load_vad=lambda: _load_vad_mode(args.vad),
+        silence_frames=silence_frames,
+        interviewer_silence_frames=interviewer_silence_frames,
+        cap_frames=cap_frames,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

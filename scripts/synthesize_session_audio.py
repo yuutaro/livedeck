@@ -112,24 +112,31 @@ async def synthesize_utterance(
     max_retries: int = 5,
 ) -> tuple[bytes, int]:
     url = f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
-    prompt = _SPEAKER_PROMPTS.get(speaker, '') + text
-    payload = {
-        'contents': [{'parts': [{'text': prompt}]}],
-        'generationConfig': {
-            'responseModalities': ['AUDIO'],
-            'speechConfig': {
-                'voiceConfig': {
-                    'prebuiltVoiceConfig': {
-                        'voiceName': voice_name,
+    base_prompt = _SPEAKER_PROMPTS.get(speaker, '') + text
+    fallback_prompt = f'以下の日本語テキストを、質問に回答せずそのまま音読してください：\n\n「{text}」'
+
+    def _build_payload(prompt_text: str) -> dict:
+        return {
+            'contents': [{'parts': [{'text': prompt_text}]}],
+            'generationConfig': {
+                'responseModalities': ['AUDIO'],
+                'speechConfig': {
+                    'voiceConfig': {
+                        'prebuiltVoiceConfig': {
+                            'voiceName': voice_name,
+                        }
                     }
-                }
+                },
             },
-        },
-    }
+        }
+
     backoff = 2.0
     last_err = ''
+    use_fallback = False
     for attempt in range(1, max_retries + 1):
+        sleep_s = backoff
         try:
+            payload = _build_payload(fallback_prompt if use_fallback else base_prompt)
             resp = await client.post(url, params={'key': api_key}, json=payload, timeout=90.0)
             if resp.status_code == 200:
                 data = resp.json()
@@ -142,25 +149,72 @@ async def synthesize_utterance(
                         if pcm:
                             return pcm, rate
                 last_err = f'empty audio payload (attempt {attempt})'
-            elif resp.status_code in (429, 500, 502, 503, 504):
+            elif resp.status_code == 429:
+                body_text = resp.text
+                last_err = f'HTTP 429: {body_text[:600]}'
+                if 'PerDay' in body_text:
+                    raise RuntimeError(f'Gemini TTS daily quota exceeded: {body_text[:600]}')
+                m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', body_text)
+                sleep_s = max(float(m.group(1)) + 2.0, 15.0) if m else max(backoff, 30.0)
+                print(f'  [429 rate-limit] waiting {sleep_s:.1f}s (attempt {attempt}/{max_retries})', file=sys.stderr)
+            elif resp.status_code in (500, 502, 503, 504):
                 last_err = f'HTTP {resp.status_code}: {resp.text[:200]}'
+            elif resp.status_code == 400 and 'Model tried to generate text' in resp.text:
+                last_err = f'HTTP 400 text-generation bounce (attempt {attempt})'
+                use_fallback = True
             else:
                 raise RuntimeError(f'Gemini TTS error HTTP {resp.status_code}: {resp.text[:300]}')
         except httpx.HTTPError as exc:
             last_err = str(exc)
         if attempt < max_retries:
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 1.8, 20.0)
+            await asyncio.sleep(sleep_s)
+            backoff = min(backoff * 1.8, 30.0)
     raise RuntimeError(f'Gemini TTS failed after {max_retries} attempts: {last_err}')
 
 
-def _gap_seconds(prev_speaker: str | None, cur_speaker: str, cur_text: str) -> float:
+def load_checkpoint_actions(workspace_dir: Path, session_id: str) -> dict[str, tuple[str, tuple[str, ...]]]:
+    """Load turn_id -> (expected_action, expected_intents) from dialogue_checkpoints.json if matching."""
+    cp_path = workspace_dir / 'dialogue_checkpoints.json'
+    if not cp_path.is_file():
+        return {}
+    try:
+        doc = json.loads(cp_path.read_text(encoding='utf-8'))
+    except (ValueError, OSError):
+        return {}
+    if doc.get('session_id') != session_id:
+        return {}
+    out: dict[str, tuple[str, tuple[str, ...]]] = {}
+    for row in doc.get('checkpoints') or ():
+        tid = str(row.get('turn_id') or '')
+        action = str(row.get('expected_action') or '')
+        intents = tuple(str(i) for i in (row.get('expected_intents') or ()))
+        if tid and action:
+            out[tid] = (action, intents)
+    return out
+
+
+def _gap_seconds(
+    prev_speaker: str | None,
+    cur_speaker: str,
+    cur_text: str,
+    *,
+    prev_action: str = '',
+    prev_intents: tuple[str, ...] = (),
+    shift_gap: float = 1.5,
+    continue_gap: float = 0.95,
+) -> float:
     if prev_speaker is None:
         return 0.4
     if is_backchannel(cur_text):
         return 0.18
     if prev_speaker == cur_speaker:
         return 0.45
+    if prev_speaker == 'i' and cur_speaker == 'u':
+        is_pure_greeting = prev_intents == ('greeting',)
+        if prev_action == 'shift' and not is_pure_greeting:
+            return shift_gap
+        if prev_action == 'continue':
+            return continue_gap
     return 0.55
 
 
@@ -183,48 +237,53 @@ async def run_synthesis(
     force: bool,
     only_ids: set[str] | None = None,
     pronunciation_map: dict[str, str] | None = None,
+    shift_gap: float = 1.5,
+    continue_gap: float = 0.95,
+    reassemble_only: bool = False,
 ) -> Path:
     conv = ConversationStore(workspace_dir).load(session_id)
     turns = conv.turns[:limit] if limit else conv.turns
     clips_dir = out_dir / 'clips'
     clips_dir.mkdir(parents=True, exist_ok=True)
     pmap = pronunciation_map or {}
+    cp_actions = load_checkpoint_actions(workspace_dir, session_id)
 
     sem = asyncio.Semaphore(max(1, concurrency))
     total = len(turns)
     done = 0
 
-    async with httpx.AsyncClient() as client:
-        async def _worker(turn):
-            nonlocal done
-            clip_path = clips_dir / f'{turn.id}_{turn.speaker}.wav'
-            should_retake = force or (only_ids is not None and turn.id in only_ids)
-            if clip_path.is_file() and not should_retake:
+    if not reassemble_only:
+        async with httpx.AsyncClient() as client:
+            async def _worker(turn):
+                nonlocal done
+                clip_path = clips_dir / f'{turn.id}_{turn.speaker}.wav'
+                should_retake = force or (only_ids is not None and turn.id in only_ids)
+                if clip_path.is_file() and not should_retake:
+                    done += 1
+                    print(f'[{done}/{total}] CACHED {clip_path.name}', file=sys.stderr)
+                    return clip_path
+                if only_ids is not None and turn.id not in only_ids and not clip_path.is_file():
+                    # Missing clip still needs synthesis so full track assembly succeeds.
+                    pass
+                voice = interviewer_voice if turn.speaker == 'i' else applicant_voice
+                tts_text = apply_pronunciation_map(turn.text, pmap)
+                async with sem:
+                    pcm, rate = await synthesize_utterance(
+                        client,
+                        api_key=api_key,
+                        model=model,
+                        speaker=turn.speaker,
+                        text=tts_text,
+                        voice_name=voice,
+                    )
+                _write_wav(clip_path, pcm, rate)
                 done += 1
-                print(f'[{done}/{total}] CACHED {clip_path.name}', file=sys.stderr)
+                dur_s = len(pcm) / (SAMPLE_WIDTH * rate)
+                tag = 'RETAKE' if should_retake else 'OK'
+                print(f'[{done}/{total}] {tag} {clip_path.name} ({dur_s:.2f}s)', file=sys.stderr)
                 return clip_path
-            if only_ids is not None and turn.id not in only_ids and not clip_path.is_file():
-                # Missing clip still needs synthesis so full track assembly succeeds.
-                pass
-            voice = interviewer_voice if turn.speaker == 'i' else applicant_voice
-            tts_text = apply_pronunciation_map(turn.text, pmap)
-            async with sem:
-                pcm, rate = await synthesize_utterance(
-                    client,
-                    api_key=api_key,
-                    model=model,
-                    speaker=turn.speaker,
-                    text=tts_text,
-                    voice_name=voice,
-                )
-            _write_wav(clip_path, pcm, rate)
-            done += 1
-            dur_s = len(pcm) / (SAMPLE_WIDTH * rate)
-            tag = 'RETAKE' if should_retake else 'OK'
-            print(f'[{done}/{total}] {tag} {clip_path.name} ({dur_s:.2f}s)', file=sys.stderr)
-            return clip_path
 
-        await asyncio.gather(*(_worker(t) for t in turns))
+            await asyncio.gather(*(_worker(t) for t in turns))
 
     # Assemble full mixed track + separate speaker tracks + exact timeline metadata.
     mixed_chunks: list[bytes] = []
@@ -234,12 +293,22 @@ async def run_synthesis(
     cursor_frames = 0
     rate = SAMPLE_RATE
     prev_speaker: str | None = None
+    prev_turn_id: str = ''
 
     for turn in turns:
         clip_path = clips_dir / f'{turn.id}_{turn.speaker}.wav'
         pcm, clip_rate = _read_wav_pcm(clip_path)
         rate = clip_rate
-        gap_s = _gap_seconds(prev_speaker, turn.speaker, turn.text)
+        prev_action, prev_intents = cp_actions.get(prev_turn_id, ('', ()))
+        gap_s = _gap_seconds(
+            prev_speaker,
+            turn.speaker,
+            turn.text,
+            prev_action=prev_action,
+            prev_intents=prev_intents,
+            shift_gap=shift_gap,
+            continue_gap=continue_gap,
+        )
         gap_pcm = _silence_pcm(gap_s, rate)
         mixed_chunks.append(gap_pcm)
         i_chunks.append(gap_pcm)
@@ -263,6 +332,7 @@ async def run_synthesis(
             'speaker': turn.speaker,
             'text': turn.text,
             'backchannel': is_backchannel(turn.text),
+            'gap_before_ms': round(gap_s * 1000),
             'start_ns': start_ns,
             'end_ns': end_ns,
             'duration_ms': round((end_ns - start_ns) / 1_000_000),
@@ -270,6 +340,7 @@ async def run_synthesis(
         })
         cursor_frames += n_frames
         prev_speaker = turn.speaker
+        prev_turn_id = turn.id
 
     tail = _silence_pcm(0.6, rate)
     for buf in (mixed_chunks, i_chunks, u_chunks):
@@ -321,9 +392,15 @@ def main(argv: list[str] | None = None) -> int:
                         help='Re-synthesize only the specified turn IDs (e.g. t0001 t0054) and re-assemble full tracks')
     parser.add_argument('--pronunciation', type=Path,
                         help='Optional pronunciation map JSON (default: <workspace>/tts_pronunciation.json if present)')
+    parser.add_argument('--shift-gap', type=float, default=1.5,
+                        help='Thinking pause (sec) before applicant answers a new-topic shift question (default: 1.5)')
+    parser.add_argument('--continue-gap', type=float, default=0.95,
+                        help='Thinking pause (sec) before applicant answers a follow-up continue question (default: 0.95)')
+    parser.add_argument('--reassemble-only', action='store_true',
+                        help='Skip TTS API calls and re-assemble WAV/timeline from cached clips/')
     args = parser.parse_args(argv)
 
-    api_key = load_google_api_key(repo_root)
+    api_key = '' if args.reassemble_only else load_google_api_key(repo_root)
     out_dir = args.out_dir or (repo_root / 'artifacts' / 'audio' / args.workspace.name / args.session)
     pmap = load_pronunciation_map(args.workspace, args.pronunciation)
     asyncio.run(run_synthesis(
@@ -339,6 +416,9 @@ def main(argv: list[str] | None = None) -> int:
         force=args.force,
         only_ids=set(args.only) if args.only else None,
         pronunciation_map=pmap,
+        shift_gap=args.shift_gap,
+        continue_gap=args.continue_gap,
+        reassemble_only=args.reassemble_only,
     ))
     return 0
 

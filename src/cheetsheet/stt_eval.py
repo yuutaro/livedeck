@@ -1,0 +1,699 @@
+"""Shared STT session evaluation engine (segmentation granularity, CER, proper-noun recall, hallucinations, latency).
+
+Used by both headless CLI (`eval/runners/eval_stt_session.py`) and the developer GUI (`stt_eval_view.py`).
+"""
+
+from __future__ import annotations
+
+from array import array
+import base64
+from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+from statistics import mean
+import subprocess
+import sys
+from time import monotonic_ns
+from typing import Literal
+import unicodedata
+import wave
+
+from pydantic import Field
+
+from .conversations import ConversationStore, SessionInfo, Turn, _SESSION_ID
+from .stt_engine import BYTES_PER_FRAME, FRAME_NS, MAX_CHUNK, SAMPLE_RATE, Segmenter
+from .workspace import Strict
+
+_NUMBER_UNIT_RE = re.compile(
+    r'\d+(?:\.\d+)?(?:\s*(?:%|％|円|万円|億円|人|名|回|件|秒|分|時間|日|週間|か月|ヶ月|カ月|年|年半|歳|割|倍|店舗|社))'
+)
+
+
+def normalize_stt_text(text: str) -> str:
+    """Normalize Japanese text for CER calculation (NFKC, lowercase, strip spaces and punctuation)."""
+    norm = unicodedata.normalize('NFKC', text).casefold()
+    return ''.join(ch for ch in norm if not ch.isspace() and unicodedata.category(ch)[0] != 'P')
+
+
+def edit_distance(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    row = list(range(len(b) + 1))
+    for i, left in enumerate(a, 1):
+        nxt = [i]
+        for j, right in enumerate(b, 1):
+            nxt.append(min(nxt[-1] + 1, row[j] + 1, row[j - 1] + (left != right)))
+        row = nxt
+    return row[-1]
+
+
+def read_wav_as_16k_pcm(path: Path) -> bytes:
+    """Load a mono 16-bit PCM WAV file and resample linearly to 16 kHz if needed."""
+    with wave.open(str(path), 'rb') as wf:
+        channels = wf.getnchannels()
+        width = wf.getsampwidth()
+        rate = wf.getframerate()
+        raw = wf.readframes(wf.getnframes())
+    if channels != 1 or width != BYTES_PER_FRAME:
+        raise ValueError(f'16-bit モノラル WAV が必要です: {path} (ch={channels}, width={width})')
+    if rate == SAMPLE_RATE or not raw:
+        return raw
+    src = array('h')
+    src.frombytes(raw)
+    if sys.byteorder != 'little':
+        src.byteswap()
+    n_src = len(src)
+    n_dst = max(1, int(round(n_src * SAMPLE_RATE / rate)))
+    ratio = rate / SAMPLE_RATE
+    dst = array('h', [0] * n_dst)
+    last_idx = n_src - 1
+    for i in range(n_dst):
+        pos = i * ratio
+        lo = int(pos)
+        if lo >= last_idx:
+            dst[i] = src[last_idx]
+        else:
+            frac = pos - lo
+            dst[i] = int(round(src[lo] * (1.0 - frac) + src[lo + 1] * frac))
+    if sys.byteorder != 'little':
+        dst.byteswap()
+    return dst.tobytes()
+
+
+def load_workspace_glossary(workspace_dir: Path | None) -> tuple[str, ...]:
+    """Extract domain proper nouns/terms from workspace pronunciation map & records for term recall."""
+    if workspace_dir is None or not workspace_dir.is_dir():
+        return ()
+    terms: list[str] = []
+    pmap_path = workspace_dir / 'tts_pronunciation.json'
+    if pmap_path.is_file():
+        try:
+            doc = json.loads(pmap_path.read_text(encoding='utf-8'))
+            replacements = doc.get('replacements') if isinstance(doc, dict) else None
+            if isinstance(replacements, dict):
+                for key in replacements:
+                    val = str(key).strip()
+                    if len(val) >= 2:
+                        terms.append(val)
+        except (ValueError, OSError):
+            pass
+    return tuple(dict.fromkeys(terms))
+
+
+def extract_key_terms(reference: str, glossary: Sequence[str] = ()) -> list[str]:
+    """Identify key proper nouns and concrete numbers present in a reference utterance."""
+    found: list[str] = []
+    for term in glossary:
+        if term and term in reference and term not in found:
+            found.append(term)
+    for m in _NUMBER_UNIT_RE.finditer(unicodedata.normalize('NFKC', reference)):
+        tok = re.sub(r'\s+', '', m.group(0))
+        if tok and tok not in found:
+            found.append(tok)
+    return found
+
+
+class STTChunk(Strict):
+    chunk_index: int = Field(ge=1)
+    speaker: Literal['i', 'u']
+    start_ns: int = Field(ge=0)
+    end_ns: int = Field(ge=0)
+    duration_ms: int = Field(ge=0)
+    text: str
+    pause: bool = False
+    reason: str = ''
+    decode_ms: int = Field(default=0, ge=0)
+
+
+class STTTurnResult(Strict):
+    turn_index: int = Field(ge=1)
+    turn_id: str
+    speaker: Literal['i', 'u']
+    reference: str
+    start_ns: int = Field(ge=0)
+    end_ns: int = Field(ge=0)
+    duration_ms: int = Field(ge=0)
+    backchannel: bool = False
+    chunks: list[STTChunk] = Field(default_factory=list)
+    hypothesis: str = ''
+    cer: float = Field(default=0.0, ge=0.0)
+    edit_distance: int = Field(default=0, ge=0)
+    reference_chars: int = Field(default=0, ge=0)
+    chunk_count: int = Field(default=0, ge=0)
+    mid_utterance_cut: bool = False
+    cap_cuts: int = Field(default=0, ge=0)
+    pause_triggers: int = Field(default=0, ge=0)
+    end_to_final_ms: int | None = None
+    key_terms: list[str] = Field(default_factory=list)
+    missed_terms: list[str] = Field(default_factory=list)
+
+    @property
+    def has_issue(self) -> bool:
+        return (
+            self.chunk_count == 0
+            or self.mid_utterance_cut
+            or self.cap_cuts > 0
+            or bool(self.missed_terms)
+            or self.cer >= 0.20
+        )
+
+
+class STTHallucination(Strict):
+    chunk_index: int = Field(ge=1)
+    speaker: Literal['i', 'u']
+    start_ns: int = Field(ge=0)
+    end_ns: int = Field(ge=0)
+    text: str
+    reason: str = ''
+
+
+class STTEvalSummary(Strict):
+    total_turns: int = 0
+    total_final_chunks: int = 0
+    fragmentation_ratio: float = 0.0
+    mid_utterance_cut_count: int = 0
+    mid_utterance_cut_rate: float = 0.0
+    cap_cut_count: int = 0
+    pause_trigger_count: int = 0
+    missed_turn_count: int = 0
+    cer: float = 0.0
+    interviewer_cer: float = 0.0
+    applicant_cer: float = 0.0
+    key_term_total: int = 0
+    key_term_hits: int = 0
+    term_recall: float | None = None
+    hallucination_count: int = 0
+    end_to_final_p50_ms: int | None = None
+    end_to_final_p95_ms: int | None = None
+    decode_p50_ms: int | None = None
+    decode_p95_ms: int | None = None
+
+
+class STTEvalReport(Strict):
+    version: Literal[1] = 1
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    workspace_name: str = ''
+    session_id: str = ''
+    backend: str = 'kotoba'
+    device: str = 'auto'
+    model: str = ''
+    vad: str = 'auto'
+    silence_ms: int = 550
+    interviewer_silence_ms: int = 900
+    cap_sec: float = 12.0
+    initial_prompt: str = ''
+    summary: STTEvalSummary
+    turns: list[STTTurnResult] = Field(default_factory=list)
+    hallucinations: list[STTHallucination] = Field(default_factory=list)
+    raw_chunks: list[STTChunk] = Field(default_factory=list)
+
+
+def _percentile_int(values: Sequence[int], pct: float) -> int | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, int(round((len(ordered) - 1) * pct))))
+    return int(ordered[idx])
+
+
+def score_stt_events(
+    timeline: dict,
+    chunks: Sequence[STTChunk],
+    *,
+    glossary: Sequence[str] = (),
+    backend: str = 'kotoba',
+    device: str = 'auto',
+    model: str = '',
+    vad: str = 'auto',
+    silence_ms: int = 550,
+    interviewer_silence_ms: int = 900,
+    cap_sec: float = 12.0,
+    initial_prompt: str = '',
+) -> STTEvalReport:
+    """Align emitted STT final chunks against ground-truth timeline turns and compute all metrics."""
+    raw_turns = timeline.get('turns') or []
+    margin_ns = 350_000_000  # 350 ms tolerance for VAD preroll / trailing silence
+
+    buckets: list[list[STTChunk]] = [[] for _ in raw_turns]
+    hallucinations: list[STTHallucination] = []
+    valid_chunks = [c for c in chunks if c.text.strip()]
+
+    for chunk in valid_chunks:
+        best_idx = -1
+        best_overlap = 0
+        for idx, t in enumerate(raw_turns):
+            if t.get('speaker') != chunk.speaker:
+                continue
+            t_start = int(t['start_ns']) - margin_ns
+            t_end = int(t['end_ns']) + margin_ns
+            overlap = min(chunk.end_ns, t_end) - max(chunk.start_ns, t_start)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_idx = idx
+        if best_idx >= 0:
+            buckets[best_idx].append(chunk)
+        else:
+            hallucinations.append(STTHallucination(
+                chunk_index=chunk.chunk_index,
+                speaker=chunk.speaker,
+                start_ns=chunk.start_ns,
+                end_ns=chunk.end_ns,
+                text=chunk.text,
+                reason=chunk.reason,
+            ))
+
+    turn_results: list[STTTurnResult] = []
+    total_err = total_ref = 0
+    i_err = i_ref = 0
+    u_err = u_ref = 0
+    key_total = key_hits = 0
+    end_to_final_values: list[int] = []
+
+    for idx, t in enumerate(raw_turns, 1):
+        speaker = t['speaker']
+        ref_text = str(t['text'])
+        start_ns = int(t['start_ns'])
+        end_ns = int(t['end_ns'])
+        dur_ms = int(t.get('duration_ms', round((end_ns - start_ns) / 1_000_000)))
+        matched = sorted(buckets[idx - 1], key=lambda c: (c.start_ns, c.end_ns))
+        hyp_text = ''.join(c.text.strip() for c in matched)
+
+        norm_ref = normalize_stt_text(ref_text)
+        norm_hyp = normalize_stt_text(hyp_text)
+        dist = edit_distance(norm_ref, norm_hyp)
+        ref_len = len(norm_ref)
+        cer = (dist / ref_len) if ref_len > 0 else (0.0 if not norm_hyp else 1.0)
+
+        total_err += dist
+        total_ref += ref_len
+        if speaker == 'i':
+            i_err += dist
+            i_ref += ref_len
+        else:
+            u_err += dist
+            u_ref += ref_len
+
+        key_terms = extract_key_terms(ref_text, glossary)
+        missed_terms = [term for term in key_terms if normalize_stt_text(term) not in norm_hyp]
+        key_total += len(key_terms)
+        key_hits += len(key_terms) - len(missed_terms)
+
+        cap_cuts = sum(1 for c in matched if c.reason == 'cap')
+        pause_triggers = sum(1 for c in matched if c.pause)
+        end_to_final_ms: int | None = None
+        if matched:
+            last = matched[-1]
+            # End-to-final includes audio trailing wait after turn end plus decode time.
+            trail_ms = max(0, (last.end_ns - end_ns) // 1_000_000)
+            end_to_final_ms = int(trail_ms + last.decode_ms)
+            end_to_final_values.append(end_to_final_ms)
+
+        turn_results.append(STTTurnResult(
+            turn_index=idx,
+            turn_id=str(t['id']),
+            speaker=speaker,
+            reference=ref_text,
+            start_ns=start_ns,
+            end_ns=end_ns,
+            duration_ms=dur_ms,
+            backchannel=bool(t.get('backchannel', False)),
+            chunks=matched,
+            hypothesis=hyp_text,
+            cer=round(cer, 4),
+            edit_distance=dist,
+            reference_chars=ref_len,
+            chunk_count=len(matched),
+            mid_utterance_cut=len(matched) >= 2,
+            cap_cuts=cap_cuts,
+            pause_triggers=pause_triggers,
+            end_to_final_ms=end_to_final_ms,
+            key_terms=key_terms,
+            missed_terms=missed_terms,
+        ))
+
+    non_empty_turns = [r for r in turn_results if r.chunk_count > 0]
+    frag = (mean(r.chunk_count for r in non_empty_turns) if non_empty_turns else 0.0)
+    mid_cut_count = sum(1 for r in turn_results if r.mid_utterance_cut)
+    decode_times = [c.decode_ms for c in valid_chunks if c.decode_ms > 0]
+
+    summary = STTEvalSummary(
+        total_turns=len(turn_results),
+        total_final_chunks=len(valid_chunks),
+        fragmentation_ratio=round(frag, 3),
+        mid_utterance_cut_count=mid_cut_count,
+        mid_utterance_cut_rate=round(mid_cut_count / len(turn_results), 4) if turn_results else 0.0,
+        cap_cut_count=sum(1 for c in valid_chunks if c.reason == 'cap'),
+        pause_trigger_count=sum(1 for c in valid_chunks if c.speaker == 'i' and c.pause),
+        missed_turn_count=sum(1 for r in turn_results if r.chunk_count == 0),
+        cer=round(total_err / total_ref, 4) if total_ref else 0.0,
+        interviewer_cer=round(i_err / i_ref, 4) if i_ref else 0.0,
+        applicant_cer=round(u_err / u_ref, 4) if u_ref else 0.0,
+        key_term_total=key_total,
+        key_term_hits=key_hits,
+        term_recall=round(key_hits / key_total, 4) if key_total else None,
+        hallucination_count=len(hallucinations),
+        end_to_final_p50_ms=_percentile_int(end_to_final_values, 0.50),
+        end_to_final_p95_ms=_percentile_int(end_to_final_values, 0.95),
+        decode_p50_ms=_percentile_int(decode_times, 0.50),
+        decode_p95_ms=_percentile_int(decode_times, 0.95),
+    )
+    return STTEvalReport(
+        workspace_name=str(timeline.get('workspace') or ''),
+        session_id=str(timeline.get('session_id') or ''),
+        backend=backend,
+        device=device,
+        model=model,
+        vad=vad,
+        silence_ms=silence_ms,
+        interviewer_silence_ms=interviewer_silence_ms,
+        cap_sec=cap_sec,
+        initial_prompt=initial_prompt,
+        summary=summary,
+        turns=turn_results,
+        hallucinations=hallucinations,
+        raw_chunks=valid_chunks,
+    )
+
+
+def _resolve_worker_python(repo_root: Path, python_exe: Path | None) -> Path:
+    if python_exe is not None:
+        return python_exe
+    stt_py = repo_root / '.venv-stt' / 'bin' / 'python'
+    if stt_py.is_file():
+        return stt_py
+    return Path(sys.executable)
+
+
+def run_stt_session_eval(
+    audio_dir: Path,
+    *,
+    repo_root: Path | None = None,
+    workspace_dir: Path | None = None,
+    backend: str = 'kotoba',
+    device: str = 'auto',
+    model_dir: Path | None = None,
+    model: str = '',
+    base_url: str = '',
+    api_key: str = '',
+    vad: str = 'auto',
+    silence_ms: int = 550,
+    interviewer_silence_ms: int = 900,
+    cap_sec: float = 12.0,
+    initial_prompt: str = '',
+    python_exe: Path | None = None,
+    decoder: Callable[[bytes], str] | None = None,
+    on_progress: Callable[[int, int, str], None] | None = None,
+) -> STTEvalReport:
+    """Run an STT backend over a 2-ch synthesized interview audio directory and return STTEvalReport."""
+    root = repo_root or Path(__file__).resolve().parents[2]
+    timeline_path = audio_dir / 'timeline.json'
+    i_wav = audio_dir / 'interviewer.wav'
+    u_wav = audio_dir / 'applicant.wav'
+    for required in (timeline_path, i_wav, u_wav):
+        if not required.is_file():
+            raise FileNotFoundError(f'必要な音声評価ファイルが見つかりません: {required}')
+
+    timeline = json.loads(timeline_path.read_text(encoding='utf-8'))
+    if workspace_dir is None and timeline.get('workspace'):
+        candidate = root / 'examples' / 'workspaces' / str(timeline['workspace'])
+        if candidate.is_dir():
+            workspace_dir = candidate
+    glossary = load_workspace_glossary(workspace_dir)
+
+    i_pcm = read_wav_as_16k_pcm(i_wav)
+    u_pcm = read_wav_as_16k_pcm(u_wav)
+    total_frames = max(len(i_pcm), len(u_pcm)) // BYTES_PER_FRAME
+    if len(i_pcm) < total_frames * BYTES_PER_FRAME:
+        i_pcm = i_pcm + b'\x00' * (total_frames * BYTES_PER_FRAME - len(i_pcm))
+    if len(u_pcm) < total_frames * BYTES_PER_FRAME:
+        u_pcm = u_pcm + b'\x00' * (total_frames * BYTES_PER_FRAME - len(u_pcm))
+
+    silence_frames = max(1, int(silence_ms * SAMPLE_RATE / 1000))
+    interviewer_silence_frames = max(1, int(interviewer_silence_ms * SAMPLE_RATE / 1000))
+    cap_frames = max(SAMPLE_RATE, int(cap_sec * SAMPLE_RATE))
+
+    chunks: list[STTChunk] = []
+
+    if decoder is not None:
+        # Direct in-process evaluation (used by tests or lightweight local runners).
+        seq = 0
+        last_decode_ms = 0
+
+        def timed_decode(pcm: bytes) -> str:
+            nonlocal last_decode_ms
+            t0 = monotonic_ns()
+            text = decoder(pcm)
+            last_decode_ms = (monotonic_ns() - t0) // 1_000_000
+            return text
+
+        def emit(event: dict) -> None:
+            nonlocal seq
+            if event.get('type') != 'final':
+                return
+            text = str(event.get('text') or '').strip()
+            if not text:
+                return
+            seq += 1
+            start_ns = int(event['start_frame']) * FRAME_NS
+            end_ns = int(event['end_frame']) * FRAME_NS
+            chunks.append(STTChunk(
+                chunk_index=seq,
+                speaker=event['speaker'],
+                start_ns=start_ns,
+                end_ns=end_ns,
+                duration_ms=max(0, (end_ns - start_ns) // 1_000_000),
+                text=text,
+                pause=bool(event.get('pause', False)),
+                reason=str(event.get('reason') or ''),
+                decode_ms=last_decode_ms,
+            ))
+
+        segmenter = Segmenter(
+            timed_decode,
+            emit,
+            silence_frames=silence_frames,
+            interviewer_silence_frames=interviewer_silence_frames,
+            cap_frames=cap_frames,
+        )
+        for frame in range(0, total_frames, MAX_CHUNK):
+            end = min(total_frames, frame + MAX_CHUNK)
+            segmenter.audio('i', frame, i_pcm[frame * 2:end * 2])
+            segmenter.audio('u', frame, u_pcm[frame * 2:end * 2])
+            if on_progress is not None and (frame == 0 or end == total_frames or (frame // MAX_CHUNK) % 25 == 0):
+                on_progress(end, total_frames, f'{end / SAMPLE_RATE:.1f}s / {total_frames / SAMPLE_RATE:.1f}s')
+        segmenter.flush(total_frames, 1)
+    else:
+        py = _resolve_worker_python(root, python_exe)
+        resolved_model_dir = model_dir or (root / 'models' / 'kotoba-whisper-v2.0')
+        cmd = [
+            str(py), '-m', 'cheetsheet.stt_worker',
+            '--backend', backend,
+            '--device', device,
+            '--vad', vad,
+            '--silence-ms', str(silence_ms),
+            '--interviewer-silence-ms', str(interviewer_silence_ms),
+            '--cap-sec', str(cap_sec),
+        ]
+        if backend == 'kotoba':
+            cmd.extend(['--model-dir', str(resolved_model_dir)])
+        if model:
+            cmd.extend(['--model', model])
+        if base_url:
+            cmd.extend(['--base-url', base_url])
+        if api_key:
+            cmd.extend(['--api-key', api_key])
+        if initial_prompt:
+            cmd.extend(['--initial-prompt', initial_prompt])
+
+        env = {**os.environ, 'PYTHONPATH': str(root / 'src')}
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding='utf-8',
+            env=env,
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+        try:
+            ready_line = proc.stdout.readline()
+            if not ready_line:
+                err_out = proc.stderr.read() if proc.stderr else ''
+                raise RuntimeError(f'STT ワーカーが起動できませんでした: {err_out.strip()}')
+            ready_evt = json.loads(ready_line)
+            if ready_evt.get('type') == 'error':
+                raise RuntimeError(str(ready_evt.get('message') or 'STT 起動エラー'))
+            if ready_evt.get('type') != 'ready':
+                raise RuntimeError(f'想定外の STT イベント: {ready_evt}')
+
+            for frame in range(0, total_frames, MAX_CHUNK):
+                end = min(total_frames, frame + MAX_CHUNK)
+                for spk, buf in (('i', i_pcm), ('u', u_pcm)):
+                    pkt = {
+                        'type': 'audio',
+                        'speaker': spk,
+                        'start_frame': frame,
+                        'pcm': base64.b64encode(buf[frame * 2:end * 2]).decode('ascii'),
+                    }
+                    proc.stdin.write(json.dumps(pkt, separators=(',', ':')) + '\n')
+                if on_progress is not None and (frame == 0 or end == total_frames or (frame // MAX_CHUNK) % 50 == 0):
+                    on_progress(end, total_frames, f'送信 {end / SAMPLE_RATE:.1f}s / {total_frames / SAMPLE_RATE:.1f}s')
+            proc.stdin.write(json.dumps({'type': 'flush', 'end_frame': total_frames, 'request_id': 1}) + '\n')
+            proc.stdin.write(json.dumps({'type': 'shutdown'}) + '\n')
+            proc.stdin.flush()
+            proc.stdin.close()
+
+            seq = 0
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                evt = json.loads(line)
+                if evt.get('type') == 'error':
+                    raise RuntimeError(str(evt.get('message') or 'STT 実行エラー'))
+                if evt.get('type') == 'final':
+                    text = str(evt.get('text') or '').strip()
+                    if not text:
+                        continue
+                    seq += 1
+                    start_ns = int(evt['start_frame']) * FRAME_NS
+                    end_ns = int(evt['end_frame']) * FRAME_NS
+                    chunks.append(STTChunk(
+                        chunk_index=seq,
+                        speaker=evt['speaker'],
+                        start_ns=start_ns,
+                        end_ns=end_ns,
+                        duration_ms=max(0, (end_ns - start_ns) // 1_000_000),
+                        text=text,
+                        pause=bool(evt.get('pause', False)),
+                        reason=str(evt.get('reason') or ''),
+                    ))
+            proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    model_label = model or (str(model_dir.name) if model_dir else ('kotoba-whisper-v2.0' if backend == 'kotoba' else ''))
+    return score_stt_events(
+        timeline,
+        chunks,
+        glossary=glossary,
+        backend=backend,
+        device=device,
+        model=model_label,
+        vad=vad,
+        silence_ms=silence_ms,
+        interviewer_silence_ms=interviewer_silence_ms,
+        cap_sec=cap_sec,
+        initial_prompt=initial_prompt,
+    )
+
+
+def save_stt_report(report: STTEvalReport, path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + '.tmp')
+    tmp.write_text(report.model_dump_json(indent=2) + '\n', encoding='utf-8')
+    tmp.replace(path)
+    return path
+
+
+def load_stt_report(path: Path) -> STTEvalReport:
+    return STTEvalReport.model_validate_json(path.read_bytes())
+
+
+def export_stt_conversation(
+    report: STTEvalReport,
+    workspace_dir: Path,
+    *,
+    name_suffix: str = ' (STT出力)',
+) -> str:
+    """Export STT final chunks as a ConversationStore live_stt session for downstream analyzer/replay evaluation."""
+    store = ConversationStore(workspace_dir)
+    base_id = report.session_id or 'session'
+    turns = [
+        Turn(
+            id=f't{idx:04d}',
+            speaker=c.speaker,
+            start_ns=c.start_ns,
+            end_ns=c.end_ns,
+            text=c.text,
+        )
+        for idx, c in enumerate(sorted(report.raw_chunks, key=lambda x: (x.start_ns, x.end_ns)), 1)
+    ]
+    info = SessionInfo(
+        name=f'{base_id}{name_suffix} [{report.backend}/{report.device}]',
+        kind='practice',
+        started_at=datetime.now(timezone.utc),
+        variant='live_stt',
+        base_session_id=base_id if _SESSION_ID.fullmatch(base_id) else None,
+    )
+    saved = store.create(info, turns)
+    return saved.id
+
+
+def compare_stt_reports(baseline: STTEvalReport, current: STTEvalReport) -> dict[str, tuple[float | None, float | None, float | None]]:
+    b, c = baseline.summary, current.summary
+
+    def _pair(bv: float | None, cv: float | None):
+        return (bv, cv, None if bv is None or cv is None else cv - bv)
+
+    return {
+        'cer': _pair(b.cer, c.cer),
+        'term_recall': _pair(b.term_recall, c.term_recall),
+        'fragmentation_ratio': _pair(b.fragmentation_ratio, c.fragmentation_ratio),
+        'mid_utterance_cut_rate': _pair(b.mid_utterance_cut_rate, c.mid_utterance_cut_rate),
+        'pause_trigger_count': _pair(float(b.pause_trigger_count), float(c.pause_trigger_count)),
+        'hallucination_count': _pair(float(b.hallucination_count), float(c.hallucination_count)),
+    }
+
+
+def format_stt_markdown(report: STTEvalReport) -> str:
+    s = report.summary
+    term_str = '—' if s.term_recall is None else f'{s.term_recall:.1%} ({s.key_term_hits}/{s.key_term_total})'
+    lat_str = (f'{s.end_to_final_p50_ms} ms / {s.end_to_final_p95_ms} ms'
+               if s.end_to_final_p50_ms is not None else '—')
+    lines = [
+        f'# STT Eval Report (`{report.session_id}`)',
+        '',
+        f'- Backend: `{report.backend}` · Device: `{report.device}` · Model: `{report.model or "default"}` · VAD: `{report.vad}`',
+        f'- Segmenter: interviewer silence `{report.interviewer_silence_ms} ms`, applicant silence `{report.silence_ms} ms`, cap `{report.cap_sec:g} s`',
+        '',
+        '## Summary',
+        '',
+        '| Metric | Value |',
+        '| --- | --- |',
+        f'| Overall CER (Interviewer / Applicant) | {s.cer:.1%} ({s.interviewer_cer:.1%} / {s.applicant_cer:.1%}) |',
+        f'| Key Term / Proper Noun Recall | {term_str} |',
+        f'| Final Chunks / Reference Turns | {s.total_final_chunks} / {s.total_turns} |',
+        f'| Fragmentation Ratio (chunks/turn) | {s.fragmentation_ratio:.2f} |',
+        f'| Mid-Utterance Cut Rate | {s.mid_utterance_cut_rate:.1%} ({s.mid_utterance_cut_count}/{s.total_turns}) |',
+        f'| Forced Cap Cuts / Pause Triggers | {s.cap_cut_count} / {s.pause_trigger_count} |',
+        f'| Missed Turns / Silence Hallucinations | {s.missed_turn_count} / {s.hallucination_count} |',
+        f'| End-to-Final Latency p50 / p95 | {lat_str} |',
+    ]
+    issues = [t for t in report.turns if t.has_issue]
+    if issues:
+        lines.extend(['', f'## Turns with Issues ({len(issues)})', ''])
+        for t in issues[:25]:
+            flags = []
+            if t.chunk_count == 0:
+                flags.append('MISSED')
+            if t.mid_utterance_cut:
+                flags.append(f'{t.chunk_count}分割')
+            if t.cap_cuts:
+                flags.append(f'CAP×{t.cap_cuts}')
+            if t.missed_terms:
+                flags.append('語脱落:' + ','.join(t.missed_terms))
+            if t.cer >= 0.20:
+                flags.append(f'CER={t.cer:.0%}')
+            lines.append(f'- `{t.turn_id}` ({t.speaker}) [{" / ".join(flags)}]: `{t.reference[:36]}` -> `{t.hypothesis[:36]}`')
+    return '\n'.join(lines) + '\n'

@@ -31,6 +31,7 @@ from .responders import DEFAULT_RESPONDER
 from .session import AnswerGeneration, DialogueAnswerGeneration
 from .llm import LLMConfig
 from .search import DocumentIndex
+from .stt_eval_view import STTEvalPage
 from .transcript_layout import Fragment
 from .transcript_topics import load_session_topic_map, topic_map_from_dialogue_state
 from .transcript_view import TimelineLegend, TranscriptView
@@ -1046,6 +1047,10 @@ class MainWindow(QMainWindow):
         self.replay.controls.insertWidget(1, self.replay_open)
         layout.addWidget(self.replay, 1)
         self.replay.busy_changed.connect(self._buttons)
+        self.stt_eval_page = STTEvalPage(self.settings.llm_config,
+                                         repo_root=Path(__file__).resolve().parents[2])
+        self.stt_eval_page.busy_changed.connect(self._buttons)
+        self.tabs.addTab(self.stt_eval_page, 'STT 評価')
         self.dialogue_eval_page = DialogueEvalPage(self.settings.llm_config,
                                                    repo_root=Path(__file__).resolve().parents[2])
         self.dialogue_eval_page.busy_changed.connect(self._buttons)
@@ -1107,12 +1112,14 @@ class MainWindow(QMainWindow):
             except (ValueError, OSError) as exc:
                 self.replay.status.setText(str(exc))
         choices.setCurrentIndex(max(0, choices.findData(selected)))
+        self.stt_eval_page.set_workspace(workspace)
         self.dialogue_eval_page.set_workspace(workspace)
         self._buttons()
 
     def _developer_mode(self, enabled):
-        if not enabled and self.tabs.currentWidget() in (self.dialogue_eval_page, self.review, self.eval_page):
+        if not enabled and self.tabs.currentWidget() in (self.stt_eval_page, self.dialogue_eval_page, self.review, self.eval_page):
             self.tabs.setCurrentWidget(self.settings)
+        self.tabs.setTabVisible(self.tabs.indexOf(self.stt_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.dialogue_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.eval_page), enabled)
@@ -1141,6 +1148,7 @@ class MainWindow(QMainWindow):
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
         workspace_available = (not self.session.capture.running and self.replay.job is None
+                               and self.stt_eval_page.worker is None
                                and self.dialogue_eval_page.worker is None)
         self.workspace_page.setEnabled(workspace_available)
         for button in self.workspace_buttons:
@@ -1199,6 +1207,7 @@ class MainWindow(QMainWindow):
             self.replay.queue.clear()
             self.replay.job.cancel()
             self.replay.job.wait()
+        self.stt_eval_page.stop_worker()
         self.dialogue_eval_page.stop_worker()
         self.eval_page.stop_worker()
         self.session.close()

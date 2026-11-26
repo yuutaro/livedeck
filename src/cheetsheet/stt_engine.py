@@ -86,13 +86,17 @@ class Segmenter:
             track.decoded_at = count
         return track.decoded_text
 
-    def _result(self, speaker: str, track: _Track, count: int, *, final: bool, pause: bool = False) -> None:
+    def _result(self, speaker: str, track: _Track, count: int, *, final: bool, pause: bool = False,
+                reason: str = "") -> None:
         text = self._recognize(track, count)
         end = track.start + count
         if final:
             track.last_final = end
-        self.emit({"type": "final" if final else "interim", "speaker": speaker,
-                   "start_frame": track.start, "end_frame": end, "text": text, "pause": pause})
+        event: Event = {"type": "final" if final else "interim", "speaker": speaker,
+                        "start_frame": track.start, "end_frame": end, "text": text, "pause": pause}
+        if reason:
+            event["reason"] = reason
+        self.emit(event)
 
     def audio(self, speaker: str, start: int, pcm: bytes) -> None:
         if speaker not in self.tracks or len(pcm) % BYTES_PER_FRAME:
@@ -106,7 +110,7 @@ class Segmenter:
         if start != track.expected:
             self._drain_vad(speaker, track, track.expected, partial=True)
             if track.audio:
-                self._result(speaker, track, track.frames, final=True)
+                self._result(speaker, track, track.frames, final=True, reason="gap")
                 track.reset_segment()
             track.preroll.clear()
             if self.vad is not None and (reset := getattr(self.vad, 'reset', None)) is not None:
@@ -152,10 +156,11 @@ class Segmenter:
         silence_limit = self.interviewer_silence_frames if speaker == "i" else self.silence_frames
         paused = track.silence >= silence_limit
         if paused or track.frames >= self.cap_frames:
-            self._result(speaker, track, track.frames, final=True, pause=paused)
+            self._result(speaker, track, track.frames, final=True, pause=paused,
+                         reason="pause" if paused else "cap")
             track.reset_segment()
         elif track.frames - track.decoded_at >= self.interim_frames:
-            self._result(speaker, track, track.frames, final=False)
+            self._result(speaker, track, track.frames, final=False, reason="interim")
 
     def flush(self, cutoff: int, request_id: int) -> None:
         if cutoff < self.flushed_through or any(t.last_final > cutoff for t in self.tracks.values()):
@@ -165,7 +170,7 @@ class Segmenter:
             track.preroll.clear()
             if track.audio and track.start < cutoff:
                 count = min(track.frames, cutoff - track.start)
-                self._result(speaker, track, count, final=True)
+                self._result(speaker, track, count, final=True, reason="flush")
                 remainder = track.audio[count * BYTES_PER_FRAME:]
                 remainder_voiced = [(max(0, start - count), end - count)
                                     for start, end in track.voiced_ranges if end > count]

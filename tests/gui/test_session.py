@@ -87,11 +87,12 @@ def test_main_navigation_shares_workspace_and_keeps_reports_read_only(session, t
     try:
         tabs = window.tabs
         review = tabs.indexOf(window.review)
+        stt_eval = tabs.indexOf(window.stt_eval_page)
         dialogue_eval = tabs.indexOf(window.dialogue_eval_page)
         assert [tabs.tabText(i) for i in range(tabs.count())] == [
-            '面接', 'ワークスペース', 'アナライザ評価', '会話リプレイ', '評価ベンチマーク', '設定',
+            '面接', 'ワークスペース', 'STT 評価', 'アナライザ評価', '会話リプレイ', '評価ベンチマーク', '設定',
         ]
-        assert not tabs.isTabVisible(review) and not tabs.isTabVisible(dialogue_eval)
+        assert not tabs.isTabVisible(review) and not tabs.isTabVisible(stt_eval) and not tabs.isTabVisible(dialogue_eval)
         assert tabs.isTabVisible(tabs.indexOf(window.workspace_page))
         assert all('資料準備済み' in widget.text() for widget in window.workspace_labels)
         window.workspace_buttons[0].click()
