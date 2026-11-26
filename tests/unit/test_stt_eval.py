@@ -167,6 +167,7 @@ def test_run_stt_session_eval_inprocess_and_export_session(tmp_path):
 def test_stt_worker_parser_supports_cpu_and_pluggable_backends():
     args = build_parser().parse_args([
         '--backend', 'faster_whisper',
+        '--segmenter', 'soft_pause_v1',
         '--device', 'cpu',
         '--model', 'small',
         '--vad', 'rms',
@@ -174,8 +175,55 @@ def test_stt_worker_parser_supports_cpu_and_pluggable_backends():
         '--cap-sec', '18',
     ])
     assert args.backend == 'faster_whisper'
+    assert args.segmenter == 'soft_pause_v1'
     assert args.device == 'cpu'
     assert args.model == 'small'
     assert args.vad == 'rms'
     assert args.interviewer_silence_ms == 1200
     assert args.cap_sec == 18.0
+
+
+def test_pluggable_stt_segmenters_and_asr_registries():
+    from cheetsheet.stt import (
+        SegmenterConfig,
+        build_segmenter,
+        list_asr_backends,
+        list_segmenters,
+    )
+
+    seg_ids = {spec.id for spec in list_segmenters()}
+    assert {'fixed_cap_v1', 'soft_pause_v1', 'overlap_cap_v1'} <= seg_ids
+    asr_ids = {spec.id for spec in list_asr_backends()}
+    assert {'kotoba', 'faster_whisper', 'openai_api'} <= asr_ids
+
+    # Verify soft_pause_v1 splits on resumed speech after a breath pause past soft_cap_frames
+    # AND still preserves final pause=True at the end of the utterance.
+    events = []
+    cfg = SegmenterConfig(
+        silence_frames=14_400,
+        interviewer_silence_frames=14_400,  # 900 ms
+        interim_frames=0,
+        cap_frames=24 * SAMPLE_RATE,
+        soft_cap_frames=2 * SAMPLE_RATE,    # 2.0 s
+        soft_pause_frames=4_800,            # 300 ms
+    )
+    seg = build_segmenter('soft_pause_v1', lambda _b: 'テスト発話', events.append, cfg)
+    voiced = struct.pack('<h', 2000) * 3200  # 200 ms chunks
+    silent = struct.pack('<h', 0) * 3200
+    frame = 0
+    for _ in range(11):  # 2.2s voiced (> soft_cap 2.0s)
+        seg.audio('i', frame, voiced)
+        frame += 3200
+    for _ in range(2):   # 0.4s breath pause (>= 0.3s soft_pause, < 0.9s final pause)
+        seg.audio('i', frame, silent)
+        frame += 3200
+    for _ in range(3):   # 0.6s resumed speech -> triggers soft_pause split on previous clause
+        seg.audio('i', frame, voiced)
+        frame += 3200
+    for _ in range(5):   # 1.0s final silence -> triggers pause=True
+        seg.audio('i', frame, silent)
+        frame += 3200
+    finals = [e for e in events if e['type'] == 'final']
+    assert len(finals) == 2
+    assert finals[0]['reason'] == 'soft_pause' and finals[0]['pause'] is False
+    assert finals[1]['reason'] == 'pause' and finals[1]['pause'] is True

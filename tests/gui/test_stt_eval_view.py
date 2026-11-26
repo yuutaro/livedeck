@@ -52,6 +52,9 @@ def test_stt_eval_page_renders_chunks_filters_and_baseline_diff(qt_app):
     page.load_report(report)
 
     assert page.turn_list.count() == 2
+    assert page.conversation_view.bubble_count() == 3
+    assert page.segmenter_combo.count() >= 3
+    assert page.backend_combo.count() >= 3
     assert '分割倍率' in page.summary_bar.text()
     assert 'CAP×1' in page.turn_list.item(0).text()
     assert '2分割' in page.turn_list.item(0).text()

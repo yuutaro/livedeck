@@ -25,7 +25,8 @@ import wave
 from pydantic import Field
 
 from .conversations import ConversationStore, SessionInfo, Turn, _SESSION_ID
-from .stt_engine import BYTES_PER_FRAME, FRAME_NS, MAX_CHUNK, SAMPLE_RATE, Segmenter
+from .stt import DEFAULT_ASR_BACKEND, DEFAULT_SEGMENTER, SegmenterConfig, build_segmenter
+from .stt_engine import BYTES_PER_FRAME, FRAME_NS, MAX_CHUNK, SAMPLE_RATE
 from .workspace import Strict
 
 _NUMBER_UNIT_RE = re.compile(
@@ -202,7 +203,8 @@ class STTEvalReport(Strict):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     workspace_name: str = ''
     session_id: str = ''
-    backend: str = 'kotoba'
+    backend: str = DEFAULT_ASR_BACKEND
+    segmenter: str = DEFAULT_SEGMENTER
     device: str = 'auto'
     model: str = ''
     vad: str = 'auto'
@@ -229,7 +231,8 @@ def score_stt_events(
     chunks: Sequence[STTChunk],
     *,
     glossary: Sequence[str] = (),
-    backend: str = 'kotoba',
+    backend: str = DEFAULT_ASR_BACKEND,
+    segmenter: str = DEFAULT_SEGMENTER,
     device: str = 'auto',
     model: str = '',
     vad: str = 'auto',
@@ -369,6 +372,7 @@ def score_stt_events(
         workspace_name=str(timeline.get('workspace') or ''),
         session_id=str(timeline.get('session_id') or ''),
         backend=backend,
+        segmenter=segmenter,
         device=device,
         model=model,
         vad=vad,
@@ -397,7 +401,8 @@ def run_stt_session_eval(
     *,
     repo_root: Path | None = None,
     workspace_dir: Path | None = None,
-    backend: str = 'kotoba',
+    backend: str = DEFAULT_ASR_BACKEND,
+    segmenter: str = DEFAULT_SEGMENTER,
     device: str = 'auto',
     model_dir: Path | None = None,
     model: str = '',
@@ -476,26 +481,26 @@ def run_stt_session_eval(
                 decode_ms=last_decode_ms,
             ))
 
-        segmenter = Segmenter(
-            timed_decode,
-            emit,
+        seg_cfg = SegmenterConfig(
             silence_frames=silence_frames,
             interviewer_silence_frames=interviewer_silence_frames,
             cap_frames=cap_frames,
         )
+        seg = build_segmenter(segmenter, timed_decode, emit, seg_cfg)
         for frame in range(0, total_frames, MAX_CHUNK):
             end = min(total_frames, frame + MAX_CHUNK)
-            segmenter.audio('i', frame, i_pcm[frame * 2:end * 2])
-            segmenter.audio('u', frame, u_pcm[frame * 2:end * 2])
+            seg.audio('i', frame, i_pcm[frame * 2:end * 2])
+            seg.audio('u', frame, u_pcm[frame * 2:end * 2])
             if on_progress is not None and (frame == 0 or end == total_frames or (frame // MAX_CHUNK) % 25 == 0):
                 on_progress(end, total_frames, f'{end / SAMPLE_RATE:.1f}s / {total_frames / SAMPLE_RATE:.1f}s')
-        segmenter.flush(total_frames, 1)
+        seg.flush(total_frames, 1)
     else:
         py = _resolve_worker_python(root, python_exe)
         resolved_model_dir = model_dir or (root / 'models' / 'kotoba-whisper-v2.0')
         cmd = [
             str(py), '-m', 'cheetsheet.stt_worker',
             '--backend', backend,
+            '--segmenter', segmenter,
             '--device', device,
             '--vad', vad,
             '--silence-ms', str(silence_ms),
@@ -611,6 +616,7 @@ def run_stt_session_eval(
         chunks,
         glossary=glossary,
         backend=backend,
+        segmenter=segmenter,
         device=device,
         model=model_label,
         vad=vad,
@@ -687,8 +693,8 @@ def format_stt_markdown(report: STTEvalReport) -> str:
     lines = [
         f'# STT Eval Report (`{report.session_id}`)',
         '',
-        f'- Backend: `{report.backend}` · Device: `{report.device}` · Model: `{report.model or "default"}` · VAD: `{report.vad}`',
-        f'- Segmenter: interviewer silence `{report.interviewer_silence_ms} ms`, applicant silence `{report.silence_ms} ms`, cap `{report.cap_sec:g} s`',
+        f'- Backend: `{report.backend}` · Segmenter: `{report.segmenter}` · Device: `{report.device}` · Model: `{report.model or "default"}` · VAD: `{report.vad}`',
+        f'- Params: interviewer silence `{report.interviewer_silence_ms} ms`, applicant silence `{report.silence_ms} ms`, cap `{report.cap_sec:g} s`',
         '',
         '## Summary',
         '',

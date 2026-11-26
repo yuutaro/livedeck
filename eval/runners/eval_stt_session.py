@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
+from cheetsheet.stt import DEFAULT_ASR_BACKEND, DEFAULT_SEGMENTER, list_asr_backends, list_segmenters
 from cheetsheet.stt_eval import (
     compare_stt_reports,
     export_stt_conversation,
@@ -19,10 +20,13 @@ from cheetsheet.stt_eval import (
 
 def build_parser(repo_root: Path) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--audio-dir', type=Path, required=True,
+    parser.add_argument('--audio-dir', type=Path,
                         help='Directory containing timeline.json, interviewer.wav, and applicant.wav')
     parser.add_argument('--workspace', type=Path, help='Optional workspace directory (for glossary & session export)')
-    parser.add_argument('--backend', choices=('kotoba', 'faster_whisper', 'openai_api'), default='kotoba')
+    parser.add_argument('--backend', default=DEFAULT_ASR_BACKEND, help=f'ASR backend ID (default: {DEFAULT_ASR_BACKEND})')
+    parser.add_argument('--segmenter', default=DEFAULT_SEGMENTER, help=f'Segmenter strategy ID (default: {DEFAULT_SEGMENTER})')
+    parser.add_argument('--list-backends', action='store_true', help='List registered ASR backends and exit')
+    parser.add_argument('--list-segmenters', action='store_true', help='List registered segmenter strategies and exit')
     parser.add_argument('--device', choices=('auto', 'cuda', 'cpu'), default='auto')
     parser.add_argument('--model-dir', type=Path, default=repo_root / 'models' / 'kotoba-whisper-v2.0')
     parser.add_argument('--model', default='', help='Model ID for faster_whisper or openai_api')
@@ -44,12 +48,24 @@ def build_parser(repo_root: Path) -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[2]
-    args = build_parser(repo_root).parse_args(argv)
+    parser = build_parser(repo_root)
+    args = parser.parse_args(argv)
+    if args.list_backends or args.list_segmenters:
+        if args.list_backends:
+            for spec in list_asr_backends():
+                print(f'{spec.id}\t{spec.label} — {spec.description}')
+        if args.list_segmenters:
+            for spec in list_segmenters():
+                print(f'{spec.id}\t{spec.label} — {spec.description}')
+        return 0
+    if args.audio_dir is None:
+        parser.error('--audio-dir is required unless --list-backends / --list-segmenters is passed')
     report = run_stt_session_eval(
         args.audio_dir,
         repo_root=repo_root,
         workspace_dir=args.workspace,
         backend=args.backend,
+        segmenter=args.segmenter,
         device=args.device,
         model_dir=args.model_dir,
         model=args.model,

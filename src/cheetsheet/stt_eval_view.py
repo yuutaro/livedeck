@@ -1,4 +1,4 @@
-"""Developer GUI tab for STT evaluation (segmentation granularity, CER, proper nouns, hallucinations)."""
+"""Developer GUI tab for STT evaluation with speech-bubble conversation view and pluggable Segmenter x ASR controls."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QTabWidget,
@@ -24,7 +26,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .stt import DEFAULT_ASR_BACKEND, DEFAULT_SEGMENTER, list_asr_backends, list_segmenters
 from .stt_eval import (
+    STTChunk,
     STTEvalReport,
     STTHallucination,
     STTTurnResult,
@@ -35,6 +39,185 @@ from .stt_eval import (
     run_stt_session_eval,
     save_stt_report,
 )
+
+
+def _fmt_ts(ns: int) -> str:
+    total_ds = max(0, ns) // 100_000_000  # 0.1s resolution
+    minutes, rem_ds = divmod(total_ds, 600)
+    seconds = rem_ds / 10.0
+    return f'{minutes:02d}:{seconds:04.1f}'
+
+
+class _ChunkBubble(QFrame):
+    clicked = Signal(int)
+
+    def __init__(self, chunk: STTChunk, *, is_hallucination: bool = False, parent=None):
+        super().__init__(parent)
+        self.chunk = chunk
+        self.is_hallucination = is_hallucination
+        self._selected = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 9)
+        layout.setSpacing(4)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
+
+        num_lbl = QLabel(f'#{chunk.chunk_index}')
+        num_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        num_lbl.setStyleSheet('color: #9aa5b5; font-size: 12px; font-weight: bold;')
+
+        spk_text = '面接官' if chunk.speaker == 'i' else '自分'
+        spk_color = '#b4a8ff' if chunk.speaker == 'i' else '#71ddc1'
+        spk_lbl = QLabel(spk_text)
+        spk_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        spk_lbl.setStyleSheet(f'color: {spk_color}; font-size: 12px; font-weight: bold;')
+
+        time_lbl = QLabel(f'{_fmt_ts(chunk.start_ns)} – {_fmt_ts(chunk.end_ns)}')
+        time_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        time_lbl.setStyleSheet('color: #8f9bad; font-size: 12px;')
+
+        header.addWidget(num_lbl)
+        header.addWidget(spk_lbl)
+        header.addWidget(time_lbl)
+        header.addStretch()
+
+        badges: list[tuple[str, str, str]] = []
+        if is_hallucination:
+            badges.append(('幻聴', '#ff627d', '#3a1b24'))
+        if chunk.reason == 'cap':
+            badges.append(('CAP', '#fcb700', '#332914'))
+        elif chunk.reason == 'soft_pause':
+            badges.append(('SOFT', '#7ec8ff', '#16293a'))
+        if chunk.pause:
+            badges.append(('PAUSE', '#9ea6ff', '#242546'))
+        for text, fg, bg in badges:
+            pill = QLabel(text)
+            pill.setTextFormat(Qt.TextFormat.PlainText)
+            pill.setStyleSheet(
+                f'color: {fg}; background: {bg}; border-radius: 4px; '
+                f'padding: 1px 6px; font-size: 11px; font-weight: bold;'
+            )
+            header.addWidget(pill)
+
+        layout.addLayout(header)
+
+        body = QLabel(chunk.text)
+        body.setTextFormat(Qt.TextFormat.PlainText)
+        body.setWordWrap(True)
+        body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.setStyleSheet('color: #f1f3f6; font-size: 14px;')
+        layout.addWidget(body)
+
+        self._apply_style()
+
+    def set_selected(self, selected: bool):
+        if self._selected != selected:
+            self._selected = selected
+            self._apply_style()
+
+    def _apply_style(self):
+        if self.is_hallucination:
+            bg = '#2c1b22'
+            border = '#ff627d'
+        elif self.chunk.speaker == 'i':
+            bg = '#22283a'
+            border = '#8f8dff' if self._selected else '#3c4666'
+        else:
+            bg = '#172c2a'
+            border = '#71ddc1' if self._selected else '#2c5952'
+        width = 2 if self._selected else 1
+        self.setStyleSheet(
+            f'QFrame {{ background: {bg}; border: {width}px solid {border}; border-radius: 10px; }}'
+            f'QLabel {{ background: transparent; border: 0; }}'
+        )
+
+    def mousePressEvent(self, event):
+        self.clicked.emit(self.chunk.chunk_index)
+        super().mousePressEvent(event)
+
+
+class STTConversationView(QScrollArea):
+    """Left/right speech-bubble timeline for raw STT output (no topics/tags/dots; # and start-end timestamps)."""
+    chunk_clicked = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setStyleSheet('QScrollArea { background: #171c24; border: 1px solid #343f50; border-radius: 8px; }')
+        self._container = QWidget()
+        self._container.setStyleSheet('background: #171c24;')
+        self._layout = QVBoxLayout(self._container)
+        self._layout.setContentsMargins(12, 10, 12, 12)
+        self._layout.setSpacing(8)
+        self._layout.addStretch()
+        self.setWidget(self._container)
+        self._bubbles: dict[int, _ChunkBubble] = {}
+        self._selected_indices: set[int] = set()
+
+    def clear_chunks(self):
+        self._bubbles.clear()
+        self._selected_indices.clear()
+        while self._layout.count() > 0:
+            item = self._layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+            elif item.layout() is not None:
+                self._clear_layout(item.layout())
+        self._layout.addStretch()
+
+    @staticmethod
+    def _clear_layout(lay):
+        while lay.count() > 0:
+            child = lay.takeAt(0)
+            if child.widget() is not None:
+                child.widget().deleteLater()
+            elif child.layout() is not None:
+                STTConversationView._clear_layout(child.layout())
+
+    def set_chunks(self, chunks: list[STTChunk], *, hallucination_indices: set[int] | None = None):
+        self.clear_chunks()
+        hal_set = hallucination_indices or set()
+        # Remove trailing stretch before adding rows
+        if self._layout.count() > 0:
+            self._layout.takeAt(self._layout.count() - 1)
+        for chunk in chunks:
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(0)
+            bubble = _ChunkBubble(chunk, is_hallucination=(chunk.chunk_index in hal_set))
+            bubble.clicked.connect(self.chunk_clicked.emit)
+            self._bubbles[chunk.chunk_index] = bubble
+            if chunk.speaker == 'i':
+                row.addWidget(bubble, 4)
+                row.addStretch(1)
+            else:
+                row.addStretch(1)
+                row.addWidget(bubble, 4)
+            self._layout.addLayout(row)
+        self._layout.addStretch()
+
+    def highlight_chunks(self, indices: set[int], *, scroll_to_first: bool = True):
+        for idx in self._selected_indices:
+            if idx in self._bubbles:
+                self._bubbles[idx].set_selected(False)
+        self._selected_indices = set(indices)
+        first_widget = None
+        for idx in sorted(self._selected_indices):
+            bubble = self._bubbles.get(idx)
+            if bubble is not None:
+                bubble.set_selected(True)
+                if first_widget is None:
+                    first_widget = bubble
+        if scroll_to_first and first_widget is not None:
+            self.ensureWidgetVisible(first_widget, 20, 40)
+
+    def bubble_count(self) -> int:
+        return len(self._bubbles)
 
 
 class STTEvalWorker(QThread):
@@ -48,6 +231,7 @@ class STTEvalWorker(QThread):
         *,
         workspace_dir: Path | None,
         backend: str,
+        segmenter: str,
         device: str,
         vad: str,
         silence_ms: int,
@@ -63,6 +247,7 @@ class STTEvalWorker(QThread):
         self.repo_root = repo_root
         self.workspace_dir = workspace_dir
         self.backend = backend
+        self.segmenter = segmenter
         self.device = device
         self.vad = vad
         self.silence_ms = silence_ms
@@ -82,6 +267,7 @@ class STTEvalWorker(QThread):
                 repo_root=self.repo_root,
                 workspace_dir=self.workspace_dir,
                 backend=self.backend,
+                segmenter=self.segmenter,
                 device=self.device,
                 vad=self.vad,
                 silence_ms=self.silence_ms,
@@ -113,12 +299,13 @@ class STTEvalPage(QWidget):
         self._turn_map: dict[str, STTTurnResult] = {}
         self._base_turn_map: dict[str, STTTurnResult] = {}
         self._hallucination_map: dict[str, STTHallucination] = {}
+        self._chunk_to_turn_key: dict[int, tuple[str, str]] = {}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(8)
 
-        # Row 1: audio source & backend controls
+        # Row 1: audio source, interchangeable ASR backend & segmenter strategy
         top = QHBoxLayout()
         top.setSpacing(8)
         self.audio_label = QLabel('音声フォルダ未選択')
@@ -127,10 +314,12 @@ class STTEvalPage(QWidget):
         self.pick_audio_btn.clicked.connect(self._choose_audio_dir)
 
         self.backend_combo = QComboBox()
-        self.backend_combo.setAccessibleName('STT バックエンド')
-        self.backend_combo.addItem('Kotoba-Whisper (ローカル)', 'kotoba')
-        self.backend_combo.addItem('faster-whisper (CPU高速)', 'faster_whisper')
-        self.backend_combo.addItem('OpenAI互換 API (外部サーバ)', 'openai_api')
+        self.backend_combo.setAccessibleName('ASR モデル / バックエンド')
+        self.refresh_backends()
+
+        self.segmenter_combo = QComboBox()
+        self.segmenter_combo.setAccessibleName('STT セグメンタ')
+        self.refresh_segmenters()
 
         self.device_combo = QComboBox()
         self.device_combo.setAccessibleName('STT デバイス')
@@ -160,8 +349,9 @@ class STTEvalPage(QWidget):
 
         for widget in (
             self.audio_label, self.pick_audio_btn,
-            self.backend_combo, self.device_combo, self.vad_combo,
-            QLabel('無音区切り'), self.interviewer_silence_spin,
+            self.backend_combo, self.segmenter_combo,
+            self.device_combo, self.vad_combo,
+            QLabel('無音'), self.interviewer_silence_spin,
             QLabel('上限'), self.cap_sec_spin,
         ):
             top.addWidget(widget)
@@ -215,14 +405,26 @@ class STTEvalPage(QWidget):
         self.summary_bar.hide()
         root.addWidget(self.summary_bar)
 
-        # Main splitter
+        # Main splitter: Left = Ground-truth turns list, Right = Speech-bubble conversation / Turn detail / Markdown
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.turn_list = QListWidget()
         self.turn_list.currentRowChanged.connect(self._show_selected)
         splitter.addWidget(self.turn_list)
 
-        right_tabs = QTabWidget()
-        right_tabs.setStyleSheet('QTabBar::tab { padding: 6px 18px; }')
+        self.right_tabs = QTabWidget()
+        self.right_tabs.setStyleSheet('QTabBar::tab { padding: 6px 18px; }')
+
+        # Tab 1: Left/right speech-bubble conversation timeline (primary view)
+        chat_tab = QWidget()
+        chat_layout = QVBoxLayout(chat_tab)
+        chat_layout.setContentsMargins(0, 6, 0, 0)
+        chat_layout.setSpacing(6)
+        self.conversation_view = STTConversationView()
+        self.conversation_view.chunk_clicked.connect(self._on_bubble_clicked)
+        chat_layout.addWidget(self.conversation_view, 1)
+        self.right_tabs.addTab(chat_tab, '会話ビュー (STT 出力)')
+
+        # Tab 2: Detailed single-turn text & chunk inspection
         detail_tab = QWidget()
         detail_layout = QVBoxLayout(detail_tab)
         detail_layout.setContentsMargins(0, 6, 0, 0)
@@ -260,18 +462,34 @@ class STTEvalPage(QWidget):
         chunks_box, self.chunks_view = _panel('STT 出力チャンク内訳（分割位置・pause 発火・強制切断）')
         detail_layout.addWidget(chunks_box, 1)
 
-        right_tabs.addTab(detail_tab, 'ターン詳細')
+        self.right_tabs.addTab(detail_tab, 'ターン詳細')
 
         self.markdown_view = QPlainTextEdit()
         self.markdown_view.setReadOnly(True)
-        right_tabs.addTab(self.markdown_view, 'レポート (Markdown)')
+        self.right_tabs.addTab(self.markdown_view, 'レポート (Markdown)')
 
-        splitter.addWidget(right_tabs)
+        splitter.addWidget(self.right_tabs)
         splitter.setSizes([380, 760])
         root.addWidget(splitter, 1)
 
         self._discover_default_audio()
         self._update_controls()
+
+    def refresh_backends(self, selected: str | None = None):
+        target = selected or self.backend_combo.currentData() or DEFAULT_ASR_BACKEND
+        self.backend_combo.clear()
+        for spec in list_asr_backends():
+            self.backend_combo.addItem(spec.label, spec.id)
+            self.backend_combo.setItemData(self.backend_combo.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+        self.backend_combo.setCurrentIndex(max(0, self.backend_combo.findData(target)))
+
+    def refresh_segmenters(self, selected: str | None = None):
+        target = selected or self.segmenter_combo.currentData() or DEFAULT_SEGMENTER
+        self.segmenter_combo.clear()
+        for spec in list_segmenters():
+            self.segmenter_combo.addItem(spec.label, spec.id)
+            self.segmenter_combo.setItemData(self.segmenter_combo.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+        self.segmenter_combo.setCurrentIndex(max(0, self.segmenter_combo.findData(target)))
 
     def set_workspace(self, workspace):
         self.workspace = workspace
@@ -315,6 +533,7 @@ class STTEvalPage(QWidget):
         self.stop_button.setEnabled(running)
         self.pick_audio_btn.setEnabled(not running)
         self.backend_combo.setEnabled(not running)
+        self.segmenter_combo.setEnabled(not running)
         self.device_combo.setEnabled(not running)
         self.vad_combo.setEnabled(not running)
         self.interviewer_silence_spin.setEnabled(not running)
@@ -328,7 +547,8 @@ class STTEvalPage(QWidget):
     def start_run(self):
         if self.worker is not None or self.audio_dir is None:
             return
-        backend = self.backend_combo.currentData()
+        backend = self.backend_combo.currentData() or DEFAULT_ASR_BACKEND
+        segmenter = self.segmenter_combo.currentData() or DEFAULT_SEGMENTER
         device = self.device_combo.currentData()
         vad = self.vad_combo.currentData()
         base_url = api_key = model = ''
@@ -347,6 +567,7 @@ class STTEvalPage(QWidget):
             self.repo_root,
             workspace_dir=ws_dir,
             backend=backend,
+            segmenter=segmenter,
             device=device,
             vad=vad,
             silence_ms=550,
@@ -360,7 +581,7 @@ class STTEvalPage(QWidget):
         self.worker.progress.connect(self._on_progress)
         self.worker.completed.connect(self._on_completed)
         self.worker.finished.connect(self._on_finished)
-        self.status.setText(f'STT 評価を実行中 ({backend} / {device})…')
+        self.status.setText(f'STT 評価を実行中 ({backend} × {segmenter} / {device})…')
         self._update_controls()
         self.busy_changed.emit()
         self.worker.start()
@@ -380,7 +601,7 @@ class STTEvalPage(QWidget):
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         out_path = (
             self.repo_root / 'artifacts' / 'eval' / 'stt'
-            / f'{stamp}-{report.session_id}-{report.backend}-{report.device}.json'
+            / f'{stamp}-{report.session_id}-{report.backend}-{report.segmenter}-{report.device}.json'
         )
         try:
             save_stt_report(report, out_path)
@@ -428,6 +649,17 @@ class STTEvalPage(QWidget):
         self.report = report
         self._turn_map = {t.turn_id: t for t in report.turns}
         self._hallucination_map = {f'hallucination-{h.chunk_index}': h for h in report.hallucinations}
+        self._chunk_to_turn_key = {}
+        for t in report.turns:
+            for c in t.chunks:
+                self._chunk_to_turn_key[c.chunk_index] = ('turn', t.turn_id)
+        for h in report.hallucinations:
+            self._chunk_to_turn_key[h.chunk_index] = ('hallucination', f'hallucination-{h.chunk_index}')
+
+        ordered_chunks = sorted(report.raw_chunks, key=lambda c: (c.start_ns, c.chunk_index))
+        hal_indices = {h.chunk_index for h in report.hallucinations}
+        self.conversation_view.set_chunks(ordered_chunks, hallucination_indices=hal_indices)
+
         self._refresh_summary()
         self._refresh_list()
         self.markdown_view.setPlainText(format_stt_markdown(report))
@@ -468,7 +700,7 @@ class STTEvalPage(QWidget):
             return
         s = self.report.summary
         parts = [
-            f'[{self.report.backend}/{self.report.device} · VAD:{self.report.vad}]',
+            f'[{self.report.backend} × {self.report.segmenter} · {self.report.device} · VAD:{self.report.vad}]',
             f'CER {s.cer:.1%} (面接官 {s.interviewer_cer:.1%} / 応募者 {s.applicant_cer:.1%})',
         ]
         if s.term_recall is not None:
@@ -513,7 +745,7 @@ class STTEvalPage(QWidget):
             if t.cer >= 0.20:
                 badges.append(f'CER {t.cer:.0%}')
             tag = f'[{"/".join(badges)}]' if badges else '[OK]'
-            spk = '面接官' if t.speaker == 'i' else '応募者'
+            spk = '面接官' if t.speaker == 'i' else '自分'
             snippet = t.reference.replace('\n', ' ')[:30]
             item = QListWidgetItem(f'{tag} {t.turn_id} ({spk})  {snippet}')
             item.setData(Qt.ItemDataRole.UserRole, ('turn', t.turn_id))
@@ -521,7 +753,7 @@ class STTEvalPage(QWidget):
 
         if mode != 'split':
             for h in self.report.hallucinations:
-                spk = '面接官' if h.speaker == 'i' else '応募者'
+                spk = '面接官' if h.speaker == 'i' else '自分'
                 item = QListWidgetItem(f'[幻聴] #{h.chunk_index} ({spk})  {h.text[:30]}')
                 item.setData(Qt.ItemDataRole.UserRole, ('hallucination', f'hallucination-{h.chunk_index}'))
                 self.turn_list.addItem(item)
@@ -537,6 +769,18 @@ class STTEvalPage(QWidget):
         self.ref_view.clear()
         self.hyp_view.clear()
         self.chunks_view.clear()
+        self.conversation_view.highlight_chunks(set(), scroll_to_first=False)
+
+    def _on_bubble_clicked(self, chunk_index: int):
+        target = self._chunk_to_turn_key.get(chunk_index)
+        if target is None:
+            return
+        for row in range(self.turn_list.count()):
+            item = self.turn_list.item(row)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == target:
+                self.turn_list.setCurrentRow(row)
+                return
+        self.conversation_view.highlight_chunks({chunk_index}, scroll_to_first=False)
 
     def _show_selected(self, row: int):
         if row < 0 or self.report is None:
@@ -550,22 +794,24 @@ class STTEvalPage(QWidget):
             h = self._hallucination_map.get(key)
             if h is None:
                 return
+            self.conversation_view.highlight_chunks({h.chunk_index})
             self.turn_meta.setText(
                 f'無音区間での幻聴チャンク #{h.chunk_index} ({h.speaker})\n'
-                f'時刻: {h.start_ns / 1e9:.2f}s – {h.end_ns / 1e9:.2f}s · 理由: {h.reason or "—"}'
+                f'時刻: {_fmt_ts(h.start_ns)} – {_fmt_ts(h.end_ns)} · 理由: {h.reason or "—"}'
             )
             self.turn_meta.show()
             self.ref_view.setPlainText('（対応する正解発話なし・無音区間）')
             self.hyp_view.setPlainText(h.text)
-            self.chunks_view.setPlainText(f'#{h.chunk_index} [{h.start_ns / 1e9:.2f}s–{h.end_ns / 1e9:.2f}s] {h.text}')
+            self.chunks_view.setPlainText(f'#{h.chunk_index} [{_fmt_ts(h.start_ns)}–{_fmt_ts(h.end_ns)}] {h.text}')
             return
 
         t = self._turn_map.get(key)
         if t is None:
             return
-        spk = '面接官' if t.speaker == 'i' else '応募者'
+        self.conversation_view.highlight_chunks({c.chunk_index for c in t.chunks})
+        spk = '面接官' if t.speaker == 'i' else '自分'
         lines = [
-            f'{t.turn_id} ({spk}) · {t.start_ns / 1e9:.2f}s–{t.end_ns / 1e9:.2f}s ({t.duration_ms} ms) · '
+            f'{t.turn_id} ({spk}) · {_fmt_ts(t.start_ns)}–{_fmt_ts(t.end_ns)} ({t.duration_ms} ms) · '
             f'CER: {t.cer:.1%} (距離 {t.edit_distance}/{t.reference_chars})',
             f'分割チャンク数: {t.chunk_count} · 強制CAP切断: {t.cap_cuts} · pause発火: {t.pause_triggers} · '
             f'終了→確定遅延: {f"{t.end_to_final_ms} ms" if t.end_to_final_ms is not None else "—"}',
@@ -596,7 +842,7 @@ class STTEvalPage(QWidget):
                     flags.append(f'decode={c.decode_ms}ms')
                 tag = f' [{" / ".join(flags)}]' if flags else ''
                 chunk_lines.append(
-                    f'({idx}) #{c.chunk_index}  {c.start_ns / 1e9:.2f}s–{c.end_ns / 1e9:.2f}s ({c.duration_ms}ms){tag}\n'
+                    f'({idx}) #{c.chunk_index}  {_fmt_ts(c.start_ns)}–{_fmt_ts(c.end_ns)} ({c.duration_ms}ms){tag}\n'
                     f'    {c.text}'
                 )
             self.chunks_view.setPlainText('\n\n'.join(chunk_lines))
