@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from PySide6.QtCore import QSettings
 
 from cheetsheet.audio import PulseCapture
@@ -11,20 +9,26 @@ from cheetsheet.stt_eval import STTChunk, score_stt_events
 from cheetsheet.stt_eval_view import STTEvalPage
 
 
-def _sample_report(cer_error: bool = True):
+def _sample_report(cer_error: bool = True, *, include_missing: bool = True):
+    turns = [
+        {
+            'id': 't0001', 'speaker': 'i', 'text': '新浜飲料を志望した理由を教えてください。',
+            'backchannel': False, 'start_ns': 1_000_000_000, 'end_ns': 4_000_000_000, 'duration_ms': 3000,
+        },
+        {
+            'id': 't0002', 'speaker': 'u', 'text': 'はい、無糖飲料の案内POPを設置しました。',
+            'backchannel': False, 'start_ns': 5_000_000_000, 'end_ns': 8_000_000_000, 'duration_ms': 3000,
+        },
+    ]
+    if include_missing:
+        turns.append({
+            'id': 't0003', 'speaker': 'i', 'text': '地方配属についてどうお考えですか。',
+            'backchannel': False, 'start_ns': 10_000_000_000, 'end_ns': 13_000_000_000, 'duration_ms': 3000,
+        })
     timeline = {
         'workspace': 'niihama-beverage',
         'session_id': '2027-04-15_05-30-00-main1-live',
-        'turns': [
-            {
-                'id': 't0001', 'speaker': 'i', 'text': '新浜飲料を志望した理由を教えてください。',
-                'backchannel': False, 'start_ns': 1_000_000_000, 'end_ns': 4_000_000_000, 'duration_ms': 3000,
-            },
-            {
-                'id': 't0002', 'speaker': 'u', 'text': 'はい、無糖飲料の案内POPを設置しました。',
-                'backchannel': False, 'start_ns': 5_000_000_000, 'end_ns': 8_000_000_000, 'duration_ms': 3000,
-            },
-        ],
+        'turns': turns,
     }
     chunks = [
         STTChunk(
@@ -41,46 +45,67 @@ def _sample_report(cer_error: bool = True):
             text='はい、無糖飲料の案内POPを設置しました。', pause=True, reason='pause', decode_ms=90,
         ),
     ]
-    return score_stt_events(timeline, chunks, glossary=('新浜飲料', '無糖飲料'), backend='kotoba', device='cpu')
+    return score_stt_events(
+        timeline,
+        chunks,
+        glossary=('新浜飲料', '無糖飲料'),
+        expected_trigger_turns={'t0001', 't0003'},
+        backend='kotoba',
+        device='cpu',
+    )
 
 
-def test_stt_eval_page_renders_chunks_filters_and_baseline_diff(qt_app, tmp_path):
-    del qt_app
+def test_stt_eval_page_two_tabs_inspector_and_matplotlib_report(qt_app, tmp_path):
     results_dir = tmp_path / 'stt-results'
     page = STTEvalPage(
         lambda: LLMConfig('http://localhost:8000/v1', 'mock'),
         repo_root=tmp_path,
         results_dir=results_dir,
     )
-    report = _sample_report(cer_error=True)
-    baseline = _sample_report(cer_error=False)
+    assert page.main_tabs.count() == 2
+    assert page.main_tabs.tabText(0) == '会話ビュー'
+    assert page.main_tabs.tabText(1) == 'レポート'
+
+    report = _sample_report(cer_error=True, include_missing=True)
+    baseline = _sample_report(cer_error=False, include_missing=True)
     page.load_report(report)
 
-    assert page.turn_list.count() == 2
-    assert page.conversation_view.bubble_count() == 3
+    # 3 emitted chunks + 1 missing turn placeholder = 4 bubbles in conversation view
+    assert page.conversation_view.bubble_count() == 4
     assert page.segmenter_combo.count() >= 3
     assert page.backend_combo.count() >= 3
     assert '分割倍率' in page.summary_bar.text()
-    assert 'CAP×1' in page.turn_list.item(0).text()
-    assert '2分割' in page.turn_list.item(0).text()
+    assert 'トリガー再現' in page.summary_bar.text()
     assert 'reason=cap' in page.chunks_view.toPlainText()
     assert 'PAUSE発火' in page.chunks_view.toPlainText()
 
-    # Filter to split-only turns
-    page.filter_combo.setCurrentIndex(page.filter_combo.findData('split'))
-    assert page.turn_list.count() == 1
+    # Filter to trigger-miss only -> shows only t0003 missing placeholder
+    page.filter_combo.setCurrentIndex(page.filter_combo.findData('trigger_miss'))
+    assert page.conversation_view.bubble_count() == 1
+    assert '見逃し (MISS)' in page.turn_meta.text()
 
-    # Set baseline and verify diff appears in summary and detail
+    # Restore all and jump across issue turns
+    page.filter_combo.setCurrentIndex(page.filter_combo.findData('all'))
+    assert page.conversation_view.bubble_count() == 4
+    page._select_key(('turn', 't0001'))
+    assert 't0001' in page.turn_meta.text()
+    page._jump_issue(1)
+    assert 't0003' in page.turn_meta.text()
+
+    # Baseline comparison reflects in summary and inspector
     page.set_baseline(baseline)
     assert '比較差分:' in page.summary_bar.text()
     assert 'ベースライン比較:' in page.turn_meta.text()
 
-    # Completing an eval records lightweight score JSON and renders leaderboard in Markdown tab
+    # Completing an eval writes lightweight JSON and auto-populates matplotlib chart & table without file dialog
     page._on_completed(report, '')
     saved_scores = list(results_dir.glob('*.json'))
     assert len(saved_scores) == 1
-    assert 'STT リーダーボード' in page.markdown_view.toPlainText()
+    assert page.leaderboard_table.rowCount() == 1
+    assert len(page.chart_canvas.figure.axes) == 4
     page.close()
+    page.deleteLater()
+    qt_app.processEvents()
 
 
 def test_main_window_shows_stt_eval_tab_in_developer_mode(qt_app, tmp_path):

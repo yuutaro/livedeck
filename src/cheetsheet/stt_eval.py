@@ -109,6 +109,42 @@ def load_workspace_glossary(workspace_dir: Path | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys(terms))
 
 
+def load_expected_trigger_turns(
+    workspace_dir: Path | None,
+    session_id: str = '',
+) -> set[str] | None:
+    """Load ground-truth interviewer turn IDs that should trigger an answer (`continue`/`shift`).
+
+    Returns None when no matching `dialogue_checkpoints.json` exists for the session.
+    """
+    if workspace_dir is None or not workspace_dir.is_dir():
+        return None
+    cp_path = workspace_dir / 'dialogue_checkpoints.json'
+    if not cp_path.is_file():
+        return None
+    try:
+        doc = json.loads(cp_path.read_text(encoding='utf-8'))
+    except (ValueError, OSError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    cp_session = str(doc.get('session_id') or '').strip()
+    if session_id and cp_session and cp_session != session_id:
+        return None
+    checkpoints = doc.get('checkpoints')
+    if not isinstance(checkpoints, list):
+        return None
+    expected: set[str] = set()
+    for item in checkpoints:
+        if not isinstance(item, dict):
+            continue
+        action = str(item.get('expected_action') or '').strip()
+        turn_id = str(item.get('turn_id') or '').strip()
+        if turn_id and action in ('continue', 'shift'):
+            expected.add(turn_id)
+    return expected
+
+
 def extract_key_terms(reference: str, glossary: Sequence[str] = ()) -> list[str]:
     """Identify key proper nouns and concrete numbers present in a reference utterance."""
     found: list[str] = []
@@ -155,6 +191,9 @@ class STTTurnResult(Strict):
     end_to_final_ms: int | None = None
     key_terms: list[str] = Field(default_factory=list)
     missed_terms: list[str] = Field(default_factory=list)
+    expected_trigger: bool | None = None
+    trigger_hit: bool | None = None
+    early_pause_count: int = Field(default=0, ge=0)
 
     @property
     def has_issue(self) -> bool:
@@ -164,6 +203,7 @@ class STTTurnResult(Strict):
             or self.cap_cuts > 0
             or bool(self.missed_terms)
             or self.cer >= 0.20
+            or self.trigger_hit is False
         )
 
 
@@ -196,6 +236,11 @@ class STTEvalSummary(Strict):
     end_to_final_p95_ms: int | None = None
     decode_p50_ms: int | None = None
     decode_p95_ms: int | None = None
+    expected_trigger_count: int = 0
+    trigger_hit_count: int = 0
+    trigger_miss_count: int = 0
+    trigger_recall: float | None = None
+    spurious_pause_count: int = 0
 
 
 class STTEvalReport(Strict):
@@ -231,6 +276,7 @@ def score_stt_events(
     chunks: Sequence[STTChunk],
     *,
     glossary: Sequence[str] = (),
+    expected_trigger_turns: set[str] | None = None,
     backend: str = DEFAULT_ASR_BACKEND,
     segmenter: str = DEFAULT_SEGMENTER,
     device: str = 'auto',
@@ -311,6 +357,14 @@ def score_stt_events(
 
         cap_cuts = sum(1 for c in matched if c.reason == 'cap')
         pause_triggers = sum(1 for c in matched if c.pause)
+        early_pauses = max(0, pause_triggers - 1) if speaker == 'i' else 0
+        expected_trigger: bool | None = None
+        trigger_hit: bool | None = None
+        if expected_trigger_turns is not None and speaker == 'i':
+            expected_trigger = str(t['id']) in expected_trigger_turns
+            if expected_trigger:
+                trigger_hit = pause_triggers > 0
+
         end_to_final_ms: int | None = None
         if matched:
             last = matched[-1]
@@ -340,12 +394,25 @@ def score_stt_events(
             end_to_final_ms=end_to_final_ms,
             key_terms=key_terms,
             missed_terms=missed_terms,
+            expected_trigger=expected_trigger,
+            trigger_hit=trigger_hit,
+            early_pause_count=early_pauses,
         ))
 
     non_empty_turns = [r for r in turn_results if r.chunk_count > 0]
     frag = (mean(r.chunk_count for r in non_empty_turns) if non_empty_turns else 0.0)
     mid_cut_count = sum(1 for r in turn_results if r.mid_utterance_cut)
     decode_times = [c.decode_ms for c in valid_chunks if c.decode_ms > 0]
+
+    expected_triggers = [r for r in turn_results if r.expected_trigger is True]
+    trigger_hits = sum(1 for r in expected_triggers if r.trigger_hit is True)
+    trigger_misses = len(expected_triggers) - trigger_hits
+    trigger_recall = round(trigger_hits / len(expected_triggers), 4) if expected_triggers else None
+    spurious_pauses = (
+        sum(r.early_pause_count for r in turn_results if r.speaker == 'i')
+        + sum(r.pause_triggers for r in turn_results if r.expected_trigger is False and not r.backchannel)
+        + sum(1 for c in valid_chunks if c.speaker == 'i' and c.pause and c.chunk_index in {h.chunk_index for h in hallucinations})
+    )
 
     summary = STTEvalSummary(
         total_turns=len(turn_results),
@@ -367,6 +434,11 @@ def score_stt_events(
         end_to_final_p95_ms=_percentile_int(end_to_final_values, 0.95),
         decode_p50_ms=_percentile_int(decode_times, 0.50),
         decode_p95_ms=_percentile_int(decode_times, 0.95),
+        expected_trigger_count=len(expected_triggers),
+        trigger_hit_count=trigger_hits,
+        trigger_miss_count=trigger_misses,
+        trigger_recall=trigger_recall,
+        spurious_pause_count=spurious_pauses,
     )
     return STTEvalReport(
         workspace_name=str(timeline.get('workspace') or ''),
@@ -432,6 +504,7 @@ def run_stt_session_eval(
         if candidate.is_dir():
             workspace_dir = candidate
     glossary = load_workspace_glossary(workspace_dir)
+    expected_triggers = load_expected_trigger_turns(workspace_dir, str(timeline.get('session_id') or ''))
 
     i_pcm = read_wav_as_16k_pcm(i_wav)
     u_pcm = read_wav_as_16k_pcm(u_wav)
@@ -615,6 +688,7 @@ def run_stt_session_eval(
         timeline,
         chunks,
         glossary=glossary,
+        expected_trigger_turns=expected_triggers,
         backend=backend,
         segmenter=segmenter,
         device=device,
@@ -678,9 +752,11 @@ def compare_stt_reports(baseline: STTEvalReport, current: STTEvalReport) -> dict
     return {
         'cer': _pair(b.cer, c.cer),
         'term_recall': _pair(b.term_recall, c.term_recall),
+        'trigger_recall': _pair(b.trigger_recall, c.trigger_recall),
         'fragmentation_ratio': _pair(b.fragmentation_ratio, c.fragmentation_ratio),
         'mid_utterance_cut_rate': _pair(b.mid_utterance_cut_rate, c.mid_utterance_cut_rate),
         'pause_trigger_count': _pair(float(b.pause_trigger_count), float(c.pause_trigger_count)),
+        'spurious_pause_count': _pair(float(b.spurious_pause_count), float(c.spurious_pause_count)),
         'hallucination_count': _pair(float(b.hallucination_count), float(c.hallucination_count)),
     }
 
@@ -688,6 +764,11 @@ def compare_stt_reports(baseline: STTEvalReport, current: STTEvalReport) -> dict
 def format_stt_markdown(report: STTEvalReport) -> str:
     s = report.summary
     term_str = '—' if s.term_recall is None else f'{s.term_recall:.1%} ({s.key_term_hits}/{s.key_term_total})'
+    trig_str = (
+        '—'
+        if s.trigger_recall is None
+        else f'{s.trigger_recall:.1%} ({s.trigger_hit_count}/{s.expected_trigger_count}, miss={s.trigger_miss_count}, spurious={s.spurious_pause_count})'
+    )
     lat_str = (f'{s.end_to_final_p50_ms} ms / {s.end_to_final_p95_ms} ms'
                if s.end_to_final_p50_ms is not None else '—')
     lines = [
@@ -702,6 +783,7 @@ def format_stt_markdown(report: STTEvalReport) -> str:
         '| --- | --- |',
         f'| Overall CER (Interviewer / Applicant) | {s.cer:.1%} ({s.interviewer_cer:.1%} / {s.applicant_cer:.1%}) |',
         f'| Key Term / Proper Noun Recall | {term_str} |',
+        f'| Answer Trigger Recall (Pause) | {trig_str} |',
         f'| Final Chunks / Reference Turns | {s.total_final_chunks} / {s.total_turns} |',
         f'| Fragmentation Ratio (chunks/turn) | {s.fragmentation_ratio:.2f} |',
         f'| Mid-Utterance Cut Rate | {s.mid_utterance_cut_rate:.1%} ({s.mid_utterance_cut_count}/{s.total_turns}) |',
@@ -716,6 +798,8 @@ def format_stt_markdown(report: STTEvalReport) -> str:
             flags = []
             if t.chunk_count == 0:
                 flags.append('MISSED')
+            if t.trigger_hit is False:
+                flags.append('TRIGGER_MISS')
             if t.mid_utterance_cut:
                 flags.append(f'{t.chunk_count}分割')
             if t.cap_cuts:

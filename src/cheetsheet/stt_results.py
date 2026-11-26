@@ -161,6 +161,9 @@ class STTLeaderboardRow(Strict):
     avg_interviewer_cer: float
     avg_applicant_cer: float
     avg_term_recall: float | None = None
+    avg_trigger_recall: float | None = None
+    total_trigger_miss_count: int = 0
+    avg_spurious_pause_count: float = 0.0
     avg_fragmentation_ratio: float
     avg_mid_utterance_cut_rate: float
     avg_cap_cut_count: float
@@ -355,6 +358,7 @@ def aggregate_stt_leaderboard(
 
         latest = max(selected, key=lambda r: r.updated_at)
         term_values = [r.summary.term_recall for r in selected if r.summary.term_recall is not None]
+        trig_values = [r.summary.trigger_recall for r in selected if r.summary.trigger_recall is not None]
         lat_values = [r.summary.end_to_final_p50_ms for r in selected if r.summary.end_to_final_p50_ms is not None]
         dec_values = [r.summary.decode_p50_ms for r in selected if r.summary.decode_p50_ms is not None]
 
@@ -367,10 +371,12 @@ def aggregate_stt_leaderboard(
         for sit_label in sorted(sit_groups):
             s_recs = sit_groups[sit_label]
             s_terms = [r.summary.term_recall for r in s_recs if r.summary.term_recall is not None]
+            s_trigs = [r.summary.trigger_recall for r in s_recs if r.summary.trigger_recall is not None]
             by_situation[sit_label] = {
                 'sessions': len(s_recs),
                 'avg_cer': round(mean(r.summary.cer for r in s_recs), 4),
                 'avg_term_recall': round(mean(s_terms), 4) if s_terms else None,
+                'avg_trigger_recall': round(mean(s_trigs), 4) if s_trigs else None,
                 'avg_mid_utterance_cut_rate': round(mean(r.summary.mid_utterance_cut_rate for r in s_recs), 4),
             }
 
@@ -385,6 +391,9 @@ def aggregate_stt_leaderboard(
             avg_interviewer_cer=round(mean(r.summary.interviewer_cer for r in selected), 4),
             avg_applicant_cer=round(mean(r.summary.applicant_cer for r in selected), 4),
             avg_term_recall=round(mean(term_values), 4) if term_values else None,
+            avg_trigger_recall=round(mean(trig_values), 4) if trig_values else None,
+            total_trigger_miss_count=sum(r.summary.trigger_miss_count for r in selected),
+            avg_spurious_pause_count=round(mean(r.summary.spurious_pause_count for r in selected), 1),
             avg_fragmentation_ratio=round(mean(r.summary.fragmentation_ratio for r in selected), 3),
             avg_mid_utterance_cut_rate=round(mean(r.summary.mid_utterance_cut_rate for r in selected), 4),
             avg_cap_cut_count=round(mean(r.summary.cap_cut_count for r in selected), 1),
@@ -425,8 +434,8 @@ def format_stt_leaderboard_markdown(
     lines = [
         f'## STT リーダーボード（{scope} · {rows[0].total_sessions} セッション / {len(rows)} 構成）',
         '',
-        '| # | System (`ASR × Segmenter`) | Params | Sessions | Avg CER | Term Recall | Frag | Mid-Cut | CAP | Halluc | p50 Lat | Runner / Host |',
-        '| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+        '| # | System (`ASR × Segmenter`) | Params | Sessions | Avg CER | Term Recall | Trig Rec | Frag | Mid-Cut | CAP | Halluc | p50 Lat | Runner / Host |',
+        '| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
     ]
     for rank, row in enumerate(rows, 1):
         sys_cfg = row.system
@@ -434,12 +443,13 @@ def format_stt_leaderboard_markdown(
         prompt_tag = sys_cfg.prompt_strategy if sys_cfg.prompt_strategy != 'none' else 'no-prompt'
         params = f'cap={sys_cfg.cap_sec:g}s, sil={sys_cfg.interviewer_silence_ms}/{sys_cfg.silence_ms}ms, {prompt_tag}'
         term_str = '—' if row.avg_term_recall is None else f'{row.avg_term_recall:.1%}'
+        trig_str = '—' if row.avg_trigger_recall is None else f'{row.avg_trigger_recall:.1%}'
         lat_str = '—' if row.avg_end_to_final_p50_ms is None else f'{row.avg_end_to_final_p50_ms} ms'
         cap_str = f'{row.avg_cap_cut_count:g}' if row.session_count > 1 else str(row.total_cap_cut_count)
         who = f'{",".join(row.runners)} / {",".join(row.hosts)}'
         lines.append(
             f'| {rank} | {sys_label} | {params} | {row.session_count}/{row.total_sessions} | '
-            f'{row.avg_cer:.1%} | {term_str} | {row.avg_fragmentation_ratio:.2f} | '
+            f'{row.avg_cer:.1%} | {term_str} | {trig_str} | {row.avg_fragmentation_ratio:.2f} | '
             f'{row.avg_mid_utterance_cut_rate:.1%} | {cap_str} | {row.total_hallucination_count} | '
             f'{lat_str} | {who} |'
         )

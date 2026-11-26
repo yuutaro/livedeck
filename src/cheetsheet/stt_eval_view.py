@@ -1,4 +1,4 @@
-"""Developer GUI tab for STT evaluation with speech-bubble conversation view and pluggable Segmenter x ASR controls."""
+"""Developer GUI tab for STT evaluation: 2-tab layout (Speech-bubble Conversation + Right Inspector, and Matplotlib Report)."""
 
 from __future__ import annotations
 
@@ -7,26 +7,30 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from .stt import DEFAULT_ASR_BACKEND, DEFAULT_SEGMENTER, list_asr_backends, list_segmenters
+from .stt_charts import STTChartCanvas, filter_stt_records
 from .stt_eval import (
     STTChunk,
     STTEvalReport,
@@ -40,6 +44,8 @@ from .stt_eval import (
     save_stt_report,
 )
 from .stt_results import (
+    STTLeaderboardRow,
+    STTScoreRecord,
     default_results_dir,
     format_stt_leaderboard_markdown,
     load_all_stt_scores,
@@ -55,12 +61,24 @@ def _fmt_ts(ns: int) -> str:
 
 
 class _ChunkBubble(QFrame):
-    clicked = Signal(int)
+    clicked = Signal(object)  # emits ('turn', turn_id) or ('hallucination', key)
 
-    def __init__(self, chunk: STTChunk, *, is_hallucination: bool = False, parent=None):
+    def __init__(
+        self,
+        chunk: STTChunk,
+        *,
+        target_key: tuple[str, str],
+        is_hallucination: bool = False,
+        trigger_missed: bool = False,
+        has_issue: bool = False,
+        parent=None,
+    ):
         super().__init__(parent)
         self.chunk = chunk
+        self.target_key = target_key
         self.is_hallucination = is_hallucination
+        self.trigger_missed = trigger_missed
+        self.has_issue = has_issue
         self._selected = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -94,6 +112,8 @@ class _ChunkBubble(QFrame):
         badges: list[tuple[str, str, str]] = []
         if is_hallucination:
             badges.append(('幻聴', '#ff627d', '#3a1b24'))
+        if trigger_missed:
+            badges.append(('トリガー見逃し', '#ff627d', '#3a1b24'))
         if chunk.reason == 'cap':
             badges.append(('CAP', '#fcb700', '#332914'))
         elif chunk.reason == 'soft_pause':
@@ -126,15 +146,15 @@ class _ChunkBubble(QFrame):
             self._apply_style()
 
     def _apply_style(self):
-        if self.is_hallucination:
+        if self.is_hallucination or self.trigger_missed:
             bg = '#2c1b22'
-            border = '#ff627d'
+            border = '#ff7b93' if self._selected else '#d84f69'
         elif self.chunk.speaker == 'i':
             bg = '#22283a'
-            border = '#8f8dff' if self._selected else '#3c4666'
+            border = '#8f8dff' if self._selected else ('#6b5c34' if self.has_issue else '#3c4666')
         else:
             bg = '#172c2a'
-            border = '#71ddc1' if self._selected else '#2c5952'
+            border = '#71ddc1' if self._selected else ('#6b5c34' if self.has_issue else '#2c5952')
         width = 2 if self._selected else 1
         self.setStyleSheet(
             f'QFrame {{ background: {bg}; border: {width}px solid {border}; border-radius: 10px; }}'
@@ -142,13 +162,86 @@ class _ChunkBubble(QFrame):
         )
 
     def mousePressEvent(self, event):
-        self.clicked.emit(self.chunk.chunk_index)
+        self.clicked.emit(self.target_key)
+        super().mousePressEvent(event)
+
+
+class _MissingTurnBubble(QFrame):
+    clicked = Signal(object)  # emits ('turn', turn_id)
+
+    def __init__(self, turn: STTTurnResult, *, parent=None):
+        super().__init__(parent)
+        self.turn = turn
+        self.target_key = ('turn', turn.turn_id)
+        self._selected = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 9)
+        layout.setSpacing(4)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
+
+        spk_text = '面接官' if turn.speaker == 'i' else '自分'
+        id_lbl = QLabel(f'{turn.turn_id} ({spk_text})')
+        id_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        id_lbl.setStyleSheet('color: #ff8ea1; font-size: 12px; font-weight: bold;')
+
+        time_lbl = QLabel(f'{_fmt_ts(turn.start_ns)} – {_fmt_ts(turn.end_ns)}')
+        time_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        time_lbl.setStyleSheet('color: #a98e96; font-size: 12px;')
+
+        pill = QLabel('欠落')
+        pill.setTextFormat(Qt.TextFormat.PlainText)
+        pill.setStyleSheet(
+            'color: #ff627d; background: #3a1b24; border-radius: 4px; '
+            'padding: 1px 6px; font-size: 11px; font-weight: bold;'
+        )
+
+        header.addWidget(id_lbl)
+        header.addWidget(time_lbl)
+        header.addStretch()
+        if turn.trigger_hit is False:
+            t_pill = QLabel('トリガー見逃し')
+            t_pill.setTextFormat(Qt.TextFormat.PlainText)
+            t_pill.setStyleSheet(
+                'color: #ff627d; background: #3a1b24; border-radius: 4px; '
+                'padding: 1px 6px; font-size: 11px; font-weight: bold;'
+            )
+            header.addWidget(t_pill)
+        header.addWidget(pill)
+        layout.addLayout(header)
+
+        body = QLabel(f'（STT 出力なし）正解: {turn.reference}')
+        body.setTextFormat(Qt.TextFormat.PlainText)
+        body.setWordWrap(True)
+        body.setStyleSheet('color: #e6c6cc; font-size: 13px;')
+        layout.addWidget(body)
+        self._apply_style()
+
+    def set_selected(self, selected: bool):
+        if self._selected != selected:
+            self._selected = selected
+            self._apply_style()
+
+    def _apply_style(self):
+        border = '#ff8ea1' if self._selected else '#b53f56'
+        width = 2 if self._selected else 1
+        self.setStyleSheet(
+            f'QFrame {{ background: #2c1b22; border: {width}px dashed {border}; border-radius: 10px; }}'
+            f'QLabel {{ background: transparent; border: 0; }}'
+        )
+
+    def mousePressEvent(self, event):
+        self.clicked.emit(self.target_key)
         super().mousePressEvent(event)
 
 
 class STTConversationView(QScrollArea):
-    """Left/right speech-bubble timeline for raw STT output (no topics/tags/dots; # and start-end timestamps)."""
-    chunk_clicked = Signal(int)
+    """Left/right speech-bubble timeline for raw STT output + missing-turn placeholders."""
+    item_clicked = Signal(object)  # emits ('turn', turn_id) or ('hallucination', key)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -162,12 +255,14 @@ class STTConversationView(QScrollArea):
         self._layout.setSpacing(8)
         self._layout.addStretch()
         self.setWidget(self._container)
-        self._bubbles: dict[int, _ChunkBubble] = {}
-        self._selected_indices: set[int] = set()
+        self._widgets_by_key: dict[tuple[str, str], list[QFrame]] = {}
+        self._selected_key: tuple[str, str] | None = None
+        self._bubble_count = 0
 
-    def clear_chunks(self):
-        self._bubbles.clear()
-        self._selected_indices.clear()
+    def clear_items(self):
+        self._widgets_by_key.clear()
+        self._selected_key = None
+        self._bubble_count = 0
         while self._layout.count() > 0:
             item = self._layout.takeAt(0)
             if item.widget() is not None:
@@ -185,45 +280,133 @@ class STTConversationView(QScrollArea):
             elif child.layout() is not None:
                 STTConversationView._clear_layout(child.layout())
 
-    def set_chunks(self, chunks: list[STTChunk], *, hallucination_indices: set[int] | None = None):
-        self.clear_chunks()
-        hal_set = hallucination_indices or set()
-        # Remove trailing stretch before adding rows
+    def set_report_items(
+        self,
+        report: STTEvalReport | None,
+        *,
+        filter_mode: str = 'all',
+    ) -> list[tuple[str, str]]:
+        """Populate bubbles ordered by timestamp and return ordered visible target keys."""
+        self.clear_items()
+        if report is None:
+            return []
+
+        turn_by_chunk: dict[int, STTTurnResult] = {}
+        last_chunk_of_turn: dict[str, int] = {}
+        for t in report.turns:
+            for c in t.chunks:
+                turn_by_chunk[c.chunk_index] = t
+            if t.chunks:
+                last_chunk_of_turn[t.turn_id] = t.chunks[-1].chunk_index
+        hal_indices = {h.chunk_index for h in report.hallucinations}
+
+        def _turn_matches(t: STTTurnResult) -> bool:
+            if filter_mode == 'issues':
+                return t.has_issue
+            if filter_mode == 'split':
+                return t.mid_utterance_cut
+            if filter_mode == 'trigger_miss':
+                return t.trigger_hit is False
+            return True
+
+        # Build time-sorted timeline items: (start_ns, tie_break, kind, payload)
+        timeline_items: list[tuple[int, int, str, object]] = []
+        for chunk in report.raw_chunks:
+            if chunk.chunk_index in hal_indices:
+                if filter_mode in ('all', 'issues'):
+                    timeline_items.append((chunk.start_ns, chunk.chunk_index, 'hallucination', chunk))
+                continue
+            turn = turn_by_chunk.get(chunk.chunk_index)
+            if turn is not None and not _turn_matches(turn):
+                continue
+            timeline_items.append((chunk.start_ns, chunk.chunk_index, 'chunk', (chunk, turn)))
+
+        for t in report.turns:
+            if t.chunk_count == 0 and _turn_matches(t):
+                timeline_items.append((t.start_ns, 100_000 + t.turn_index, 'missing', t))
+
+        timeline_items.sort(key=lambda item: (item[0], item[1]))
+
         if self._layout.count() > 0:
             self._layout.takeAt(self._layout.count() - 1)
-        for chunk in chunks:
+
+        visible_keys: list[tuple[str, str]] = []
+        seen_keys: set[tuple[str, str]] = set()
+
+        for _, _, kind, payload in timeline_items:
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(0)
-            bubble = _ChunkBubble(chunk, is_hallucination=(chunk.chunk_index in hal_set))
-            bubble.clicked.connect(self.chunk_clicked.emit)
-            self._bubbles[chunk.chunk_index] = bubble
-            if chunk.speaker == 'i':
+            if kind == 'missing':
+                assert isinstance(payload, STTTurnResult)
+                key = ('turn', payload.turn_id)
+                bubble: QFrame = _MissingTurnBubble(payload)
+                bubble.clicked.connect(self.item_clicked.emit)
+                speaker = payload.speaker
+            elif kind == 'hallucination':
+                assert isinstance(payload, STTChunk)
+                key = ('hallucination', f'hallucination-{payload.chunk_index}')
+                bubble = _ChunkBubble(payload, target_key=key, is_hallucination=True, has_issue=True)
+                bubble.clicked.connect(self.item_clicked.emit)
+                speaker = payload.speaker
+            else:
+                chunk, turn = payload
+                assert isinstance(chunk, STTChunk)
+                key = ('turn', turn.turn_id) if turn is not None else ('hallucination', f'hallucination-{chunk.chunk_index}')
+                trigger_missed = (
+                    turn is not None
+                    and turn.trigger_hit is False
+                    and last_chunk_of_turn.get(turn.turn_id) == chunk.chunk_index
+                )
+                bubble = _ChunkBubble(
+                    chunk,
+                    target_key=key,
+                    is_hallucination=False,
+                    trigger_missed=trigger_missed,
+                    has_issue=bool(turn.has_issue) if turn is not None else False,
+                )
+                bubble.clicked.connect(self.item_clicked.emit)
+                speaker = chunk.speaker
+
+            self._widgets_by_key.setdefault(key, []).append(bubble)
+            self._bubble_count += 1
+            if key not in seen_keys:
+                seen_keys.add(key)
+                visible_keys.append(key)
+
+            if speaker == 'i':
                 row.addWidget(bubble, 4)
                 row.addStretch(1)
             else:
                 row.addStretch(1)
                 row.addWidget(bubble, 4)
             self._layout.addLayout(row)
-        self._layout.addStretch()
 
-    def highlight_chunks(self, indices: set[int], *, scroll_to_first: bool = True):
-        for idx in self._selected_indices:
-            if idx in self._bubbles:
-                self._bubbles[idx].set_selected(False)
-        self._selected_indices = set(indices)
-        first_widget = None
-        for idx in sorted(self._selected_indices):
-            bubble = self._bubbles.get(idx)
-            if bubble is not None:
-                bubble.set_selected(True)
-                if first_widget is None:
-                    first_widget = bubble
-        if scroll_to_first and first_widget is not None:
-            self.ensureWidgetVisible(first_widget, 20, 40)
+        if self._bubble_count == 0:
+            empty = QLabel('該当する発話チャンクがありません。')
+            empty.setTextFormat(Qt.TextFormat.PlainText)
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setStyleSheet('color: #8f9bad; padding: 32px;')
+            self._layout.addWidget(empty)
+
+        self._layout.addStretch()
+        return visible_keys
+
+    def select_key(self, key: tuple[str, str] | None, *, scroll_to_first: bool = True):
+        if self._selected_key is not None:
+            for w in self._widgets_by_key.get(self._selected_key, ()):
+                w.set_selected(False)
+        self._selected_key = key
+        if key is None:
+            return
+        widgets = self._widgets_by_key.get(key, ())
+        for w in widgets:
+            w.set_selected(True)
+        if scroll_to_first and widgets:
+            self.ensureWidgetVisible(widgets[0], 20, 40)
 
     def bubble_count(self) -> int:
-        return len(self._bubbles)
+        return self._bubble_count
 
 
 class STTEvalWorker(QThread):
@@ -306,7 +489,11 @@ class STTEvalPage(QWidget):
         self._turn_map: dict[str, STTTurnResult] = {}
         self._base_turn_map: dict[str, STTTurnResult] = {}
         self._hallucination_map: dict[str, STTHallucination] = {}
-        self._chunk_to_turn_key: dict[int, tuple[str, str]] = {}
+        self._visible_keys: list[tuple[str, str]] = []
+        self._issue_keys: list[tuple[str, str]] = []
+        self._selected_key: tuple[str, str] | None = None
+        self._score_records: list[STTScoreRecord] = []
+        self._leaderboard_rows: list[STTLeaderboardRow] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
@@ -390,21 +577,12 @@ class STTEvalPage(QWidget):
         actions.addStretch()
         root.addLayout(actions)
 
-        # Row 3: status + filter
-        status_row = QHBoxLayout()
+        # Row 3: status & summary
         self.status = QLabel('2ch 音声フォルダ（timeline.json + WAV）を選ぶか、保存済み STT 評価 JSON を開いてください。')
         self.status.setObjectName('status')
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
-        self.filter_combo = QComboBox()
-        self.filter_combo.setAccessibleName('ターン絞り込み')
-        self.filter_combo.addItem('すべて表示', 'all')
-        self.filter_combo.addItem('問題ターン・幻聴のみ', 'issues')
-        self.filter_combo.addItem('途中分割あり (2+チャンク)', 'split')
-        self.filter_combo.currentIndexChanged.connect(self._refresh_list)
-        status_row.addWidget(self.status, 1)
-        status_row.addWidget(self.filter_combo)
-        root.addLayout(status_row)
+        root.addWidget(self.status)
 
         self.summary_bar = QLabel('')
         self.summary_bar.setTextFormat(Qt.TextFormat.PlainText)
@@ -412,42 +590,72 @@ class STTEvalPage(QWidget):
         self.summary_bar.hide()
         root.addWidget(self.summary_bar)
 
-        # Main splitter: Left = Ground-truth turns list, Right = Speech-bubble conversation / Turn detail / Markdown
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.turn_list = QListWidget()
-        self.turn_list.currentRowChanged.connect(self._show_selected)
-        splitter.addWidget(self.turn_list)
+        # Main 2-tab layout: Tab 1 = Conversation View + Right Inspector, Tab 2 = Matplotlib Report Dashboard
+        self.main_tabs = QTabWidget()
+        self.main_tabs.setStyleSheet('QTabBar::tab { padding: 6px 20px; }')
+        self.main_tabs.currentChanged.connect(self._on_tab_changed)
 
-        self.right_tabs = QTabWidget()
-        self.right_tabs.setStyleSheet('QTabBar::tab { padding: 6px 18px; }')
+        # --- Tab 1: Conversation View + Right Turn Detail Inspector ---
+        conv_tab = QWidget()
+        conv_root = QVBoxLayout(conv_tab)
+        conv_root.setContentsMargins(0, 8, 0, 0)
+        conv_root.setSpacing(8)
 
-        # Tab 1: Left/right speech-bubble conversation timeline (primary view)
-        chat_tab = QWidget()
-        chat_layout = QVBoxLayout(chat_tab)
-        chat_layout.setContentsMargins(0, 6, 0, 0)
-        chat_layout.setSpacing(6)
+        conv_bar = QHBoxLayout()
+        conv_bar.setSpacing(8)
+        self.filter_combo = QComboBox()
+        self.filter_combo.setAccessibleName('発話絞り込み')
+        self.filter_combo.addItem('すべて表示', 'all')
+        self.filter_combo.addItem('問題・幻聴のみ', 'issues')
+        self.filter_combo.addItem('途中分割あり (2+チャンク)', 'split')
+        self.filter_combo.addItem('トリガー見逃しのみ', 'trigger_miss')
+        self.filter_combo.currentIndexChanged.connect(self._refresh_conversation)
+
+        self.prev_issue_btn = QPushButton('前の問題')
+        self.prev_issue_btn.clicked.connect(lambda: self._jump_issue(-1))
+        self.next_issue_btn = QPushButton('次の問題')
+        self.next_issue_btn.clicked.connect(lambda: self._jump_issue(1))
+        self.issue_counter_label = QLabel('問題: 0 件')
+        self.issue_counter_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.issue_counter_label.setStyleSheet('color: #9aa5b5;')
+
+        conv_bar.addWidget(QLabel('絞り込み'))
+        conv_bar.addWidget(self.filter_combo)
+        conv_bar.addWidget(self.prev_issue_btn)
+        conv_bar.addWidget(self.next_issue_btn)
+        conv_bar.addWidget(self.issue_counter_label)
+        conv_bar.addStretch()
+        conv_root.addLayout(conv_bar)
+
+        conv_splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # Left: speech-bubble conversation timeline
         self.conversation_view = STTConversationView()
-        self.conversation_view.chunk_clicked.connect(self._on_bubble_clicked)
-        chat_layout.addWidget(self.conversation_view, 1)
-        self.right_tabs.addTab(chat_tab, '会話ビュー (STT 出力)')
+        self.conversation_view.item_clicked.connect(self._select_key)
+        conv_splitter.addWidget(self.conversation_view)
 
-        # Tab 2: Detailed single-turn text & chunk inspection
-        detail_tab = QWidget()
-        detail_layout = QVBoxLayout(detail_tab)
-        detail_layout.setContentsMargins(0, 6, 0, 0)
-        detail_layout.setSpacing(6)
+        # Right: focused turn detail inspector
+        inspector = QWidget()
+        insp_layout = QVBoxLayout(inspector)
+        insp_layout.setContentsMargins(6, 0, 0, 0)
+        insp_layout.setSpacing(6)
 
-        self.turn_meta = QLabel('')
+        insp_title = QLabel('選択ターン詳細')
+        insp_title.setTextFormat(Qt.TextFormat.PlainText)
+        insp_title.setStyleSheet('font-weight: bold; color: #dbe2ec; font-size: 13px;')
+        insp_layout.addWidget(insp_title)
+
+        self.turn_meta = QLabel('左の吹き出しをクリックすると、このターンの正解・認識差分とチャンク内訳を表示します。')
         self.turn_meta.setTextFormat(Qt.TextFormat.PlainText)
         self.turn_meta.setWordWrap(True)
-        self.turn_meta.hide()
-        detail_layout.addWidget(self.turn_meta)
+        self.turn_meta.setStyleSheet('color: #b8c2d0;')
+        insp_layout.addWidget(self.turn_meta)
 
         def _panel(title: str) -> tuple[QGroupBox, QPlainTextEdit]:
             box = QGroupBox()
             lay = QVBoxLayout(box)
             lay.setContentsMargins(10, 8, 10, 8)
-            lay.setSpacing(6)
+            lay.setSpacing(4)
             head = QLabel(title)
             head.setTextFormat(Qt.TextFormat.PlainText)
             head.setStyleSheet('font-weight: bold; color: #c5ccd6;')
@@ -457,30 +665,86 @@ class STTEvalPage(QWidget):
             lay.addWidget(view, 1)
             return box, view
 
-        compare_row = QHBoxLayout()
-        compare_row.setSpacing(6)
         ref_box, self.ref_view = _panel('正解テキスト (conversation.jsonl)')
         hyp_box, self.hyp_view = _panel('STT 認識テキスト（結合）')
+        chunks_box, self.chunks_view = _panel('STT 出力チャンク内訳（分割位置・pause・CAP）')
+        insp_layout.addWidget(ref_box, 2)
+        insp_layout.addWidget(hyp_box, 2)
+        insp_layout.addWidget(chunks_box, 3)
 
-        compare_row.addWidget(ref_box, 1)
-        compare_row.addWidget(hyp_box, 1)
-        detail_layout.addLayout(compare_row, 1)
+        conv_splitter.addWidget(inspector)
+        conv_splitter.setSizes([720, 440])
+        conv_root.addWidget(conv_splitter, 1)
 
-        chunks_box, self.chunks_view = _panel('STT 出力チャンク内訳（分割位置・pause 発火・強制切断）')
-        detail_layout.addWidget(chunks_box, 1)
+        self.main_tabs.addTab(conv_tab, '会話ビュー')
 
-        self.right_tabs.addTab(detail_tab, 'ターン詳細')
+        # --- Tab 2: Report Dashboard (Auto-loaded JSON -> Matplotlib Charts + Compact Table) ---
+        report_tab = QWidget()
+        rep_root = QVBoxLayout(report_tab)
+        rep_root.setContentsMargins(0, 8, 0, 0)
+        rep_root.setSpacing(8)
 
-        self.markdown_view = QPlainTextEdit()
-        self.markdown_view.setReadOnly(True)
-        self.right_tabs.addTab(self.markdown_view, 'レポート (Markdown)')
+        rep_bar = QHBoxLayout()
+        rep_bar.setSpacing(8)
+        self.session_filter_combo = QComboBox()
+        self.session_filter_combo.setAccessibleName('セッション絞り込み')
+        self.session_filter_combo.addItem('全セッション', '')
+        self.session_filter_combo.currentIndexChanged.connect(self._render_report_widgets)
 
-        splitter.addWidget(self.right_tabs)
-        splitter.setSizes([380, 760])
-        root.addWidget(splitter, 1)
+        self.situation_filter_combo = QComboBox()
+        self.situation_filter_combo.setAccessibleName('シチュエーション絞り込み')
+        self.situation_filter_combo.addItem('全シチュエーション', '')
+        self.situation_filter_combo.currentIndexChanged.connect(self._render_report_widgets)
+
+        self.common_only_check = QCheckBox('共通セッションのみ')
+        self.common_only_check.toggled.connect(self._render_report_widgets)
+
+        self.reload_report_btn = QPushButton('JSON 再読込')
+        self.reload_report_btn.clicked.connect(self.refresh_report_dashboard)
+
+        self.save_chart_btn = QPushButton('グラフを PNG 保存')
+        self.save_chart_btn.clicked.connect(self._save_chart_png)
+
+        self.copy_md_btn = QPushButton('Markdown コピー')
+        self.copy_md_btn.clicked.connect(self._copy_report_markdown)
+
+        for widget in (
+            QLabel('セッション'), self.session_filter_combo,
+            QLabel('状況'), self.situation_filter_combo,
+            self.common_only_check,
+            self.reload_report_btn,
+            self.save_chart_btn,
+            self.copy_md_btn,
+        ):
+            rep_bar.addWidget(widget)
+        rep_bar.addStretch()
+        rep_root.addLayout(rep_bar)
+
+        rep_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.chart_canvas = STTChartCanvas()
+        rep_splitter.addWidget(self.chart_canvas)
+
+        self.leaderboard_table = QTableWidget(0, 11)
+        self.leaderboard_table.setHorizontalHeaderLabels([
+            '#', 'ASR × セグメンタ', '条件', 'セッション', 'CER ↓',
+            '重要語 ↑', 'トリガー ↑', '途中分割 ↓', 'CAP ↓', '幻聴 ↓', '遅延 p50',
+        ])
+        self.leaderboard_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.leaderboard_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.leaderboard_table.verticalHeader().setVisible(False)
+        header = self.leaderboard_table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        rep_splitter.addWidget(self.leaderboard_table)
+        rep_splitter.setSizes([520, 200])
+        rep_root.addWidget(rep_splitter, 1)
+
+        self.main_tabs.addTab(report_tab, 'レポート')
+        root.addWidget(self.main_tabs, 1)
 
         self._discover_default_audio()
-        self._refresh_markdown()
+        self.refresh_report_dashboard()
         self._update_controls()
 
     def refresh_backends(self, selected: str | None = None):
@@ -502,7 +766,7 @@ class STTEvalPage(QWidget):
     def set_workspace(self, workspace):
         self.workspace = workspace
         self._discover_default_audio()
-        self._refresh_markdown()
+        self.refresh_report_dashboard()
         self._update_controls()
 
     def _discover_default_audio(self):
@@ -552,6 +816,10 @@ class STTEvalPage(QWidget):
         self.clear_compare_btn.setVisible(self.baseline is not None)
         self.clear_compare_btn.setEnabled(not running)
         self.export_session_btn.setEnabled(not running and self.report is not None and bool(self.report.raw_chunks))
+        has_issues = bool(self._issue_keys)
+        self.prev_issue_btn.setEnabled(has_issues)
+        self.next_issue_btn.setEnabled(has_issues)
+        self.save_chart_btn.setEnabled(bool(self._leaderboard_rows))
 
     def start_run(self):
         if self.worker is not None or self.audio_dir is None:
@@ -634,6 +902,10 @@ class STTEvalPage(QWidget):
         self._update_controls()
         self.busy_changed.emit()
 
+    def _on_tab_changed(self, index: int):
+        if index == 1:
+            self.refresh_report_dashboard()
+
     def _open_report_dialog(self):
         start_dir = str(self.repo_root / 'artifacts' / 'eval' / 'stt')
         if not Path(start_dir).is_dir():
@@ -665,46 +937,25 @@ class STTEvalPage(QWidget):
         self.report = report
         self._turn_map = {t.turn_id: t for t in report.turns}
         self._hallucination_map = {f'hallucination-{h.chunk_index}': h for h in report.hallucinations}
-        self._chunk_to_turn_key = {}
-        for t in report.turns:
-            for c in t.chunks:
-                self._chunk_to_turn_key[c.chunk_index] = ('turn', t.turn_id)
-        for h in report.hallucinations:
-            self._chunk_to_turn_key[h.chunk_index] = ('hallucination', f'hallucination-{h.chunk_index}')
-
-        ordered_chunks = sorted(report.raw_chunks, key=lambda c: (c.start_ns, c.chunk_index))
-        hal_indices = {h.chunk_index for h in report.hallucinations}
-        self.conversation_view.set_chunks(ordered_chunks, hallucination_indices=hal_indices)
-
         self._refresh_summary()
-        self._refresh_list()
-        self._refresh_markdown()
+        self._refresh_conversation()
+        self.refresh_report_dashboard()
         self._update_controls()
-
-    def _refresh_markdown(self):
-        parts: list[str] = []
-        if self.report is not None:
-            parts.append(format_stt_markdown(self.report).rstrip())
-        try:
-            records = load_all_stt_scores(self.results_dir)
-        except (ValueError, OSError):
-            records = []
-        if records or self.report is None:
-            parts.append(format_stt_leaderboard_markdown(records).rstrip())
-        self.markdown_view.setPlainText('\n\n---\n\n'.join(parts) + '\n')
 
     def set_baseline(self, baseline: STTEvalReport):
         self.baseline = baseline
         self._base_turn_map = {t.turn_id: t for t in baseline.turns}
         self._refresh_summary()
-        self._refresh_list()
+        if self._selected_key is not None:
+            self._show_key_detail(self._selected_key)
         self._update_controls()
 
     def clear_baseline(self):
         self.baseline = None
         self._base_turn_map = {}
         self._refresh_summary()
-        self._refresh_list()
+        if self._selected_key is not None:
+            self._show_key_detail(self._selected_key)
         self._update_controls()
 
     def _export_session(self):
@@ -733,16 +984,26 @@ class STTEvalPage(QWidget):
         ]
         if s.term_recall is not None:
             parts.append(f'重要語再現 {s.term_recall:.1%} ({s.key_term_hits}/{s.key_term_total})')
+        if s.trigger_recall is not None:
+            parts.append(
+                f'トリガー再現 {s.trigger_recall:.1%} ({s.trigger_hit_count}/{s.expected_trigger_count}, '
+                f'見逃し{s.trigger_miss_count}, 不要{s.spurious_pause_count})'
+            )
         parts.append(f'分割倍率 {s.fragmentation_ratio:.2f} ({s.total_final_chunks}チャンク/{s.total_turns}ターン)')
         parts.append(f'途中分割 {s.mid_utterance_cut_rate:.1%} ({s.mid_utterance_cut_count}件)')
-        parts.append(f'CAP切断 {s.cap_cut_count} · pause発火 {s.pause_trigger_count} · 幻聴 {s.hallucination_count}')
+        parts.append(f'CAP切断 {s.cap_cut_count} · 幻聴 {s.hallucination_count}')
         if s.end_to_final_p50_ms is not None:
             parts.append(f'遅延 p50 {s.end_to_final_p50_ms}ms / p95 {s.end_to_final_p95_ms or 0}ms')
 
         if self.baseline is not None:
             diff = compare_stt_reports(self.baseline, self.report)
             deltas = []
-            for key, label in (('cer', 'CER'), ('term_recall', '重要語'), ('fragmentation_ratio', '分割倍率')):
+            for key, label in (
+                ('cer', 'CER'),
+                ('term_recall', '重要語'),
+                ('trigger_recall', 'トリガー'),
+                ('fragmentation_ratio', '分割倍率'),
+            ):
                 _, _, dv = diff[key]
                 if dv is not None:
                     deltas.append(f'{label} {dv:+.2%}' if key != 'fragmentation_ratio' else f'{label} {dv:+.2f}')
@@ -751,92 +1012,70 @@ class STTEvalPage(QWidget):
         self.summary_bar.setText('   |   '.join(parts))
         self.summary_bar.show()
 
-    def _refresh_list(self):
-        self.turn_list.clear()
-        if self.report is None:
-            return
-        mode = self.filter_combo.currentData()
-        for t in self.report.turns:
-            if mode == 'issues' and not t.has_issue:
-                continue
-            if mode == 'split' and not t.mid_utterance_cut:
-                continue
-            badges = []
-            if t.chunk_count == 0:
-                badges.append('欠落')
-            elif t.mid_utterance_cut:
-                badges.append(f'{t.chunk_count}分割')
-            if t.cap_cuts:
-                badges.append(f'CAP×{t.cap_cuts}')
-            if t.missed_terms:
-                badges.append('語脱落')
-            if t.cer >= 0.20:
-                badges.append(f'CER {t.cer:.0%}')
-            tag = f'[{"/".join(badges)}]' if badges else '[OK]'
-            spk = '面接官' if t.speaker == 'i' else '自分'
-            snippet = t.reference.replace('\n', ' ')[:30]
-            item = QListWidgetItem(f'{tag} {t.turn_id} ({spk})  {snippet}')
-            item.setData(Qt.ItemDataRole.UserRole, ('turn', t.turn_id))
-            self.turn_list.addItem(item)
+    def _is_issue_key(self, key: tuple[str, str]) -> bool:
+        kind, key_id = key
+        if kind == 'hallucination':
+            return True
+        turn = self._turn_map.get(key_id)
+        return bool(turn and turn.has_issue)
 
-        if mode != 'split':
-            for h in self.report.hallucinations:
-                spk = '面接官' if h.speaker == 'i' else '自分'
-                item = QListWidgetItem(f'[幻聴] #{h.chunk_index} ({spk})  {h.text[:30]}')
-                item.setData(Qt.ItemDataRole.UserRole, ('hallucination', f'hallucination-{h.chunk_index}'))
-                self.turn_list.addItem(item)
+    def _refresh_conversation(self):
+        mode = self.filter_combo.currentData() or 'all'
+        self._visible_keys = self.conversation_view.set_report_items(self.report, filter_mode=mode)
+        self._issue_keys = [k for k in self._visible_keys if self._is_issue_key(k)]
+        self.issue_counter_label.setText(f'問題: {len(self._issue_keys)} 件 / 表示: {len(self._visible_keys)} ターン')
 
-        if self.turn_list.count() > 0:
-            self.turn_list.setCurrentRow(0)
+        if self._selected_key in self._visible_keys:
+            self._select_key(self._selected_key, scroll=False)
+        elif self._issue_keys:
+            self._select_key(self._issue_keys[0], scroll=False)
+        elif self._visible_keys:
+            self._select_key(self._visible_keys[0], scroll=False)
         else:
             self._clear_detail()
+        self._update_controls()
+
+    def _jump_issue(self, step: int):
+        if not self._issue_keys:
+            return
+        if self._selected_key in self._issue_keys:
+            cur = self._issue_keys.index(self._selected_key)
+            nxt = (cur + step) % len(self._issue_keys)
+        else:
+            nxt = 0 if step >= 0 else len(self._issue_keys) - 1
+        self._select_key(self._issue_keys[nxt], scroll=True)
+
+    def _select_key(self, key: tuple[str, str], *, scroll: bool = False):
+        self._selected_key = key
+        self.conversation_view.select_key(key, scroll_to_first=scroll)
+        self._show_key_detail(key)
 
     def _clear_detail(self):
-        self.turn_meta.setText('')
-        self.turn_meta.hide()
+        self._selected_key = None
+        self.turn_meta.setText('左の吹き出しをクリックすると、このターンの正解・認識差分とチャンク内訳を表示します。')
         self.ref_view.clear()
         self.hyp_view.clear()
         self.chunks_view.clear()
-        self.conversation_view.highlight_chunks(set(), scroll_to_first=False)
+        self.conversation_view.select_key(None, scroll_to_first=False)
 
-    def _on_bubble_clicked(self, chunk_index: int):
-        target = self._chunk_to_turn_key.get(chunk_index)
-        if target is None:
-            return
-        for row in range(self.turn_list.count()):
-            item = self.turn_list.item(row)
-            if item is not None and item.data(Qt.ItemDataRole.UserRole) == target:
-                self.turn_list.setCurrentRow(row)
-                return
-        self.conversation_view.highlight_chunks({chunk_index}, scroll_to_first=False)
-
-    def _show_selected(self, row: int):
-        if row < 0 or self.report is None:
-            self._clear_detail()
-            return
-        item = self.turn_list.item(row)
-        if item is None:
-            return
-        kind, key = item.data(Qt.ItemDataRole.UserRole)
+    def _show_key_detail(self, key: tuple[str, str]):
+        kind, key_id = key
         if kind == 'hallucination':
-            h = self._hallucination_map.get(key)
+            h = self._hallucination_map.get(key_id)
             if h is None:
                 return
-            self.conversation_view.highlight_chunks({h.chunk_index})
             self.turn_meta.setText(
                 f'無音区間での幻聴チャンク #{h.chunk_index} ({h.speaker})\n'
                 f'時刻: {_fmt_ts(h.start_ns)} – {_fmt_ts(h.end_ns)} · 理由: {h.reason or "—"}'
             )
-            self.turn_meta.show()
             self.ref_view.setPlainText('（対応する正解発話なし・無音区間）')
             self.hyp_view.setPlainText(h.text)
             self.chunks_view.setPlainText(f'#{h.chunk_index} [{_fmt_ts(h.start_ns)}–{_fmt_ts(h.end_ns)}] {h.text}')
             return
 
-        t = self._turn_map.get(key)
+        t = self._turn_map.get(key_id)
         if t is None:
             return
-        self.conversation_view.highlight_chunks({c.chunk_index for c in t.chunks})
         spk = '面接官' if t.speaker == 'i' else '自分'
         lines = [
             f'{t.turn_id} ({spk}) · {_fmt_ts(t.start_ns)}–{_fmt_ts(t.end_ns)} ({t.duration_ms} ms) · '
@@ -844,17 +1083,22 @@ class STTEvalPage(QWidget):
             f'分割チャンク数: {t.chunk_count} · 強制CAP切断: {t.cap_cuts} · pause発火: {t.pause_triggers} · '
             f'終了→確定遅延: {f"{t.end_to_final_ms} ms" if t.end_to_final_ms is not None else "—"}',
         ]
+        if t.expected_trigger is not None:
+            if t.expected_trigger:
+                trig_state = '的中 (HIT)' if t.trigger_hit else '見逃し (MISS)'
+            else:
+                trig_state = '不要 (wait)' + (f' · 発火{t.pause_triggers}回' if t.pause_triggers else '')
+            lines.append(f'回答トリガー判定: {trig_state}')
         if t.key_terms:
             missed = ', '.join(t.missed_terms) if t.missed_terms else 'なし'
             lines.append(f'重要語: {", ".join(t.key_terms)}   ／   脱落: {missed}')
-        base = self._base_turn_map.get(key)
+        base = self._base_turn_map.get(key_id)
         if base is not None:
             lines.append(
                 f'ベースライン比較: CER {base.cer:.1%} -> {t.cer:.1%} · '
                 f'チャンク数 {base.chunk_count} -> {t.chunk_count}'
             )
         self.turn_meta.setText('\n'.join(lines))
-        self.turn_meta.show()
         self.ref_view.setPlainText(t.reference)
         self.hyp_view.setPlainText(t.hypothesis or '（認識なし）')
 
@@ -876,3 +1120,103 @@ class STTEvalPage(QWidget):
             self.chunks_view.setPlainText('\n\n'.join(chunk_lines))
         else:
             self.chunks_view.setPlainText('（このターンに対応する STT final チャンクはありませんでした）')
+
+    # --- Report dashboard (JSON auto-load + matplotlib charts + table) ---
+
+    def refresh_report_dashboard(self):
+        try:
+            self._score_records = load_all_stt_scores(self.results_dir)
+        except (ValueError, OSError):
+            self._score_records = []
+
+        # Refresh session & situation filter dropdowns preserving current selection
+        prev_sess = self.session_filter_combo.currentData() or ''
+        prev_sit = self.situation_filter_combo.currentData() or ''
+
+        sessions = sorted({
+            f'{r.dataset.workspace}/{r.dataset.session_id}' if r.dataset.workspace else r.dataset.session_id
+            for r in self._score_records
+        })
+        situations = sorted({r.dataset.situation or 'unspecified' for r in self._score_records})
+
+        self.session_filter_combo.blockSignals(True)
+        self.session_filter_combo.clear()
+        self.session_filter_combo.addItem('全セッション', '')
+        for sess in sessions:
+            self.session_filter_combo.addItem(sess, sess)
+        self.session_filter_combo.setCurrentIndex(max(0, self.session_filter_combo.findData(prev_sess)))
+        self.session_filter_combo.blockSignals(False)
+
+        self.situation_filter_combo.blockSignals(True)
+        self.situation_filter_combo.clear()
+        self.situation_filter_combo.addItem('全シチュエーション', '')
+        for sit in situations:
+            self.situation_filter_combo.addItem(sit, sit)
+        self.situation_filter_combo.setCurrentIndex(max(0, self.situation_filter_combo.findData(prev_sit)))
+        self.situation_filter_combo.blockSignals(False)
+
+        self._render_report_widgets()
+
+    def _render_report_widgets(self):
+        sess = self.session_filter_combo.currentData() or ''
+        sit = self.situation_filter_combo.currentData() or ''
+        common_only = self.common_only_check.isChecked()
+        self._leaderboard_rows = self.chart_canvas.update_records(
+            self._score_records,
+            session_filter=sess,
+            situation_filter=sit,
+            common_sessions_only=common_only,
+        )
+        self._populate_leaderboard_table(self._leaderboard_rows)
+        self._update_controls()
+
+    def _populate_leaderboard_table(self, rows: list[STTLeaderboardRow]):
+        self.leaderboard_table.setRowCount(len(rows))
+        for idx, row in enumerate(rows):
+            s = row.system
+            prompt_tag = s.prompt_strategy if s.prompt_strategy not in ('', 'none') else 'no-prompt'
+            values = [
+                str(idx + 1),
+                f'{s.backend} × {s.segmenter} ({s.device} / {s.vad})',
+                f'cap={s.cap_sec:g}s, sil={s.interviewer_silence_ms}/{s.silence_ms}ms, {prompt_tag}',
+                f'{row.session_count}/{row.total_sessions}',
+                f'{row.avg_cer:.1%}',
+                '—' if row.avg_term_recall is None else f'{row.avg_term_recall:.1%}',
+                '—' if row.avg_trigger_recall is None else f'{row.avg_trigger_recall:.1%}',
+                f'{row.avg_mid_utterance_cut_rate:.1%}',
+                f'{row.avg_cap_cut_count:g}' if row.session_count > 1 else str(row.total_cap_cut_count),
+                str(row.total_hallucination_count),
+                '—' if row.avg_end_to_final_p50_ms is None else f'{row.avg_end_to_final_p50_ms} ms',
+            ]
+            for col, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                if col >= 3:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.leaderboard_table.setItem(idx, col, item)
+
+    def _save_chart_png(self):
+        default_dir = self.repo_root / 'artifacts' / 'eval' / 'stt'
+        default_dir.mkdir(parents=True, exist_ok=True)
+        default_path = str(default_dir / 'stt_leaderboard.png')
+        selected, _ = QFileDialog.getSaveFileName(self, 'STT 比較グラフを PNG 保存', default_path, 'PNG (*.png)')
+        if not selected:
+            return
+        try:
+            saved = self.chart_canvas.export_png(Path(selected))
+            self.status.setText(f'グラフを保存しました: {saved.name}')
+        except OSError as exc:
+            self.status.setText(f'グラフ保存に失敗しました: {exc}')
+
+    def _copy_report_markdown(self):
+        sess = self.session_filter_combo.currentData() or ''
+        sit = self.situation_filter_combo.currentData() or ''
+        filtered = filter_stt_records(self._score_records, session_filter=sess, situation_filter=sit)
+        parts: list[str] = []
+        if self.report is not None:
+            parts.append(format_stt_markdown(self.report).rstrip())
+        parts.append(format_stt_leaderboard_markdown(filtered, common_sessions_only=self.common_only_check.isChecked()).rstrip())
+        md = '\n\n---\n\n'.join(parts) + '\n'
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(md)
+        self.status.setText('レポートの Markdown をクリップボードへコピーしました。')

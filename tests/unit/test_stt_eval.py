@@ -438,3 +438,72 @@ def test_eval_stt_session_cli_import_report_and_leaderboard(tmp_path, capsys):
     rc2 = mod.main(['--leaderboard', '--results-dir', str(results_dir)])
     assert rc2 == 0
     assert 'new_grad_sales' in capsys.readouterr().out
+
+
+def test_score_stt_events_computes_trigger_recall_and_spurious_pauses(tmp_path):
+    from cheetsheet.stt_eval import load_expected_trigger_turns
+
+    ws_dir = tmp_path / 'ws'
+    ws_dir.mkdir()
+    (ws_dir / 'dialogue_checkpoints.json').write_text(
+        json.dumps({
+            'version': 1,
+            'session_id': 'trig-demo',
+            'checkpoints': [
+                {'turn_id': 't0001', 'expected_action': 'wait'},
+                {'turn_id': 't0002', 'expected_action': 'shift'},
+                {'turn_id': 't0003', 'expected_action': 'continue'},
+                {'turn_id': 't0004', 'expected_action': 'wait'},
+            ],
+        }, ensure_ascii=False),
+        encoding='utf-8',
+    )
+    expected = load_expected_trigger_turns(ws_dir, 'trig-demo')
+    assert expected == {'t0002', 't0003'}
+    assert load_expected_trigger_turns(ws_dir, 'other-session') is None
+
+    timeline = {
+        'workspace': 'ws',
+        'session_id': 'trig-demo',
+        'turns': [
+            # t0001: wait (non-backchannel) -> pause=True counts as spurious
+            {'id': 't0001', 'speaker': 'i', 'text': '前置きです。', 'backchannel': False, 'start_ns': 0, 'end_ns': 1_000_000_000, 'duration_ms': 1000},
+            # t0002: expected trigger -> pause=True (HIT)
+            {'id': 't0002', 'speaker': 'i', 'text': '志望理由を教えてください。', 'backchannel': False, 'start_ns': 2_000_000_000, 'end_ns': 4_000_000_000, 'duration_ms': 2000},
+            # t0003: expected trigger -> cap cut only, no pause=True (MISS)
+            {'id': 't0003', 'speaker': 'i', 'text': '転勤についてどう思いますか。', 'backchannel': False, 'start_ns': 5_000_000_000, 'end_ns': 7_000_000_000, 'duration_ms': 2000},
+            # t0004: wait (backchannel) -> pause=True is ignored by Layer 0, not counted as spurious
+            {'id': 't0004', 'speaker': 'i', 'text': 'はい。', 'backchannel': True, 'start_ns': 8_000_000_000, 'end_ns': 8_500_000_000, 'duration_ms': 500},
+        ],
+    }
+    chunks = [
+        STTChunk(chunk_index=1, speaker='i', start_ns=0, end_ns=1_100_000_000, duration_ms=1100, text='前置きです。', pause=True, reason='pause'),
+        STTChunk(chunk_index=2, speaker='i', start_ns=2_000_000_000, end_ns=4_100_000_000, duration_ms=2100, text='志望理由を教えてください。', pause=True, reason='pause'),
+        STTChunk(chunk_index=3, speaker='i', start_ns=5_000_000_000, end_ns=7_000_000_000, duration_ms=2000, text='転勤についてどう思いますか。', pause=False, reason='cap'),
+        STTChunk(chunk_index=4, speaker='i', start_ns=8_000_000_000, end_ns=8_500_000_000, duration_ms=500, text='はい。', pause=True, reason='pause'),
+    ]
+    report = score_stt_events(timeline, chunks, expected_trigger_turns=expected)
+    s = report.summary
+    assert s.expected_trigger_count == 2
+    assert s.trigger_hit_count == 1
+    assert s.trigger_miss_count == 1
+    assert s.trigger_recall == 0.5
+    assert s.spurious_pause_count == 1
+    assert report.turns[1].trigger_hit is True
+    assert report.turns[2].trigger_hit is False
+    assert report.turns[2].has_issue is True
+    assert 'TRIGGER_MISS' in format_stt_markdown(report)
+
+
+def test_save_stt_leaderboard_chart_renders_png(tmp_path):
+    from cheetsheet.stt_charts import save_stt_leaderboard_chart
+    from cheetsheet.stt_results import load_all_stt_scores, upsert_stt_score
+
+    results_dir = tmp_path / 'results'
+    upsert_stt_score(_make_sample_report(segmenter='fixed_cap_v1', cer_error=True), results_dir, situation='new_grad_sales')
+    upsert_stt_score(_make_sample_report(segmenter='soft_pause_v1', cer_error=False), results_dir, situation='new_grad_sales')
+    records = load_all_stt_scores(results_dir)
+
+    out_png = save_stt_leaderboard_chart(records, tmp_path / 'chart.png')
+    assert out_png.is_file()
+    assert out_png.stat().st_size > 5_000
