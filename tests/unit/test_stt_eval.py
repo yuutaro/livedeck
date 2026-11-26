@@ -227,3 +227,214 @@ def test_pluggable_stt_segmenters_and_asr_registries():
     assert len(finals) == 2
     assert finals[0]['reason'] == 'soft_pause' and finals[0]['pause'] is False
     assert finals[1]['reason'] == 'pause' and finals[1]['pause'] is True
+
+
+def _make_sample_report(
+    *,
+    workspace: str = 'niihama-beverage',
+    session_id: str = '2027-04-15_05-30-00-main1-live',
+    backend: str = 'faster_whisper',
+    model: str = 'models/kotoba-whisper-v2.0-faster',
+    segmenter: str = 'fixed_cap_v1',
+    vad: str = 'rms',
+    device: str = 'cpu',
+    cer_error: bool = True,
+    initial_prompt: str = '',
+):
+    timeline = {
+        'workspace': workspace,
+        'session_id': session_id,
+        'turns': [
+            {
+                'id': 't0001', 'speaker': 'i', 'text': '新浜飲料を志望した理由を教えてください。',
+                'backchannel': False, 'start_ns': 1_000_000_000, 'end_ns': 4_000_000_000, 'duration_ms': 3000,
+            },
+        ],
+    }
+    chunks = [
+        STTChunk(
+            chunk_index=1, speaker='i', start_ns=1_000_000_000, end_ns=4_100_000_000, duration_ms=3100,
+            text='新山飲料を志望した理由を教えてください。' if cer_error else '新浜飲料を志望した理由を教えてください。',
+            pause=True, reason='pause', decode_ms=200,
+        ),
+    ]
+    return score_stt_events(
+        timeline,
+        chunks,
+        glossary=('新浜飲料',),
+        backend=backend,
+        segmenter=segmenter,
+        device=device,
+        model=model,
+        vad=vad,
+        initial_prompt=initial_prompt,
+    )
+
+
+def test_stt_results_hash_determinism_and_model_normalization():
+    from cheetsheet.stt_results import (
+        normalize_model_name,
+        record_from_report,
+    )
+
+    assert normalize_model_name('models/kotoba-whisper-v2.0-faster') == 'kotoba-whisper-v2.0-faster'
+    assert normalize_model_name('kotoba-tech/kotoba-whisper-v2.0-faster') == 'kotoba-whisper-v2.0-faster'
+    assert normalize_model_name('', backend='faster_whisper') == 'kotoba-whisper-v2.0-faster'
+
+    r1 = record_from_report(
+        _make_sample_report(model='models/kotoba-whisper-v2.0-faster', cer_error=True),
+        situation='new_grad_sales',
+        runner='alice',
+        host='laptop-a',
+        git_sha='1111111',
+    )
+    r2 = record_from_report(
+        _make_sample_report(model='kotoba-tech/kotoba-whisper-v2.0-faster', cer_error=False),
+        situation='renamed_situation',
+        runner='bob',
+        host='desktop-b',
+        git_sha='2222222',
+    )
+    assert len(r1.record_id) == 8
+    assert r1.record_id == r2.record_id
+    assert r1.system.model == 'kotoba-whisper-v2.0-faster'
+
+    r_diff_seg = record_from_report(
+        _make_sample_report(segmenter='soft_pause_v1'),
+        runner='alice',
+        host='laptop-a',
+    )
+    r_diff_dev = record_from_report(
+        _make_sample_report(device='cuda'),
+        runner='alice',
+        host='laptop-a',
+    )
+    r_diff_prompt = record_from_report(
+        _make_sample_report(initial_prompt='新浜飲料, 生協購買'),
+        prompt_strategy='workspace_glossary',
+        runner='alice',
+        host='laptop-a',
+    )
+    assert len({r1.record_id, r_diff_seg.record_id, r_diff_dev.record_id, r_diff_prompt.record_id}) == 4
+    assert r_diff_prompt.system.initial_prompt_sha256 != ''
+
+
+def test_stt_results_default_runner_uses_git_config_user_name(tmp_path, monkeypatch):
+    import subprocess
+    from cheetsheet.stt_results import default_runner
+
+    subprocess.run(['git', 'init'], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(['git', 'config', 'user.name', 'Git Eval User'], cwd=tmp_path, check=True, capture_output=True)
+    assert default_runner(tmp_path) == 'Git Eval User'
+
+    # Fallback to OS user when git config fails
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: (_ for _ in ()).throw(OSError('no git')))
+    assert default_runner(tmp_path) != ''
+
+
+def test_stt_results_upsert_and_cross_session_leaderboard(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from cheetsheet.stt_results import (
+        aggregate_stt_leaderboard,
+        format_stt_leaderboard_markdown,
+        load_all_stt_scores,
+        upsert_stt_score,
+    )
+
+    results_dir = tmp_path / 'results'
+    t0 = datetime(2026, 11, 26, 6, 0, tzinfo=timezone.utc)
+
+    # Same condition re-run overwrites single <hash>.json
+    rec1, path1 = upsert_stt_score(
+        _make_sample_report(session_id='s1', segmenter='fixed_cap_v1', cer_error=True),
+        results_dir,
+        situation='new_grad_sales',
+        runner='alice',
+        host='laptop',
+        updated_at=t0,
+    )
+    rec1_upd, path1_upd = upsert_stt_score(
+        _make_sample_report(session_id='s1', segmenter='fixed_cap_v1', cer_error=False),
+        results_dir,
+        situation='new_grad_sales',
+        runner='bob',
+        host='desktop',
+        updated_at=t0 + timedelta(minutes=5),
+    )
+    assert path1 == path1_upd
+    assert rec1.record_id == rec1_upd.record_id
+    assert len(list(results_dir.glob('*.json'))) == 1
+    assert load_all_stt_scores(results_dir)[0].runner == 'bob'
+    assert load_all_stt_scores(results_dir)[0].summary.cer == 0.0
+
+    # Add second session for fixed_cap_v1 and first session only for soft_pause_v1
+    upsert_stt_score(
+        _make_sample_report(workspace='other-co', session_id='s2', segmenter='fixed_cap_v1', cer_error=True),
+        results_dir,
+        situation='mid_career_eng',
+        runner='bob',
+        host='desktop',
+        updated_at=t0 + timedelta(minutes=10),
+    )
+    upsert_stt_score(
+        _make_sample_report(session_id='s1', segmenter='soft_pause_v1', cer_error=True),
+        results_dir,
+        situation='new_grad_sales',
+        runner='alice',
+        host='laptop',
+        updated_at=t0 + timedelta(minutes=15),
+    )
+
+    records = load_all_stt_scores(results_dir)
+    assert len(records) == 3
+
+    rows = aggregate_stt_leaderboard(records, common_sessions_only=False)
+    assert len(rows) == 2
+    by_seg = {row.system.segmenter: row for row in rows}
+    assert by_seg['fixed_cap_v1'].session_count == 2
+    assert by_seg['fixed_cap_v1'].total_sessions == 2
+    assert set(by_seg['fixed_cap_v1'].by_situation) == {'new_grad_sales', 'mid_career_eng'}
+    assert by_seg['soft_pause_v1'].session_count == 1
+    assert by_seg['soft_pause_v1'].total_sessions == 2
+
+    common_rows = aggregate_stt_leaderboard(records, common_sessions_only=True)
+    assert len(common_rows) == 2
+    assert all(row.session_count == 1 and row.total_sessions == 1 for row in common_rows)
+
+    md = format_stt_leaderboard_markdown(records)
+    assert 'STT リーダーボード' in md
+    assert 'fixed_cap_v1' in md
+    assert 'soft_pause_v1' in md
+    assert 'シチュエーション別内訳' in md
+    assert 'mid_career_eng' in md
+
+
+def test_eval_stt_session_cli_import_report_and_leaderboard(tmp_path, capsys):
+    import importlib.util
+
+    runner_path = Path(__file__).resolve().parents[2] / 'eval' / 'runners' / 'eval_stt_session.py'
+    spec = importlib.util.spec_from_file_location('eval_stt_session_mod', runner_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    detail_path = save_stt_report(_make_sample_report(), tmp_path / 'detail.json')
+    results_dir = tmp_path / 'results'
+
+    rc = mod.main([
+        '--import-report', str(detail_path),
+        '--results-dir', str(results_dir),
+        '--situation', 'new_grad_sales',
+        '--runner', 'cli-tester',
+        '--host', 'test-host',
+        '--leaderboard',
+    ])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert 'STT リーダーボード' in out
+    assert 'cli-tester / test-host' in out
+    assert len(list(results_dir.glob('*.json'))) == 1
+
+    rc2 = mod.main(['--leaderboard', '--results-dir', str(results_dir)])
+    assert rc2 == 0
+    assert 'new_grad_sales' in capsys.readouterr().out

@@ -39,6 +39,12 @@ from .stt_eval import (
     run_stt_session_eval,
     save_stt_report,
 )
+from .stt_results import (
+    default_results_dir,
+    format_stt_leaderboard_markdown,
+    load_all_stt_scores,
+    upsert_stt_score,
+)
 
 
 def _fmt_ts(ns: int) -> str:
@@ -287,10 +293,11 @@ class STTEvalWorker(QThread):
 class STTEvalPage(QWidget):
     busy_changed = Signal()
 
-    def __init__(self, llm_config, *, repo_root: Path, parent=None):
+    def __init__(self, llm_config, *, repo_root: Path, results_dir: Path | None = None, parent=None):
         super().__init__(parent)
         self.llm_config = llm_config
         self.repo_root = repo_root
+        self.results_dir = results_dir or default_results_dir(repo_root)
         self.workspace = None
         self.worker: STTEvalWorker | None = None
         self.audio_dir: Path | None = None
@@ -473,6 +480,7 @@ class STTEvalPage(QWidget):
         root.addWidget(splitter, 1)
 
         self._discover_default_audio()
+        self._refresh_markdown()
         self._update_controls()
 
     def refresh_backends(self, selected: str | None = None):
@@ -494,6 +502,7 @@ class STTEvalPage(QWidget):
     def set_workspace(self, workspace):
         self.workspace = workspace
         self._discover_default_audio()
+        self._refresh_markdown()
         self._update_controls()
 
     def _discover_default_audio(self):
@@ -603,12 +612,19 @@ class STTEvalPage(QWidget):
             self.repo_root / 'artifacts' / 'eval' / 'stt'
             / f'{stamp}-{report.session_id}-{report.backend}-{report.segmenter}-{report.device}.json'
         )
+        notes: list[str] = []
         try:
             save_stt_report(report, out_path)
-            saved_msg = f'（保存: {out_path.name}）'
+            notes.append(f'詳細: {out_path.name}')
         except OSError:
-            saved_msg = '（保存失敗）'
+            notes.append('詳細保存失敗')
+        try:
+            record, _ = upsert_stt_score(report, self.results_dir, repo_root=self.repo_root)
+            notes.append(f'スコア記録: {record.record_id}.json')
+        except OSError:
+            notes.append('スコア記録失敗')
         self.load_report(report)
+        saved_msg = f'（{" / ".join(notes)}）' if notes else ''
         self.status.setText(f'STT 評価完了: CER {report.summary.cer:.1%} / 分割倍率 {report.summary.fragmentation_ratio:.2f}{saved_msg}')
 
     def _on_finished(self):
@@ -662,8 +678,20 @@ class STTEvalPage(QWidget):
 
         self._refresh_summary()
         self._refresh_list()
-        self.markdown_view.setPlainText(format_stt_markdown(report))
+        self._refresh_markdown()
         self._update_controls()
+
+    def _refresh_markdown(self):
+        parts: list[str] = []
+        if self.report is not None:
+            parts.append(format_stt_markdown(self.report).rstrip())
+        try:
+            records = load_all_stt_scores(self.results_dir)
+        except (ValueError, OSError):
+            records = []
+        if records or self.report is None:
+            parts.append(format_stt_leaderboard_markdown(records).rstrip())
+        self.markdown_view.setPlainText('\n\n---\n\n'.join(parts) + '\n')
 
     def set_baseline(self, baseline: STTEvalReport):
         self.baseline = baseline

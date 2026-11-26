@@ -44,9 +44,14 @@ def _sample_report(cer_error: bool = True):
     return score_stt_events(timeline, chunks, glossary=('新浜飲料', '無糖飲料'), backend='kotoba', device='cpu')
 
 
-def test_stt_eval_page_renders_chunks_filters_and_baseline_diff(qt_app):
+def test_stt_eval_page_renders_chunks_filters_and_baseline_diff(qt_app, tmp_path):
     del qt_app
-    page = STTEvalPage(lambda: LLMConfig('http://localhost:8000/v1', 'mock'), repo_root=Path.cwd())
+    results_dir = tmp_path / 'stt-results'
+    page = STTEvalPage(
+        lambda: LLMConfig('http://localhost:8000/v1', 'mock'),
+        repo_root=tmp_path,
+        results_dir=results_dir,
+    )
     report = _sample_report(cer_error=True)
     baseline = _sample_report(cer_error=False)
     page.load_report(report)
@@ -69,6 +74,12 @@ def test_stt_eval_page_renders_chunks_filters_and_baseline_diff(qt_app):
     page.set_baseline(baseline)
     assert '比較差分:' in page.summary_bar.text()
     assert 'ベースライン比較:' in page.turn_meta.text()
+
+    # Completing an eval records lightweight score JSON and renders leaderboard in Markdown tab
+    page._on_completed(report, '')
+    saved_scores = list(results_dir.glob('*.json'))
+    assert len(saved_scores) == 1
+    assert 'STT リーダーボード' in page.markdown_view.toPlainText()
     page.close()
 
 

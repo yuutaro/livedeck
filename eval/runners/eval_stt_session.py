@@ -16,6 +16,12 @@ from cheetsheet.stt_eval import (
     run_stt_session_eval,
     save_stt_report,
 )
+from cheetsheet.stt_results import (
+    default_results_dir,
+    format_stt_leaderboard_markdown,
+    load_all_stt_scores,
+    upsert_stt_score,
+)
 
 
 def build_parser(repo_root: Path) -> argparse.ArgumentParser:
@@ -40,6 +46,22 @@ def build_parser(repo_root: Path) -> argparse.ArgumentParser:
     parser.add_argument('--python', type=Path, dest='python_exe', help='Python executable for stt_worker')
     parser.add_argument('--output', type=Path, help='Save STTEvalReport JSON to this path')
     parser.add_argument('--no-save', action='store_true')
+    parser.add_argument('--results-dir', type=Path, default=default_results_dir(repo_root),
+                        help='Git-tracked directory for lightweight STT score records (<8-char hash>.json)')
+    parser.add_argument('--no-record-score', action='store_true',
+                        help='Skip writing lightweight score record under --results-dir')
+    parser.add_argument('--situation', default='',
+                        help='Interview situation tag for cross-session generalization breakdown (e.g. new_grad_sales)')
+    parser.add_argument('--prompt-strategy', choices=('none', 'workspace_glossary', 'custom'), default=None,
+                        help='Vocabulary injection strategy label recorded in system key')
+    parser.add_argument('--runner', default=None, help='Override runner name (default: git config user.name)')
+    parser.add_argument('--host', default=None, help='Override host name (default: socket.gethostname())')
+    parser.add_argument('--import-report', type=Path,
+                        help='Import an existing STTEvalReport JSON into --results-dir without re-running STT')
+    parser.add_argument('--leaderboard', action='store_true',
+                        help='Print cross-session STT leaderboard Markdown from --results-dir')
+    parser.add_argument('--common-only', action='store_true',
+                        help='With --leaderboard, aggregate only sessions evaluated by every system')
     parser.add_argument('--compare', type=Path, help='Baseline STTEvalReport JSON for diff')
     parser.add_argument('--export-session', action='store_true',
                         help='Export STT output as <session_id>-stt under workspace/sessions/')
@@ -58,8 +80,32 @@ def main(argv: list[str] | None = None) -> int:
             for spec in list_segmenters():
                 print(f'{spec.id}\t{spec.label} — {spec.description}')
         return 0
+
+    if args.import_report is not None:
+        report = load_stt_report(args.import_report)
+        record, score_path = upsert_stt_score(
+            report,
+            args.results_dir,
+            repo_root=repo_root,
+            situation=args.situation,
+            prompt_strategy=args.prompt_strategy,
+            runner=args.runner,
+            host=args.host,
+            updated_at=report.created_at,
+        )
+        print(f'Recorded STT score [{record.record_id}]: {score_path}', file=sys.stderr)
+        if args.leaderboard:
+            records = load_all_stt_scores(args.results_dir)
+            print(format_stt_leaderboard_markdown(records, common_sessions_only=args.common_only), end='')
+        return 0
+
+    if args.leaderboard and args.audio_dir is None:
+        records = load_all_stt_scores(args.results_dir)
+        print(format_stt_leaderboard_markdown(records, common_sessions_only=args.common_only), end='')
+        return 0
+
     if args.audio_dir is None:
-        parser.error('--audio-dir is required unless --list-backends / --list-segmenters is passed')
+        parser.error('--audio-dir is required unless --list-backends / --list-segmenters / --import-report / --leaderboard is passed')
     report = run_stt_session_eval(
         args.audio_dir,
         repo_root=repo_root,
@@ -83,10 +129,23 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_save:
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         out = args.output or (
-            repo_root / 'artifacts' / 'eval' / 'stt' / f'{stamp}-{report.session_id}-{report.backend}-{report.device}.json'
+            repo_root / 'artifacts' / 'eval' / 'stt'
+            / f'{stamp}-{report.session_id}-{report.backend}-{report.segmenter}-{report.device}.json'
         )
         save_stt_report(report, out)
         print(f'Saved STT report: {out}', file=sys.stderr)
+
+    if not args.no_record_score:
+        record, score_path = upsert_stt_score(
+            report,
+            args.results_dir,
+            repo_root=repo_root,
+            situation=args.situation,
+            prompt_strategy=args.prompt_strategy,
+            runner=args.runner,
+            host=args.host,
+        )
+        print(f'Recorded STT score [{record.record_id}]: {score_path}', file=sys.stderr)
 
     print(format_stt_markdown(report))
 
@@ -97,6 +156,10 @@ def main(argv: list[str] | None = None) -> int:
             if bv is None or cv is None or dv is None:
                 continue
             print(f'- `{key}`: {bv:.4f} -> {cv:.4f} ({dv:+.4f})')
+
+    if args.leaderboard:
+        records = load_all_stt_scores(args.results_dir)
+        print(format_stt_leaderboard_markdown(records, common_sessions_only=args.common_only), end='')
 
     if args.export_session:
         ws = args.workspace or (repo_root / 'examples' / 'workspaces' / report.workspace_name)
