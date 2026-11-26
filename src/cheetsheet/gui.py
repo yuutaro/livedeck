@@ -63,12 +63,13 @@ QPushButton[primary="true"]:hover { background: #5754ea; }
 QPushButton[primary="true"]:pressed { background: #4c49d6; }
 QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus { border-color: #8f8dff; }
 QPushButton:disabled { background: #232a33; border-color: #343d48; color: #858f9e; }
-QLineEdit, QComboBox, QDoubleSpinBox, QListWidget {
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QListWidget {
     background: #191e24; border: 1px solid #424d5b; border-radius: 6px; padding: 5px 8px;
     color: #f1f3f6; selection-background-color: #403d91; selection-color: white;
 }
 QComboBox QAbstractItemView { background: #191e24; border: 1px solid #424d5b; selection-background-color: #403d91; }
 QGroupBox { background: #191e24; border: 1px solid #343d48; border-radius: 10px; }
+QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 12px; padding: 0 6px; color: #c5ccd6; font-weight: bold; }
 QSplitter::handle { background: #1d232a; }
 QSplitter::handle:hover { background: #424d5b; }
 QPlainTextEdit, QTextEdit#transcript { background: #191e24; border: 0; selection-background-color: #403d91; selection-color: white; }

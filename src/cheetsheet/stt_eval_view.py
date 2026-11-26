@@ -212,6 +212,7 @@ class STTEvalPage(QWidget):
         self.summary_bar = QLabel('')
         self.summary_bar.setTextFormat(Qt.TextFormat.PlainText)
         self.summary_bar.setWordWrap(True)
+        self.summary_bar.hide()
         root.addWidget(self.summary_bar)
 
         # Main splitter
@@ -221,38 +222,42 @@ class STTEvalPage(QWidget):
         splitter.addWidget(self.turn_list)
 
         right_tabs = QTabWidget()
+        right_tabs.setStyleSheet('QTabBar::tab { padding: 6px 18px; }')
         detail_tab = QWidget()
         detail_layout = QVBoxLayout(detail_tab)
-        detail_layout.setContentsMargins(8, 8, 8, 8)
-        detail_layout.setSpacing(8)
+        detail_layout.setContentsMargins(0, 6, 0, 0)
+        detail_layout.setSpacing(6)
 
         self.turn_meta = QLabel('')
         self.turn_meta.setTextFormat(Qt.TextFormat.PlainText)
         self.turn_meta.setWordWrap(True)
+        self.turn_meta.hide()
         detail_layout.addWidget(self.turn_meta)
 
-        compare_row = QHBoxLayout()
-        ref_box = QGroupBox('正解テキスト (conversation.jsonl)')
-        ref_layout = QVBoxLayout(ref_box)
-        self.ref_view = QPlainTextEdit()
-        self.ref_view.setReadOnly(True)
-        ref_layout.addWidget(self.ref_view)
+        def _panel(title: str) -> tuple[QGroupBox, QPlainTextEdit]:
+            box = QGroupBox()
+            lay = QVBoxLayout(box)
+            lay.setContentsMargins(10, 8, 10, 8)
+            lay.setSpacing(6)
+            head = QLabel(title)
+            head.setTextFormat(Qt.TextFormat.PlainText)
+            head.setStyleSheet('font-weight: bold; color: #c5ccd6;')
+            view = QPlainTextEdit()
+            view.setReadOnly(True)
+            lay.addWidget(head)
+            lay.addWidget(view, 1)
+            return box, view
 
-        hyp_box = QGroupBox('STT 認識テキスト（結合）')
-        hyp_layout = QVBoxLayout(hyp_box)
-        self.hyp_view = QPlainTextEdit()
-        self.hyp_view.setReadOnly(True)
-        hyp_layout.addWidget(self.hyp_view)
+        compare_row = QHBoxLayout()
+        compare_row.setSpacing(6)
+        ref_box, self.ref_view = _panel('正解テキスト (conversation.jsonl)')
+        hyp_box, self.hyp_view = _panel('STT 認識テキスト（結合）')
 
         compare_row.addWidget(ref_box, 1)
         compare_row.addWidget(hyp_box, 1)
         detail_layout.addLayout(compare_row, 1)
 
-        chunks_box = QGroupBox('STT 出力チャンク内訳（分割位置・pause 発火・強制切断）')
-        chunks_layout = QVBoxLayout(chunks_box)
-        self.chunks_view = QPlainTextEdit()
-        self.chunks_view.setReadOnly(True)
-        chunks_layout.addWidget(self.chunks_view)
+        chunks_box, self.chunks_view = _panel('STT 出力チャンク内訳（分割位置・pause 発火・強制切断）')
         detail_layout.addWidget(chunks_box, 1)
 
         right_tabs.addTab(detail_tab, 'ターン詳細')
@@ -459,6 +464,7 @@ class STTEvalPage(QWidget):
     def _refresh_summary(self):
         if self.report is None:
             self.summary_bar.setText('')
+            self.summary_bar.hide()
             return
         s = self.report.summary
         parts = [
@@ -483,6 +489,7 @@ class STTEvalPage(QWidget):
             if deltas:
                 parts.append('比較差分: ' + ' / '.join(deltas))
         self.summary_bar.setText('   |   '.join(parts))
+        self.summary_bar.show()
 
     def _refresh_list(self):
         self.turn_list.clear()
@@ -526,6 +533,7 @@ class STTEvalPage(QWidget):
 
     def _clear_detail(self):
         self.turn_meta.setText('')
+        self.turn_meta.hide()
         self.ref_view.clear()
         self.hyp_view.clear()
         self.chunks_view.clear()
@@ -546,6 +554,7 @@ class STTEvalPage(QWidget):
                 f'無音区間での幻聴チャンク #{h.chunk_index} ({h.speaker})\n'
                 f'時刻: {h.start_ns / 1e9:.2f}s – {h.end_ns / 1e9:.2f}s · 理由: {h.reason or "—"}'
             )
+            self.turn_meta.show()
             self.ref_view.setPlainText('（対応する正解発話なし・無音区間）')
             self.hyp_view.setPlainText(h.text)
             self.chunks_view.setPlainText(f'#{h.chunk_index} [{h.start_ns / 1e9:.2f}s–{h.end_ns / 1e9:.2f}s] {h.text}')
@@ -571,6 +580,7 @@ class STTEvalPage(QWidget):
                 f'チャンク数 {base.chunk_count} -> {t.chunk_count}'
             )
         self.turn_meta.setText('\n'.join(lines))
+        self.turn_meta.show()
         self.ref_view.setPlainText(t.reference)
         self.hyp_view.setPlainText(t.hypothesis or '（認識なし）')
 
