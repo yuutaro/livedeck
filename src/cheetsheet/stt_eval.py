@@ -96,8 +96,19 @@ def load_workspace_glossary(workspace_dir: Path | None) -> tuple[str, ...]:
     from .glossary import deduplicate_glossary, extract_glossary_candidates
 
     terms: list[str] = []
+    glossary_path = workspace_dir / 'glossary.json'
+    if glossary_path.is_file():
+        try:
+            gdoc = json.loads(glossary_path.read_text(encoding='utf-8'))
+            if isinstance(gdoc, dict) and isinstance(gdoc.get('entries'), list) and gdoc['entries']:
+                for term, _, _ in deduplicate_glossary(gdoc['entries']):
+                    if len(term) >= 2:
+                        terms.append(term)
+        except (ValueError, OSError):
+            pass
+
     rec_path = workspace_dir / 'records' / 'index.json'
-    if rec_path.is_file():
+    if not terms and rec_path.is_file():
         try:
             doc = json.loads(rec_path.read_text(encoding='utf-8'))
             if isinstance(doc, dict):
@@ -144,6 +155,15 @@ def load_workspace_initial_prompt(
     if workspace_dir is None or not workspace_dir.is_dir():
         return ''
     from .glossary import build_stt_initial_prompt, extract_glossary_candidates
+
+    glossary_path = workspace_dir / 'glossary.json'
+    if glossary_path.is_file():
+        try:
+            gdoc = json.loads(glossary_path.read_text(encoding='utf-8'))
+            if isinstance(gdoc, dict) and isinstance(gdoc.get('entries'), list) and gdoc['entries']:
+                return build_stt_initial_prompt(gdoc['entries'], max_terms=max_terms, max_chars=max_chars)
+        except (ValueError, OSError):
+            pass
 
     rec_path = workspace_dir / 'records' / 'index.json'
     if rec_path.is_file():

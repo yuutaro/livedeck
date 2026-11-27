@@ -99,3 +99,73 @@ def test_llm_payload_includes_title_and_cautions():
     assert ev[0]['見出し'] == '無糖飲料の案内POP提案'
     assert ev[0]['注意・事実境界'] == ['売上への影響は未測定', '棚割り変更ではない']
     assert '注意・事実境界' not in ev[1]
+
+
+def test_standalone_glossary_json_and_manual_reverse_question_record(tmp_path):
+    from cheetsheet.stt_client import LocalSTT
+    from cheetsheet.workspace import GlossaryEntry, Record, Records, WorkspaceConfig
+
+    ws = Workspace.create(tmp_path / 'ws', WorkspaceConfig(name='テストWS', target_id='acme'))
+    ws.save_glossary([
+        GlossaryEntry(term='アクメ株式会社', reading='あくめかぶしきがいしゃ', category='company'),
+        GlossaryEntry(term='澄み茶', reading='すみちゃ', category='product'),
+    ])
+    assert ws.glossary_path.is_file()
+    assert [e.term for e in ws.glossary()] == ['アクメ株式会社', '澄み茶']
+    assert 'アクメ株式会社' in ws.stt_initial_prompt()
+    assert 'アクメ株式会社' in load_workspace_glossary(ws.root)
+    assert 'アクメ株式会社' in load_workspace_initial_prompt(ws.root)
+
+    # Independent manually added reverse_question record (no original document link)
+    manual = Record(
+        id='rv-stock-1',
+        kind='reverse_question',
+        title='逆質問ストック（オンボーディング）',
+        summary='配属後3か月の育成体制を確認する候補',
+        mode='fixed',
+        text='配属後3か月で新人に最初に期待される成果やOJTの進め方を教えてください。',
+    )
+    ws.save_records(Records(documents={}, records=[manual]))
+    index = ws.load_index()
+    assert any('アクメ株式会社（あくめかぶしきがいしゃ）' == h for h in index.glossary_hints())
+
+    rv_spec = DEFAULT_TAG_REGISTRY.get('reverse_question')
+    assert rv_spec.include_full_history is True
+    assert 'reverse_question' in rv_spec.fixed
+    fixed, _ = index.route_sources(Cutoff(1, (), '何か質問はありますか？'), rv_spec.fixed, rv_spec.searchable, 'acme')
+    assert [s.document_id for s in fixed] == ['rv-stock-1']
+
+    stt = LocalSTT(tmp_path)
+    stt.set_initial_prompt(ws.stt_initial_prompt())
+    assert '--initial-prompt' in stt.command
+    assert 'アクメ株式会社' in stt.command[stt.command.index('--initial-prompt') + 1]
+
+
+def test_reverse_question_receives_cross_topic_history():
+    from cheetsheet.core import Speaker, Utterance
+    from cheetsheet.dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
+
+    state = DialogueState()
+    state.record('t1', Utterance(Speaker.INTERVIEWER, 1, 2, '弊社の営業は1日4〜5店舗を巡回します。志望動機を教えてください。'))
+    state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='志望動機',
+        resolved_question='志望動機を教えてください。',
+        parts=(AnalyzedPart('motivation', '志望動機を教えてください。'),),
+        utterance_ids=('t1',),
+    ))
+    state.record('t2', Utterance(Speaker.USER, 3, 4, '店頭の工夫に魅力を感じました。'))
+    state.record('t3', Utterance(Speaker.INTERVIEWER, 5, 6, '最後に何か聞いておきたいことはありますか？'))
+    state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='逆質問',
+        resolved_question='最後に何か聞いておきたいことはありますか？',
+        parts=(AnalyzedPart('reverse_question', '最後に何か聞いておきたいことはありますか？'),),
+        utterance_ids=('t3',),
+    ))
+
+    scoped = state.cutoff_for_active_topic(include_full_history=False)
+    full = state.cutoff_for_active_topic(include_full_history=True)
+    assert scoped is not None and len(scoped.history) == 1
+    assert full is not None and len(full.history) == 3
+    assert any('1日4〜5店舗' in u.text for u in full.history)

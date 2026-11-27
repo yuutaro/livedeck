@@ -48,13 +48,14 @@ _RAG_KINDS: tuple[tuple[str, str], ...] = (
     ('es', 'ES固有'),
     ('motivation', '志望動機'),
     ('company', '企業情報'),
-    ('job', '求人・逆質問'),
+    ('job', '求人・職種'),
+    ('reverse_question', '逆質問候補'),
     ('values', '価値観・強み'),
     ('constraints', '勤務条件'),
     ('knowledge', '専門知識'),
 )
 
-_DEFAULT_FIXED_KINDS = frozenset({'profile', 'self_intro', 'values', 'constraints'})
+_DEFAULT_FIXED_KINDS = frozenset({'profile', 'self_intro', 'values', 'constraints', 'reverse_question'})
 
 
 def _hex_to_rgba(color: str, alpha: float) -> str:

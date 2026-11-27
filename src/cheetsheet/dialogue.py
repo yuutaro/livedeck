@@ -264,11 +264,17 @@ class DialogueState:
         self._topics.append(new_topic)
         return new_topic
 
-    def cutoff_for_active_topic(self) -> Cutoff | None:
-        """Build a Cutoff scoped to the active TopicSegment's utterances and resolved_question."""
+    def cutoff_for_active_topic(self, *, include_full_history: bool = False, max_history_turns: int = 24) -> Cutoff | None:
+        """Build a Cutoff scoped to the active TopicSegment (or full cross-topic history when requested)."""
         topic = self.active_topic
         if topic is None or not topic.resolved_question.strip():
             return None
+        if include_full_history:
+            all_utts = tuple(turn.utterance for turn in self._utterances[-max_history_turns:])
+            if not all_utts:
+                return None
+            time_ns = max(u.end_ns for u in all_utts)
+            return Cutoff(time_ns=time_ns, history=all_utts, question=topic.resolved_question)
         topic_utts = tuple(
             self._by_id[tid].utterance
             for tid in topic.utterance_ids

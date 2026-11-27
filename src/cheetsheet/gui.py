@@ -1192,6 +1192,12 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if not getattr(self, "_boot_scheduled", False):
             self._boot_scheduled = True
+            ws = self.workspace_page.workspace
+            if ws is not None:
+                try:
+                    self.session.set_stt_initial_prompt(ws.stt_initial_prompt())
+                except (ValueError, OSError):
+                    pass
             QTimer.singleShot(0, self, self.session.boot)
 
     def closeEvent(self, event: QCloseEvent):

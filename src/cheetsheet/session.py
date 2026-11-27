@@ -276,6 +276,11 @@ class Session(QObject):
         self.status_changed.emit(label)
         self.capabilities_changed.emit()
 
+    def set_stt_initial_prompt(self, prompt: str):
+        setter = getattr(self.stt, 'set_initial_prompt', None)
+        if setter is not None:
+            setter(prompt)
+
     def boot(self):
         self.stt.start()
 

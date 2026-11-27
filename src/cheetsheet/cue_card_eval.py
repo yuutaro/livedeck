@@ -205,7 +205,9 @@ def evaluate_cue_card(
             structure_ok = (1 <= step_count <= 3) and all_have_aim
             if not all_have_aim:
                 warnings.append('質問候補に「ねらい（| 区切り）」が欠けている項目があります')
-            glanceable_ok = structure_ok and total_chars <= 320
+            glanceable_ok = structure_ok and total_chars <= 360
+            if total_chars > 360:
+                warnings.append(f'全体文字数が超過しています（{total_chars}文字 > 360文字）')
     else:
         parsed = parse_cue_card(answer_text)
         if parsed is None:

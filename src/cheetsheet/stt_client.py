@@ -28,13 +28,9 @@ class LocalSTT(QObject):
     ):
         super().__init__(parent)
         self.root = root
-        default_cmd: list[str] = [
-            str(root / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
-            "--model-dir", str(root / "models/kotoba-whisper-v2.0"),
-        ]
-        if initial_prompt.strip():
-            default_cmd.extend(["--initial-prompt", initial_prompt.strip()])
-        self.command = command or tuple(default_cmd)
+        self._custom_command = command
+        self._initial_prompt = initial_prompt.strip()
+        self.command = self._build_command()
         self.process = QProcess(self)
         self.process.setWorkingDirectory(str(root))
         env = QProcessEnvironment.systemEnvironment()
@@ -52,9 +48,25 @@ class LocalSTT(QObject):
         self.broken = False
         self.pending: tuple[int, int] | None = None
 
+    def _build_command(self) -> tuple[str, ...]:
+        if self._custom_command is not None:
+            return self._custom_command
+        cmd: list[str] = [
+            str(self.root / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
+            "--model-dir", str(self.root / "models/kotoba-whisper-v2.0"),
+        ]
+        if self._initial_prompt:
+            cmd.extend(["--initial-prompt", self._initial_prompt])
+        return tuple(cmd)
+
+    def set_initial_prompt(self, prompt: str):
+        self._initial_prompt = prompt.strip()
+        self.command = self._build_command()
+
     def start(self):
         if self.process.state() != QProcess.ProcessState.NotRunning:
             raise RuntimeError("STT is already running")
+        self.command = self._build_command()
         self.buffer.clear()
         self.stopping = self.broken = self.is_ready = False
         self.pending = None

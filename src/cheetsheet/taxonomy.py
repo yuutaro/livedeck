@@ -84,6 +84,7 @@ class IntentTagSpec:
     effort: str = 'fast'
     web_policy: str = 'disabled'
     isolate_context: bool = False
+    include_full_history: bool = False
     fixed_response: str = ''
 
     def __post_init__(self) -> None:
@@ -196,6 +197,7 @@ class TagRegistry:
                     'effort': spec.effort,
                     'web_policy': spec.web_policy,
                     'isolate_context': spec.isolate_context,
+                    'include_full_history': spec.include_full_history,
                     'fixed_response': spec.fixed_response,
                 }
                 for spec in self._specs.values()
@@ -222,6 +224,7 @@ class TagRegistry:
                 effort=str(row.get('effort', 'fast')),
                 web_policy=str(row.get('web_policy', 'disabled')),
                 isolate_context=bool(row.get('isolate_context', False)),
+                include_full_history=bool(row.get('include_full_history', False)),
                 fixed_response=str(row.get('fixed_response', '')),
             ))
         return cls(specs)
@@ -322,9 +325,13 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
         ),
         color='#c2db89',
         response_mode='choice_cards',
-        instruction='企業への具体的な質問候補を1〜3件。既に会話で説明された内容は避ける。',
-        fixed=('company', 'job'),
-        searchable=('company', 'job'),
+        instruction=(
+            '事前用意された逆質問候補（reverse_question 資料）があればそれを優先し、'
+            '既に会話で説明された内容を避けて1〜3件に整える。候補が無ければ企業・職種資料から具体的な質問を1〜3件作る。'
+        ),
+        fixed=('company', 'job', 'reverse_question'),
+        searchable=('company', 'job', 'reverse_question'),
+        include_full_history=True,
     ),
     IntentTagSpec(
         id='logistics',

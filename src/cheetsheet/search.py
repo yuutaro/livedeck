@@ -17,7 +17,9 @@ from .glossary import (
 )
 
 
-_KINDS = frozenset('profile self_intro experience research es motivation company job values constraints knowledge'.split())
+_KINDS = frozenset(
+    'profile self_intro experience research es motivation company job reverse_question values constraints knowledge'.split()
+)
 _TARGET_KINDS = frozenset(('company', 'job', 'motivation'))
 _HEAD = re.compile(r'^(#{1,6})\s+(.+?)\s*$')
 _SUFFIXES = {".md", ".txt"}

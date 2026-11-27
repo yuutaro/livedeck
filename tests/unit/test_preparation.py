@@ -54,8 +54,11 @@ def test_bad_reprepare_keeps_previous_and_stale_original_is_rejected(ws):
         asyncio.run(prepare_workspace(ws, bad))
     assert ws.record_path.read_bytes() == before
     (ws.documents / '実績.md').write_text('変更した本文', encoding='utf-8')
+    # Independent records remain usable after document edits; strict validation still detects drift.
+    assert len(ws.load_index().sources) == 2
+    assert ws.originals_in_sync(ws.records()) is False
     with pytest.raises(ValueError, match='原本が変更'):
-        ws.load_index()
+        ws.validate(ws.records(), strict_originals=True)
 
 
 def test_hand_edit_preserved_on_reprepare(ws):

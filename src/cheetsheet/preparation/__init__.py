@@ -39,7 +39,7 @@ class Backend(Protocol):
 
 # Core kinds injected as fixed by default; company/job/motivation default to searchable
 # (only 1-2 backbone records should explicitly set mode='fixed').
-_FIXED = {'profile', 'self_intro', 'values', 'constraints'}
+_FIXED = {'profile', 'self_intro', 'values', 'constraints', 'reverse_question'}
 
 
 def _clean_cautions(items: Sequence[str]) -> list[str]:

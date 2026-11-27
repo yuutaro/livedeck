@@ -169,7 +169,12 @@ async def analyze_and_generate(
         )
         return analysis, timing, error
 
-    cutoff = working.cutoff_for_active_topic() or cutoff_fallback
+    tags = getattr(planner, 'tags', DEFAULT_TAG_REGISTRY)
+    use_full_history = any(
+        tags.has(intent_id) and tags.get(intent_id).include_full_history
+        for intent_id in analysis.intents
+    )
+    cutoff = working.cutoff_for_active_topic(include_full_history=use_full_history) or cutoff_fallback
     if cutoff is None:
         return analysis, None, '新しい質問が聞き取れませんでした。音声入力を確認してください。'
     if on_question is not None:
