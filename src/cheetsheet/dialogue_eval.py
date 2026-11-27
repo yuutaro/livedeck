@@ -163,6 +163,11 @@ def load_dialogue_report(path: Path) -> DialogueEvalReport:
     return DialogueEvalReport.model_validate_json(path.read_bytes())
 
 
+def _is_answer_trigger(action: str, intents: Sequence[str]) -> bool:
+    """Return True when a turn should trigger answer generation (non-wait with a non-no_action intent)."""
+    return action != TurnAction.WAIT.value and any(i != 'no_action' for i in intents)
+
+
 def _resolve_expected_topic_labels(cp_doc: dict) -> dict[str, str]:
     labels = dict(_TOPIC_GROUP_LABELS)
     raw = cp_doc.get('topic_labels')
@@ -245,7 +250,7 @@ def compute_topic_segmentation_metrics(
     b_r = (b_hits / len(gold_bounds)) if gold_bounds else (1.0 if not pred_bounds else 0.0)
     b_f1 = (2.0 * b_p * b_r / (b_p + b_r)) if (b_p + b_r) else 0.0
 
-    # Detect wait-turn leaks: a wait turn belonging to the previous topic_group
+    # Detect topic leaks: a non-trigger turn (wait or no_action) belonging to the previous topic_group
     # that got absorbed into the following topic_group's predicted topic_id.
     leaked_ids: set[str] = set()
     for i in range(1, n - 1):
@@ -253,7 +258,7 @@ def compute_topic_segmentation_metrics(
         prev_r = labeled[i - 1]
         next_r = labeled[i + 1]
         if (
-            cur.expected_action == TurnAction.WAIT.value
+            not cur.expected_trigger
             and cur.expected_topic_group == prev_r.expected_topic_group
             and next_r.expected_topic_group != cur.expected_topic_group
             and assigned_pred[i] != assigned_pred[i - 1]
@@ -429,7 +434,7 @@ async def evaluate_dialogue_session(
         ranked_ids: list[str] = []
         if gold_records:
             cutoff = state.cutoff_for_active_topic()
-            if cutoff is not None and analysis.action != TurnAction.WAIT:
+            if cutoff is not None and _is_answer_trigger(pred_action, pred_intents):
                 ranked_accum: list[str] = []
                 for intent_id in pred_intents:
                     try:
@@ -453,8 +458,8 @@ async def evaluate_dialogue_session(
             expected_action=exp_action,
             predicted_action=pred_action,
             action_match=(exp_action == pred_action),
-            expected_trigger=(exp_action != 'wait'),
-            predicted_trigger=(pred_action != 'wait'),
+            expected_trigger=_is_answer_trigger(exp_action, exp_intents),
+            predicted_trigger=_is_answer_trigger(pred_action, pred_intents),
             expected_topic_group=exp_group,
             expected_topic_label=expected_labels.get(exp_group, exp_group),
             expected_intents=exp_intents,

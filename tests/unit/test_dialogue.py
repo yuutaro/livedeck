@@ -144,16 +144,39 @@ def test_normalize_analysis_drops_non_actionable_and_promotes_first_continue_to_
     assert res.intents == ('self_intro',)
     assert res.resolved_question == '自己紹介をお願いします。'
 
-    # no_action only converts safely to WAIT
-    wait_res = _normalize_analysis(
-        {'action': 'continue', 'topic_label': '', 'resolved_question': 'x', 'parts': [{'intent': 'no_action', 'question': ''}]},
+    # no_action stays SHIFT/CONTINUE with empty resolved_question so it consumes pending turns without triggering LLM
+    no_action_res = _normalize_analysis(
+        {'action': 'continue', 'topic_label': '挨拶・接続確認', 'resolved_question': 'x', 'parts': [{'intent': 'no_action', 'question': ''}]},
         pending_ids=('t0001',),
         pending_text='音声届いてますか？',
         has_active_topic=False,
         tags=DEFAULT_TAG_REGISTRY,
     )
-    assert wait_res.action == TurnAction.WAIT
-    assert wait_res.parts == ()
+    assert no_action_res.action == TurnAction.SHIFT
+    assert no_action_res.intents == ('no_action',)
+    assert no_action_res.is_no_action is True
+    assert no_action_res.resolved_question == ''
+    assert no_action_res.utterance_ids == ('t0001',)
+
+    # CONTINUE + no_action attaches turn to active topic without overwriting its substantive question/intents
+    state = DialogueState()
+    state.record('t0003', _u(3, Speaker.INTERVIEWER, '自己紹介をお願いします。'))
+    state.apply_analysis(res)
+    state.record('t0004', _u(4, Speaker.USER, '高橋と申します。'))
+    state.record('t0005', _u(5, Speaker.INTERVIEWER, 'ありがとうございます、分かりやすかったです。'))
+    reaction = _normalize_analysis(
+        {'action': 'continue', 'topic_label': '', 'resolved_question': '', 'parts': [{'intent': 'no_action', 'question': ''}]},
+        pending_ids=('t0005',),
+        pending_text='ありがとうございます、分かりやすかったです。',
+        has_active_topic=True,
+        tags=DEFAULT_TAG_REGISTRY,
+    )
+    updated = state.apply_analysis(reaction)
+    assert updated is not None
+    assert updated.utterance_ids == ('t0003', 't0004', 't0005')
+    assert updated.intents == ('self_intro',)
+    assert updated.resolved_question == '自己紹介をお願いします。'
+    assert state.pending_interviewer_ids == ()
 
 
 def test_heuristic_offline_analyzer_smoke():
@@ -162,7 +185,11 @@ def test_heuristic_offline_analyzer_smoke():
     state = DialogueState()
     state.record('t0001', _u(1, Speaker.INTERVIEWER, '音声と映像、問題なく届いていますか？'))
     first = asyncio.run(analyzer.analyze(state, InterviewSettings()))
-    assert first.action == TurnAction.WAIT
+    assert first.action == TurnAction.SHIFT
+    assert first.intents == ('no_action',)
+    assert first.is_no_action is True
+    assert first.resolved_question == ''
+    state.apply_analysis(first)
 
     state.record('t0002', _u(2, Speaker.USER, 'はい、音声も映像も問題なく届いております。'))
     state.record('t0003', _u(3, Speaker.INTERVIEWER, 'よかったです。最初に自己紹介をお願いできますでしょうか。'))

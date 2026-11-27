@@ -495,6 +495,10 @@ class Session(QObject):
             self.timing_changed.emit(timing)
             if error:
                 self._status(error, "error")
+            elif (isinstance(gen, DialogueAnswerGeneration)
+                  and gen.analysis is not None
+                  and gen.analysis.is_no_action):
+                self._status("応答不要（聞き取り中）")
             elif gen is not None and gen.has_answer:
                 self._status("回答案を表示しました。引き続き聞き取り中です。")
             else:

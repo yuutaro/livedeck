@@ -93,10 +93,11 @@ def test_replay_checkpoints_fallback_to_dialogue_checkpoints():
     ws = Workspace(REPO_ROOT / 'examples/workspaces/niihama-beverage')
     conv = ConversationStore(ws.root).load('2027-04-15_05-30-00-main1-live')
     cps = checkpoints_for(ws, conv)
-    # 15 trigger turns (continue/shift) from dialogue_checkpoints.json
-    assert len(cps) == 15
-    assert 't0003' in cps
+    # 15 substantive turns + 15 no_action turns (all continue/shift) from dialogue_checkpoints.json
+    assert len(cps) == 30
+    assert cps['t0001'].intents[0].value == 'no_action'
     assert cps['t0003'].intents[0].value == 'self_intro'
+    assert cps['t0013'].intents[0].value == 'no_action'
 
 
 def test_self_intro_fixed_script_zero_llm_and_fallback():

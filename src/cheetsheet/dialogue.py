@@ -44,6 +44,10 @@ class TurnAnalysis:
     def intents(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys(p.intent for p in self.parts))
 
+    @property
+    def is_no_action(self) -> bool:
+        return bool(self.parts) and all(p.intent == 'no_action' for p in self.parts)
+
 
 @dataclass(frozen=True, slots=True)
 class TopicSegment:
@@ -231,13 +235,16 @@ class DialogueState:
                 if self._topics[idx].status == TopicStatus.ACTIVE:
                     cur = self._topics[idx]
                     merged_ids = tuple(dict.fromkeys((*cur.utterance_ids, *consumed_ids)))
-                    updated = replace(
-                        cur,
-                        label=analysis.topic_label or cur.label,
-                        utterance_ids=merged_ids,
-                        resolved_question=analysis.resolved_question or cur.resolved_question,
-                        intents=analysis.intents or cur.intents,
-                    )
+                    if analysis.is_no_action:
+                        updated = replace(cur, utterance_ids=merged_ids)
+                    else:
+                        updated = replace(
+                            cur,
+                            label=analysis.topic_label or cur.label,
+                            utterance_ids=merged_ids,
+                            resolved_question=analysis.resolved_question or cur.resolved_question,
+                            intents=analysis.intents or cur.intents,
+                        )
                     self._topics[idx] = updated
                     return updated
 
@@ -314,14 +321,17 @@ def _normalize_analysis(
             seen.add(part.intent)
             deduped.append(part)
 
-    # If the analyzer emitted WAIT or only no_action, do not trigger answer generation.
-    if action == TurnAction.WAIT or not deduped or all(p.intent == 'no_action' for p in deduped):
+    # If the analyzer emitted WAIT or no valid parts, keep utterances buffered without state transition.
+    if action == TurnAction.WAIT or not deduped:
         return TurnAnalysis(action=TurnAction.WAIT, topic_label='', resolved_question='', parts=(), utterance_ids=())
 
     if action == TurnAction.CONTINUE and not has_active_topic:
         action = TurnAction.SHIFT
 
-    if not resolved_question:
+    is_no_action = all(p.intent == 'no_action' for p in deduped)
+    if is_no_action:
+        resolved_question = ''
+    elif not resolved_question:
         resolved_question = pending_text
 
     return TurnAnalysis(

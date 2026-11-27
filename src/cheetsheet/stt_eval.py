@@ -200,7 +200,13 @@ def load_expected_trigger_turns(
             continue
         action = str(item.get('expected_action') or '').strip()
         turn_id = str(item.get('turn_id') or '').strip()
-        if turn_id and action in ('continue', 'shift'):
+        raw_intents = item.get('expected_intents')
+        is_no_action = (
+            isinstance(raw_intents, list)
+            and bool(raw_intents)
+            and all(str(i).strip() == 'no_action' for i in raw_intents)
+        )
+        if turn_id and action in ('continue', 'shift') and not is_no_action:
             expected.add(turn_id)
     return expected
 

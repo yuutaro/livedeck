@@ -16,6 +16,20 @@ from .core import Proposal
 from .responders import DEFAULT_RESPONDER, get_responder
 
 
+def _render_no_action_html() -> str:
+    return (
+        '<table width="100%" cellspacing="0" cellpadding="12" '
+        'style="background:#1c222b;border-left:4px solid #6b7688;border-top:1px solid #2c3543;'
+        'border-right:1px solid #2c3543;border-bottom:1px solid #2c3543;">'
+        '<tr><td>'
+        '<div style="font-size:12px;color:#aab3bf;font-weight:bold;margin-bottom:4px;">'
+        '応答不要（カンペ生成スキップ · 0ms）</div>'
+        '<div style="font-size:14px;color:#8c96a6;">'
+        '接続確認・感想・面接官の説明など、応募者への新しい質問を含まない発話です。</div>'
+        '</td></tr></table>'
+    )
+
+
 def _render_fixed_script_html(text: str) -> str:
     paragraphs = [ln.strip() for ln in text.splitlines() if ln.strip()]
     body_html = ''.join(
@@ -129,6 +143,11 @@ class AnswerViewHost(QWidget):
         text = proposal.text
         self._raw_text = text
         fmt = format_override or proposal.format_id or DEFAULT_RESPONDER
+        if not text.strip() and proposal.intents and all(i == 'no_action' for i in proposal.intents):
+            self._format_id = 'no_action'
+            self.rich_view.setHtml(_render_no_action_html())
+            self.stack.setCurrentWidget(self.rich_view)
+            return
         if fmt == 'fixed_script' and text.strip():
             self._format_id = fmt
             self.rich_view.setHtml(_render_fixed_script_html(text))

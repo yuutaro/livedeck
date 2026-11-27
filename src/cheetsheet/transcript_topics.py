@@ -167,13 +167,20 @@ def load_session_topic_map(workspace_root: Path | None, conversation) -> dict[in
             by_turn: dict[str, dict] = {
                 row['turn_id']: row for row in doc.get('checkpoints', []) if isinstance(row, dict) and 'turn_id' in row
             }
-            # Collect intents per topic_group so header badges reflect the topic's actionable intents.
+            # Collect intents per topic_group so header badges reflect the topic's substantive intents.
             group_intents: dict[str, list[str]] = {}
+            group_has_no_action: set[str] = set()
             for row in by_turn.values():
                 grp = str(row.get('topic_group') or 'general')
                 for intent in row.get('expected_intents') or ():
+                    if intent == 'no_action':
+                        group_has_no_action.add(grp)
+                        continue
                     if intent not in group_intents.setdefault(grp, []):
                         group_intents[grp].append(intent)
+            for grp in group_has_no_action:
+                if not group_intents.get(grp):
+                    group_intents[grp] = ['no_action']
 
             result: dict[int, TopicMeta] = {}
             current_group = 'setup'

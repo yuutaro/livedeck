@@ -49,7 +49,14 @@ class HeuristicDialogueAnalyzer:
         if pending[-1].backchannel:
             return TurnAnalysis(action=TurnAction.WAIT)
         if _CONNECTIVITY_RE.search(latest_text) and '自己紹介' not in latest_text:
-            return TurnAnalysis(action=TurnAction.WAIT)
+            action = TurnAction.CONTINUE if state.active_topic is not None else TurnAction.SHIFT
+            return TurnAnalysis(
+                action=action,
+                topic_label='' if action == TurnAction.CONTINUE else '挨拶・接続確認',
+                resolved_question='',
+                parts=(AnalyzedPart('no_action'),),
+                utterance_ids=tuple(r.turn_id for r in pending),
+            )
         if _CLOSING_RE.search(latest_text):
             return TurnAnalysis(
                 action=TurnAction.SHIFT,

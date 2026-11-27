@@ -522,9 +522,10 @@ def test_score_stt_events_computes_trigger_recall_and_spurious_pauses(tmp_path):
             'session_id': 'trig-demo',
             'checkpoints': [
                 {'turn_id': 't0001', 'expected_action': 'wait'},
-                {'turn_id': 't0002', 'expected_action': 'shift'},
-                {'turn_id': 't0003', 'expected_action': 'continue'},
+                {'turn_id': 't0002', 'expected_action': 'shift', 'expected_intents': ['motivation']},
+                {'turn_id': 't0003', 'expected_action': 'continue', 'expected_intents': ['logistics']},
                 {'turn_id': 't0004', 'expected_action': 'wait'},
+                {'turn_id': 't0005', 'expected_action': 'continue', 'expected_intents': ['no_action']},
             ],
         }, ensure_ascii=False),
         encoding='utf-8',

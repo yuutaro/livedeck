@@ -141,6 +141,18 @@ async def analyze_and_generate(
         return analysis, timing, error
 
     working.apply_analysis(analysis)
+    if analysis.is_no_action:
+        if cutoff_fallback is None:
+            return analysis, Timing(0, None, 0), ''
+        if on_question is not None:
+            on_question(cutoff_fallback.question)
+        plan = planner.plan_from_analysis(cutoff_fallback, analysis, settings, search)
+        static_model = _StaticPlanner(plan, getattr(planner, 'responder', None))
+        timing, error = await generate_answer(
+            interview, cutoff_fallback, settings, search, static_model, started_ns, flush_ns, update,
+        )
+        return analysis, timing, error
+
     cutoff = working.cutoff_for_active_topic() or cutoff_fallback
     if cutoff is None:
         return analysis, None, '新しい質問が聞き取れませんでした。音声入力を確認してください。'
