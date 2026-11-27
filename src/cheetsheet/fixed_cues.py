@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .core import Source
+from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 
 CUES_DIRNAME = 'cues'
 
@@ -23,24 +24,46 @@ class FixedCueSpec:
         return f'{CUES_DIRNAME}/{self.id}.md'
 
 
-FIXED_CUE_SPECS: tuple[FixedCueSpec, ...] = (
-    FixedCueSpec(
-        id='self_intro',
-        intent='self_intro',
-        label='自己紹介',
-        description=(
+_BUILTIN_TEMPLATES: dict[str, tuple[str, str]] = {
+    'self_intro': (
+        (
             '面接冒頭で自己紹介を求められたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。'
             '未作成の場合は、資料（profile / self_intro）をもとに AI がカンペカードを自動生成します。'
         ),
-        template=(
+        (
             '# 自己紹介（45秒〜1分目安）\n\n'
             '〇〇大学 〇〇学部〇年の氏名と申します。\n\n'
             '大学では〇〇を専攻し、〇〇に取り組んできました。\n\n'
             '本日はどうぞよろしくお願いいたします。\n'
         ),
     ),
-)
+}
 
+
+def fixed_cue_specs_for(tags: TagRegistry = DEFAULT_TAG_REGISTRY) -> tuple[FixedCueSpec, ...]:
+    """Build FixedCueSpec entries for all tags whose response_mode is `fixed_script`."""
+    specs: list[FixedCueSpec] = []
+    for tag in tags:
+        if tag.response_mode != 'fixed_script':
+            continue
+        desc, tmpl = _BUILTIN_TEMPLATES.get(
+            tag.id,
+            (
+                f'「{tag.label}」タグが検出されたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。',
+                f'# {tag.label}\n\nここに話す内容を入力してください。\n',
+            ),
+        )
+        specs.append(FixedCueSpec(
+            id=tag.id,
+            intent=tag.id,
+            label=tag.label,
+            description=desc,
+            template=tmpl,
+        ))
+    return tuple(specs)
+
+
+FIXED_CUE_SPECS: tuple[FixedCueSpec, ...] = fixed_cue_specs_for(DEFAULT_TAG_REGISTRY)
 FIXED_CUE_BY_INTENT: dict[str, FixedCueSpec] = {spec.intent: spec for spec in FIXED_CUE_SPECS}
 
 
@@ -52,13 +75,13 @@ def strip_cue_markdown_heading(text: str) -> str:
     return '\n'.join(lines).strip()
 
 
-def load_fixed_cues(workspace_root: Path) -> dict[str, Source]:
-    """Load existing non-empty `<workspace>/cues/<id>.md` files keyed by intent ID."""
+def load_fixed_cues(workspace_root: Path, tags: TagRegistry = DEFAULT_TAG_REGISTRY) -> dict[str, Source]:
+    """Load existing non-empty `<workspace>/cues/<id>.md` files keyed by tag ID."""
     cues_dir = workspace_root / CUES_DIRNAME
     if not cues_dir.is_dir() or cues_dir.is_symlink():
         return {}
     loaded: dict[str, Source] = {}
-    for spec in FIXED_CUE_SPECS:
+    for spec in fixed_cue_specs_for(tags):
         path = cues_dir / f'{spec.id}.md'
         if not path.is_file() or path.is_symlink():
             continue

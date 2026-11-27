@@ -16,7 +16,7 @@ STEP_CHAR_LIMIT = 45
 TOTAL_CHAR_LIMIT = 240
 REDUNDANCY_WARN_THRESHOLD = 0.65
 
-_NON_CUE_INTENTS = frozenset({'greeting', 'no_action', 'unknown'})
+_NON_CUE_INTENTS = frozenset({'opening', 'closing', 'no_action', 'unknown'})
 _RAW_ID_LEAK_RE = re.compile(r'\[\[S\d+\]\]|(?<![A-Za-z0-9_])S\d{1,4}(?![A-Za-z0-9_])')
 # Concrete factual quantities (e.g., 12分, 6割, 118件, 30%, 2.5年, 10円, 1.3倍, 4人, 7社, 2L, 50万円).
 _FACT_NUM_RE = re.compile(

@@ -23,7 +23,7 @@ from .core import Cutoff, Interview, InterviewSettings, Proposal, Speaker
 from .dialogue import DialogueState, TurnAction, extract_spoken_points_local
 from .dialogue_eval_view import DialogueEvalPage
 from .generation import _StaticPlanner, dialogue_analyzer, routed_model
-from .intent import Intent, IntentPlanner
+from .intent import IntentPlanner
 from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
 from .attempts import Attempt, AttemptStore, Conditions
@@ -32,6 +32,7 @@ from .session import AnswerGeneration, DialogueAnswerGeneration
 from .llm import LLMConfig, OpenAIAnswerModel
 from .search import DocumentIndex
 from .stt_eval_view import STTEvalPage
+from .taxonomy import TagRegistry, default_tag_registry
 from .transcript_layout import Fragment
 from .transcript_topics import load_session_topic_map, topic_map_from_dialogue_state
 from .transcript_view import TimelineLegend, TranscriptView
@@ -428,6 +429,10 @@ class InterviewPage(QWidget):
         self.history.question_selected.connect(self.select_answer)
         splitter.setSizes([DESIGN_WINDOW_SIZE[0] * weight // 100 for weight in INTERVIEW_PANE_WEIGHTS])
 
+    def set_tags(self, tags: TagRegistry):
+        self.intent_badges.set_tags(tags)
+        self.history.set_tags(tags)
+
     def clear_answer_selection(self):
         self.select_answer(None)
 
@@ -687,7 +692,7 @@ class ReplayPage(InterviewPage):
         cutoff = cutoff_at(self.turns, key)
         fmt = row.format_id or row.conditions.responder
         self._answers[key] = (cutoff.question, Proposal(cutoff, row.answer, row.sources(),
-                              tuple(i.value for i in row.predicted_intents),
+                              tuple(str(i) for i in row.predicted_intents),
                               format_id=fmt), self._result_label(row))
 
     def _choose_attempt(self, _index=None):
@@ -782,18 +787,20 @@ class ReplayPage(InterviewPage):
             llm_config = self.llm_config()
             if self.temperature.value() >= 0:
                 llm_config = replace(llm_config, temperature=self.temperature.value())
+            ws_tags = self.workspace.tags()
             is_isolated = self.model_factory is routed_model and self.mode_combo.currentData() == 'isolated'
             analyzer_name = 'gold' if is_isolated else (self.analyzer.currentData() or DEFAULT_ANALYZER)
             responder_name = DEFAULT_RESPONDER
             self._use_isolated_run = is_isolated
             self._use_dialogue_run = self.model_factory is routed_model and not is_isolated
-            self._analyzer = (dialogue_analyzer(llm_config, analyzer_name=analyzer_name)
+            self._analyzer = (dialogue_analyzer(llm_config, analyzer_name=analyzer_name, tags=ws_tags)
                               if self._use_dialogue_run else None)
             self._isolated_planner = (
                 IntentPlanner(
                     None,
                     lambda prompt: OpenAIAnswerModel(llm_config, prompt=prompt),
                     responder=get_responder(responder_name),
+                    tags=ws_tags,
                 )
                 if is_isolated else None
             )
@@ -806,7 +813,7 @@ class ReplayPage(InterviewPage):
             )
             self._model = (
                 None if is_isolated else (
-                    routed_model(llm_config, analyzer_name=analyzer_name, responder_name=responder_name)
+                    routed_model(llm_config, analyzer_name=analyzer_name, responder_name=responder_name, tags=ws_tags)
                     if self.model_factory is routed_model else self.model_factory(llm_config)
                 )
             )
@@ -835,12 +842,11 @@ class ReplayPage(InterviewPage):
         self._answers[key] = (cutoff.question, None, None)
         if self._use_isolated_run and self._isolated_planner is not None:
             raw_intents = self.gold.get(key) or ('experience',)
-            intents_enum = tuple(Intent(i) for i in raw_intents)
             spoken_used: tuple[str, ...] = ()
             if self.avoid_repetition.isChecked():
                 prior_user = [t.text for t in cutoff.history[:-1] if t.speaker == Speaker.USER][-2:]
                 spoken_used = tuple(p for txt in prior_user for p in extract_spoken_points_local(txt))
-            items = tuple((intent_item, cutoff.question) for intent_item in intents_enum)
+            items = tuple((str(intent_item), cutoff.question) for intent_item in raw_intents)
             routed, intents = self._isolated_planner._route_parts(
                 cutoff, items, self._settings, self._search, spoken_points=spoken_used,
             )
@@ -1088,6 +1094,12 @@ class MainWindow(QMainWindow):
         choices.setCurrentIndex(max(0, choices.findData(selected)))
         self.stt_eval_page.set_workspace(workspace)
         self.dialogue_eval_page.set_workspace(workspace)
+        try:
+            active_tags = workspace.tags() if workspace is not None else default_tag_registry()
+        except (ValueError, OSError):
+            active_tags = default_tag_registry()
+        self.interview.set_tags(active_tags)
+        self.replay.set_tags(active_tags)
         self._buttons()
 
     def _developer_mode(self, enabled):
@@ -1140,11 +1152,14 @@ class MainWindow(QMainWindow):
             monitor, mic, settings, search, config = self.settings.session_inputs(self.workspace_page.workspace)
             use_default = self.model_factory is routed_model
             analyzer_name = self.settings.selected_analyzer()
+            ws_tags = (self.workspace_page.workspace.tags()
+                       if self.workspace_page.workspace is not None else default_tag_registry())
             model = (routed_model(config,
                                   analyzer_name=analyzer_name,
-                                  responder_name=self.settings.selected_responder())
+                                  responder_name=self.settings.selected_responder(),
+                                  tags=ws_tags)
                      if use_default else self.model_factory(config))
-            analyzer = dialogue_analyzer(config, analyzer_name=analyzer_name) if use_default else None
+            analyzer = dialogue_analyzer(config, analyzer_name=analyzer_name, tags=ws_tags) if use_default else None
             self.session.start(monitor, mic, settings, search, model,
                                auto_answer=self.settings.auto.isChecked(),
                                avoid_repetition=self.settings.avoid_repetition.isChecked(),

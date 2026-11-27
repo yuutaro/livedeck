@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
 )
 
 from .conversation_view import ConversationView
-from .fixed_cues import CUES_DIRNAME, FIXED_CUE_SPECS, FixedCueSpec
+from .fixed_cues import CUES_DIRNAME, FixedCueSpec, fixed_cue_specs_for
+from .tag_editor import TagSettingsWidget
 from .workspace import Original, Record, Records, Workspace, WorkspaceConfig, workspace_root
 
 KIND_STYLE: dict[str, tuple[str, str]] = {
@@ -393,6 +394,9 @@ class WorkspacePage(QWidget):
         self.subtabs.setObjectName('wsTabs')
         self.subtabs.addTab(self._build_records_tab(), '引用レコード')
         self.subtabs.addTab(self._build_coverage_tab(), '原本とカバレッジ')
+        self.tag_settings = TagSettingsWidget()
+        self.tag_settings.tags_changed.connect(self._on_tags_changed)
+        self.subtabs.addTab(self.tag_settings, 'タグ設定')
         self.subtabs.addTab(self._build_fixed_cues_tab(), '固定台本')
         self.subtabs.addTab(self._build_settings_tab(), '面接設定・保存済み会話')
         self.subtabs.addTab(self._build_glossary_tab(), '固有名詞辞書')
@@ -815,6 +819,9 @@ class WorkspacePage(QWidget):
         # Tab titles with counts
         self.subtabs.setTabText(0, f'引用レコード ({len(self._all_records)})')
         self.subtabs.setTabText(1, f'原本とカバレッジ ({len(self._originals)})')
+        self.tag_settings.set_workspace(self.workspace)
+        en_tags, total_tags = self.tag_settings.tab_badge_counts()
+        self.subtabs.setTabText(2, f'タグ設定 ({en_tags}/{total_tags})')
 
         # Filters
         prev_kind = self.kind_filter.currentData()
@@ -1005,11 +1012,12 @@ class WorkspacePage(QWidget):
         self.cov_viewer.setHtml(_render_coverage_html(doc, recs, has_index))
 
     def _populate_fixed_cues_list(self):
+        self._cue_specs: tuple[FixedCueSpec, ...] = fixed_cue_specs_for(self.tag_settings.registry)
         self.cue_list.blockSignals(True)
         self.cue_list.clear()
         ws = self.workspace
         created_count = 0
-        for spec in FIXED_CUE_SPECS:
+        for spec in self._cue_specs:
             path = (ws.cues_dir / f'{spec.id}.md') if ws is not None else None
             exists = bool(path is not None and path.is_file() and not path.is_symlink())
             chars = 0
@@ -1049,20 +1057,26 @@ class WorkspacePage(QWidget):
             row_l.addWidget(sub)
             self.cue_list.setItemWidget(item, row_w)
         self.cue_list.blockSignals(False)
-        self.subtabs.setTabText(2, f'固定台本 ({created_count}/{len(FIXED_CUE_SPECS)})')
+        self.subtabs.setTabText(3, f'固定台本 ({created_count}/{len(self._cue_specs)})')
         if self.cue_list.count():
             self.cue_list.setCurrentRow(0)
             self._show_selected_cue(0)
         else:
             self._show_selected_cue(-1)
 
+    def _on_tags_changed(self):
+        en_tags, total_tags = self.tag_settings.tab_badge_counts()
+        self.subtabs.setTabText(2, f'タグ設定 ({en_tags}/{total_tags})')
+        self._populate_fixed_cues_list()
+        self.changed.emit()
+
     def _selected_cue_spec(self) -> FixedCueSpec | None:
         item = self.cue_list.currentItem()
         cue_id = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-        return next((s for s in FIXED_CUE_SPECS if s.id == cue_id), None)
+        return next((s for s in self._cue_specs if s.id == cue_id), None)
 
     def _show_selected_cue(self, row: int):
-        spec = FIXED_CUE_SPECS[row] if 0 <= row < len(FIXED_CUE_SPECS) else None
+        spec = self._cue_specs[row] if 0 <= row < len(self._cue_specs) else None
         ws = self.workspace
         if spec is None or ws is None:
             self.cue_header.setText('ワークスペースを選択してください')
@@ -1127,7 +1141,7 @@ class WorkspacePage(QWidget):
 
     def _populate_glossary_view(self):
         if self._records_obj is None:
-            self.subtabs.setTabText(4, '固有名詞辞書 (0)')
+            self.subtabs.setTabText(5, '固有名詞辞書 (0)')
             self.glossary_prompt_view.setPlainText('')
             self.glossary_meta.setText('固有名詞・重要語辞書 (glossary)')
             self.glossary_browser.setHtml(
@@ -1137,7 +1151,7 @@ class WorkspacePage(QWidget):
 
         entries = self._records_obj.effective_glossary()
         is_explicit = bool(self._records_obj.glossary)
-        self.subtabs.setTabText(4, f'固有名詞辞書 ({len(entries)})')
+        self.subtabs.setTabText(5, f'固有名詞辞書 ({len(entries)})')
         source_note = '準備時に確定済み' if is_explicit else 'ルールベース自動抽出（フォールバック）'
         self.glossary_meta.setText(f'固有名詞・重要語辞書 · {len(entries)}語（{source_note}）')
         self.glossary_prompt_view.setPlainText(self._records_obj.stt_initial_prompt())

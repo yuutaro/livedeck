@@ -46,6 +46,6 @@
     {"turn_id": "t0077", "expected_action": "continue", "expected_intents": ["reverse_question"], "relevant_record_ids": [], "topic_group": "reverse_q", "notes": "逆質問の促し2"},
     {"turn_id": "t0079", "expected_action": "continue", "expected_intents": ["no_action"], "relevant_record_ids": null, "topic_group": "reverse_q", "notes": "逆質問2への面接官回答（前半）"},
     {"turn_id": "t0081", "expected_action": "continue", "expected_intents": ["no_action"], "relevant_record_ids": null, "topic_group": "reverse_q", "notes": "逆質問2への面接官回答（後半）"},
-    {"turn_id": "t0083", "expected_action": "shift", "expected_intents": ["greeting"], "relevant_record_ids": [], "topic_group": "closing", "notes": "クロージング挨拶と選考案内"}
+    {"turn_id": "t0083", "expected_action": "shift", "expected_intents": ["closing"], "relevant_record_ids": [], "topic_group": "closing", "notes": "クロージング挨拶と選考案内"}
   ]
 }

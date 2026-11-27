@@ -4,14 +4,14 @@ import json
 from typing import Literal
 
 from .core import Cutoff, Speaker, Utterance
-from .intent import Intent
+from .taxonomy import TagId
 from .workspace import Strict
 
 
 class Checkpoint(Strict):
     session_id: str
     turn_id: str
-    intents: list[Intent]
+    intents: list[TagId]
     relevant_record_ids: list[str] | None = None  # [] means no ranked evidence expected.
 
 
@@ -51,7 +51,7 @@ def checkpoints_for(workspace, conversation):
         raw_intents = row.get('expected_intents') or ()
         if not turn_id or turn_id not in valid or turn_id in result or not raw_intents:
             continue
-        intents = [Intent(str(i)) for i in raw_intents]
+        intents = [str(i) for i in raw_intents]
         rel = row.get('relevant_record_ids')
         result[turn_id] = Checkpoint(
             session_id=conversation.id,
@@ -63,7 +63,7 @@ def checkpoints_for(workspace, conversation):
 
 
 def gold_labels(workspace, conversation):
-    return {key: tuple(i.value for i in point.intents)
+    return {key: tuple(str(i) for i in point.intents)
             for key, point in checkpoints_for(workspace, conversation).items()}
 
 

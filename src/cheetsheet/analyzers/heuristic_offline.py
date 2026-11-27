@@ -62,7 +62,7 @@ class HeuristicDialogueAnalyzer:
                 action=TurnAction.SHIFT,
                 topic_label='クロージング',
                 resolved_question=latest_text,
-                parts=(AnalyzedPart('greeting'),),
+                parts=(AnalyzedPart('closing'),),
                 utterance_ids=tuple(r.turn_id for r in pending),
             )
         if not _QUESTION_END_RE.search(latest_text):

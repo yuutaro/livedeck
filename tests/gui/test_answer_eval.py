@@ -8,7 +8,7 @@ from PySide6.QtTest import QTest
 from cheetsheet.core import AnswerDelta, Cutoff, Proposal, Speaker, Utterance
 from cheetsheet.conversations import ConversationStore
 from cheetsheet.gui import InterviewPage, ReplayPage
-from cheetsheet.intent import Intent, IntentPart, IntentPlanner
+from cheetsheet.intent import IntentPart, IntentPlanner
 from cheetsheet.llm import LLMConfig
 from cheetsheet.workspace import Workspace
 from cheetsheet.transcript_layout import Fragment
@@ -41,7 +41,7 @@ def test_live_history_not_overwritten_by_incoming_stream(qt_app):
     view.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in turns))
     view.live_question('質問1')
     view.live_proposal(Proposal(Cutoff(1, turns[:1], '質問1'), '最初の案', intents=('experience',)))
-    assert '経験・経歴' in [w.text() for w in view.intent_badges.dynamic]
+    assert '経験・実績・研究' in [w.text() for w in view.intent_badges.dynamic]
     view.select_answer(1)
     view.live_question('質問2')
     view.live_proposal(Proposal(Cutoff(2, turns, '質問2'), '次の案'))
@@ -66,7 +66,7 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
 
     async def classify(text, history):
         classifier_input.append((text, history))
-        return [IntentPart(Intent.VALUES, 0, len(text))]  # Deliberate mismatch.
+        return [IntentPart('values', 0, len(text))]  # Deliberate mismatch.
 
     view = ReplayPage(lambda: LLMConfig('http://localhost:8000/v1', 'テストモデル'),
                       lambda _: IntentPlanner(classify, lambda prompt: model))
@@ -76,7 +76,7 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     view.show()
     qt_app.processEvents()
     click_timeline_record(view, 2)
-    assert view._selected == 3 and '経験・経歴' in [w.text() for w in view.intent_badges.dynamic]
+    assert view._selected == 3 and '経験・実績・研究' in [w.text() for w in view.intent_badges.dynamic]
     table = view.history._timeline_table
     assert table.columns() == 5
     for col in range(table.columns()):
@@ -99,7 +99,7 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     assert view.job is None
     assert [t.text for t in classifier_input[0][1]] == [t.text for t in saved.turns[:3]]
     assert [t.text for t in model.requests[0].cutoff.history] == [t.text for t in saved.turns[:3]]
-    assert {'価値観', '! 不一致'} <= {w.text() for w in view.intent_badges.dynamic}
+    assert {'価値観・判断軸', '! 不一致'} <= {w.text() for w in view.intent_badges.dynamic}
     assert view.history._intent_marks[3] == ('values',)
     assert 'テストAの提案' in view.answer.toPlainText()
     turn_id = saved.turns[2].id

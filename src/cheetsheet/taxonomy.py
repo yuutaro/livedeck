@@ -1,20 +1,81 @@
-"""Extensible intent tag taxonomy and routing registry (Single Source of Truth)."""
+"""Extensible intent tag taxonomy, type aliases, and routing registry (Single Source of Truth)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
-from typing import Any
+import re
+from typing import Any, Literal
+
+# Type aliases (equivalent to TypeScript `type TagId = string` and union types)
+TagId = str
+
+BuiltinTagId = Literal[
+    'opening',
+    'closing',
+    'self_intro',
+    'experience',
+    'motivation',
+    'knowledge',
+    'values',
+    'reverse_question',
+    'logistics',
+    'no_action',
+    'unknown',
+]
+
+ResponseMode = Literal[
+    'no_action',
+    'fixed_phrase',
+    'fixed_script',
+    'cue_card',
+    'knowledge_card',
+]
+
+RESPONSE_MODE_LABELS: dict[ResponseMode, str] = {
+    'no_action': '応答不要（0ms スキップ）',
+    'fixed_phrase': '定型文（0ms 固定フレーズ）',
+    'fixed_script': '固定台本（0ms Markdown）',
+    'cue_card': 'カンペ生成（LLM）',
+    'knowledge_card': '専門解説（LLM · 知識向け）',
+}
+
+TAG_ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,39}$')
+HEX_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
+
+BUILTIN_TAG_IDS: frozenset[str] = frozenset({
+    'opening', 'closing', 'self_intro', 'experience', 'motivation',
+    'knowledge', 'values', 'reverse_question', 'logistics', 'no_action', 'unknown',
+})
+
+NON_DISABLEABLE_TAG_IDS: frozenset[str] = frozenset({'no_action', 'unknown'})
+
+TAG_COLOR_PALETTE: tuple[tuple[str, str], ...] = (
+    ('スカイ', '#81d4fa'),
+    ('ティール', '#7dd3c8'),
+    ('インディゴ', '#a9baff'),
+    ('ミント', '#71ddc1'),
+    ('アンバー', '#ffc477'),
+    ('ラベンダー', '#c9a7ff'),
+    ('ローズ', '#ffa9cb'),
+    ('ライム', '#c2db89'),
+    ('イエロー', '#f5df83'),
+    ('ピーチ', '#f5a97f'),
+    ('スレート', '#aab7ca'),
+    ('コーラル', '#ff9b91'),
+)
 
 
 @dataclass(frozen=True, slots=True)
 class IntentTagSpec:
-    """Definition of a single classification tag, its prompt boundary rule, and routing policy."""
+    """Definition of a single classification tag, its visual style, prompt rule, and routing policy."""
 
-    id: str
+    id: TagId
     label: str
     description: str
-    actionable: bool = True
+    color: str = '#aab7ca'
+    enabled: bool = True
+    response_mode: ResponseMode = 'cue_card'
     instruction: str = ''
     fixed: tuple[str, ...] = ()
     searchable: tuple[str, ...] = ()
@@ -22,20 +83,39 @@ class IntentTagSpec:
     web_policy: str = 'disabled'
     isolate_context: bool = False
     fixed_response: str = ''
-    response_format: str = 'cue_card'
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.strip():
             raise ValueError('タグ ID は空にできません。')
+        if not TAG_ID_RE.fullmatch(self.id):
+            raise ValueError(f'タグ ID は半角小文字英数字とアンダースコアのみ使用できます: {self.id}')
+        if not self.label or not self.label.strip():
+            raise ValueError(f'タグ {self.id} には表示名が必要です。')
         if not self.description or not self.description.strip():
-            raise ValueError(f'タグ {self.id} には境界ルール説明が必要です。')
+            raise ValueError(f'タグ {self.id} には判定ルール説明が必要です。')
+        if not HEX_COLOR_RE.fullmatch(self.color):
+            raise ValueError(f'タグ {self.id} の色は #RRGGBB 形式で指定してください: {self.color}')
+        if self.response_mode not in RESPONSE_MODE_LABELS:
+            raise ValueError(f'不明な回答方式です: {self.response_mode}')
+
+    @property
+    def actionable(self) -> bool:
+        return self.response_mode in ('fixed_script', 'cue_card', 'knowledge_card')
+
+    @property
+    def uses_llm(self) -> bool:
+        return self.response_mode in ('fixed_script', 'cue_card', 'knowledge_card')
+
+    @property
+    def is_builtin(self) -> bool:
+        return self.id in BUILTIN_TAG_IDS
 
 
 class TagRegistry:
-    """Mutable registry of IntentTagSpec allowing add/remove/update without touching classifier or router code."""
+    """Mutable registry of IntentTagSpec allowing enable/disable/add/update without touching core code."""
 
     def __init__(self, specs: Iterable[IntentTagSpec] = ()) -> None:
-        self._specs: dict[str, IntentTagSpec] = {}
+        self._specs: dict[TagId, IntentTagSpec] = {}
         for spec in specs:
             self.register(spec)
 
@@ -49,21 +129,34 @@ class TagRegistry:
             raise KeyError(f'更新対象のタグ ID が見つかりません: {spec.id}')
         self._specs[spec.id] = spec
 
-    def unregister(self, tag_id: str) -> IntentTagSpec:
+    def unregister(self, tag_id: TagId) -> IntentTagSpec:
         if tag_id not in self._specs:
             raise KeyError(f'削除対象のタグ ID が見つかりません: {tag_id}')
         return self._specs.pop(tag_id)
 
-    def get(self, tag_id: str) -> IntentTagSpec:
+    def get(self, tag_id: TagId) -> IntentTagSpec:
         if tag_id not in self._specs:
             raise KeyError(f'未登録のタグ ID です: {tag_id}')
         return self._specs[tag_id]
 
-    def has(self, tag_id: str) -> bool:
+    def has(self, tag_id: TagId) -> bool:
         return tag_id in self._specs
 
     def clone(self) -> TagRegistry:
         return TagRegistry(self._specs.values())
+
+    def active_registry(self) -> TagRegistry:
+        """Return a TagRegistry containing only enabled tags (used by mid-stage analyzers)."""
+        return TagRegistry(spec for spec in self._specs.values() if spec.enabled)
+
+    def enabled_specs(self) -> tuple[IntentTagSpec, ...]:
+        return tuple(spec for spec in self._specs.values() if spec.enabled)
+
+    def style_for(self, tag_id: TagId) -> tuple[str, str]:
+        spec = self._specs.get(tag_id)
+        if spec is None:
+            return (tag_id, '#aab7ca')
+        return (spec.label, spec.color)
 
     def __len__(self) -> int:
         return len(self._specs)
@@ -71,13 +164,13 @@ class TagRegistry:
     def __iter__(self) -> Iterator[IntentTagSpec]:
         return iter(self._specs.values())
 
-    def tag_ids(self) -> tuple[str, ...]:
+    def tag_ids(self) -> tuple[TagId, ...]:
         return tuple(self._specs.keys())
 
-    def actionable_ids(self) -> frozenset[str]:
+    def actionable_ids(self) -> frozenset[TagId]:
         return frozenset(spec.id for spec in self._specs.values() if spec.actionable)
 
-    def non_actionable_ids(self) -> frozenset[str]:
+    def non_actionable_ids(self) -> frozenset[TagId]:
         return frozenset(spec.id for spec in self._specs.values() if not spec.actionable)
 
     def render_prompt_rules(self) -> str:
@@ -92,7 +185,9 @@ class TagRegistry:
                     'id': spec.id,
                     'label': spec.label,
                     'description': spec.description,
-                    'actionable': spec.actionable,
+                    'color': spec.color,
+                    'enabled': spec.enabled,
+                    'response_mode': spec.response_mode,
                     'instruction': spec.instruction,
                     'fixed': list(spec.fixed),
                     'searchable': list(spec.searchable),
@@ -100,7 +195,6 @@ class TagRegistry:
                     'web_policy': spec.web_policy,
                     'isolate_context': spec.isolate_context,
                     'fixed_response': spec.fixed_response,
-                    'response_format': spec.response_format,
                 }
                 for spec in self._specs.values()
             ],
@@ -117,7 +211,9 @@ class TagRegistry:
                 id=str(row['id']),
                 label=str(row.get('label') or row['id']),
                 description=str(row['description']),
-                actionable=bool(row.get('actionable', True)),
+                color=str(row.get('color') or '#aab7ca'),
+                enabled=bool(row.get('enabled', True)),
+                response_mode=str(row.get('response_mode', 'cue_card')),  # type: ignore[arg-type]
                 instruction=str(row.get('instruction', '')),
                 fixed=tuple(row.get('fixed') or ()),
                 searchable=tuple(row.get('searchable') or ()),
@@ -125,32 +221,43 @@ class TagRegistry:
                 web_policy=str(row.get('web_policy', 'disabled')),
                 isolate_context=bool(row.get('isolate_context', False)),
                 fixed_response=str(row.get('fixed_response', '')),
-                response_format=str(row.get('response_format', 'cue_card')),
             ))
         return cls(specs)
 
 
 _EXPERIENCE_KINDS = ('experience', 'research', 'es')
 
-_DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
+DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
     IntentTagSpec(
-        id='greeting',
-        label='挨拶・クロージング',
+        id='opening',
+        label='オープニング',
         description=(
-            '面接の開始・終了の挨拶。終了時の「本日は以上です。結果連絡は後日ご案内します。ありがとうございました」'
-            'のようなクロージング全体も含む。会話途中の相づちや感謝（「なるほど、ありがとうございます」）は greeting ではなく no_action。'
+            '面接の開始の挨拶（「本日はお時間をいただきありがとうございます。どうぞよろしくお願いいたします」など）。'
+            '会話途中の相づちや感謝（「なるほど、ありがとうございます」）は opening ではなく no_action。'
         ),
-        actionable=False,
+        color='#81d4fa',
+        response_mode='fixed_phrase',
         fixed_response='よろしくお願いいたします。',
+    ),
+    IntentTagSpec(
+        id='closing',
+        label='クロージング',
+        description=(
+            '面接の終了案内・締めの挨拶（「本日は以上です。結果連絡は後日ご案内します。ありがとうございました」'
+            'のようなクロージング全体）。'
+        ),
+        color='#7dd3c8',
+        response_mode='fixed_phrase',
+        fixed_response='本日は貴重なお時間をいただきありがとうございました。引き続きよろしくお願いいたします。',
     ),
     IntentTagSpec(
         id='self_intro',
         label='自己紹介',
         description='自己紹介の依頼。',
-        actionable=True,
+        color='#a9baff',
+        response_mode='fixed_script',
         instruction='所属・職歴や研究・アピール点を短くまとめる。指定された長さに合わせ、情報不足なら骨子だけ。',
         fixed=('profile', 'self_intro'),
-        response_format='fixed_script',
     ),
     IntentTagSpec(
         id='experience',
@@ -159,7 +266,8 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '応募者本人の過去の経験・実績・研究・アルバイト・課外活動・自分の実装や取り組みの深掘り。'
             '面接官自身の体験談や、資格・免許の有無・運転頻度などの条件確認は含めない。'
         ),
-        actionable=True,
+        color='#71ddc1',
+        response_mode='cue_card',
         instruction='本人の実話から使える事例と、話す順序・具体点を短く。深掘りでは直前の本人発言を優先。',
         searchable=_EXPERIENCE_KINDS,
     ),
@@ -170,16 +278,21 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '応募先企業・業界・職種への志望理由、志望度、競合他社との違いや比較軸（「他社でもできるのでは？」）、'
             '募集職種の現場実務（泥臭さ・大変さを含む）に対するイメージ・理解の確認。'
         ),
-        actionable=True,
+        color='#ffc477',
+        response_mode='cue_card',
         instruction='企業の具体点・本人の関心・接点を分ける。根拠のない企業情報や本人の動機を作らない。',
         fixed=('company', 'job', 'motivation'),
         searchable=('company', 'job', 'motivation'),
     ),
     IntentTagSpec(
         id='knowledge',
-        label='専門知識試問',
-        description='一般的な専門知識・技術概念の口頭試問（例：DNSやTCPの仕組み）。本人の実装経験は experience。',
-        actionable=True,
+        label='専門質問',
+        description=(
+            '一般的な専門知識・技術概念・業界用語・仕組みの解説を問う質問（例：URL入力から表示までの仕組み、'
+            'DNSやTCP、マーケティングの4P、P/LとB/Sの違い）。本人の実装経験は experience。'
+        ),
+        color='#c9a7ff',
+        response_mode='knowledge_card',
         instruction='先に結論、次に主要な手順や理由。条件で異なる点は必要に応じて明記する。',
         searchable=('knowledge',),
         effort='detailed',
@@ -192,7 +305,8 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '仕事観・就活の判断軸・一般的な仮定状況での行動判断（「意見が対立したらどうするか」「希望外の配属ならどうするか」）。'
             '特定企業の職種イメージ確認は motivation。'
         ),
-        actionable=True,
+        color='#ffa9cb',
+        response_mode='cue_card',
         instruction='判断軸、その判断が表れた事例の順。仮定と実体験を区別する。',
         fixed=('values',),
         searchable=_EXPERIENCE_KINDS,
@@ -204,7 +318,8 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '応募者からの質問（逆質問）を求める発話。面接官が前の逆質問に回答した末尾で'
             '「他に質問はありますか？」と促す場合も reverse_question のみ。'
         ),
-        actionable=True,
+        color='#c2db89',
+        response_mode='cue_card',
         instruction='企業への具体的な質問候補を1〜3件。既に会話で説明された内容は避ける。',
         fixed=('company', 'job'),
         searchable=('company', 'job'),
@@ -216,7 +331,8 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '応募者に対して勤務条件や事務的事実を尋ねる質問（入社時期、転勤・配属地、通勤、資格・普通免許と運転状況、'
             '他社の選考状況・受けている業界や企業）。※音声/映像の接続確認、面接官からの一方的な説明予告・結果連絡案内は logistics ではない。'
         ),
-        actionable=True,
+        color='#f5df83',
+        response_mode='cue_card',
         instruction='確認できる条件だけ答える。資料にない条件は、本人の実際の予定を答えるよう促す。',
         fixed=('constraints',),
         searchable=('job',),
@@ -229,21 +345,23 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '応募者回答への要約・感想・称賛・フォロー、逆質問に対する面接官の回答・説明、'
             '面接官からの一方的な会社説明・説明予告）。'
         ),
-        actionable=False,
+        color='#aab7ca',
+        response_mode='no_action',
         fixed_response='',
     ),
     IntentTagSpec(
         id='unknown',
         label='不明',
         description='上記のいずれにも該当しない不明な要求。',
-        actionable=False,
+        color='#ff9b91',
+        response_mode='fixed_phrase',
         fixed_response='質問の意図を確認してから答える。',
     ),
 )
 
 
 def default_tag_registry() -> TagRegistry:
-    return TagRegistry(_DEFAULT_TAG_SPECS)
+    return TagRegistry(DEFAULT_TAG_SPECS)
 
 
 DEFAULT_TAG_REGISTRY = default_tag_registry()

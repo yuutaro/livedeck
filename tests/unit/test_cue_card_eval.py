@@ -77,9 +77,11 @@ def test_cue_card_quality_detects_id_leaks_ungrounded_numbers_and_redundancy():
     assert q_dup.spoken_overlap_ratio is not None and q_dup.spoken_overlap_ratio >= 0.65
     assert any('重複率' in w for w in q_dup.warnings)
 
-    # Pure greeting is marked not applicable.
-    q_greet = evaluate_cue_card('よろしくお願いいたします。', intents=['greeting'])
-    assert q_greet.applicable is False
+    # Pure opening/closing is marked not applicable.
+    q_open = evaluate_cue_card('よろしくお願いいたします。', intents=['opening'])
+    assert q_open.applicable is False
+    q_close = evaluate_cue_card('本日はありがとうございました。', intents=['closing'])
+    assert q_close.applicable is False
 
 
 def test_dialogue_state_accumulates_spoken_points_and_injects_into_answer_payload():

@@ -1,15 +1,14 @@
-"""Shared visual vocabulary for intent chips and timeline markers."""
+"""Shared visual vocabulary for intent chips and timeline markers driven by TagRegistry."""
 
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QSizePolicy, QVBoxLayout, QWidget
 
-INTENT_STYLE = {
-    'greeting': ('挨拶', '#81d4fa'), 'self_intro': ('自己紹介', '#a9baff'),
-    'experience': ('経験・経歴', '#71ddc1'), 'motivation': ('志望動機', '#ffc477'),
-    'knowledge': ('口頭試問', '#c9a7ff'), 'values': ('価値観', '#ffa9cb'),
-    'reverse_question': ('逆質問', '#c2db89'), 'logistics': ('事務確認', '#f5df83'),
-    'no_action': ('応答不要', '#aab7ca'), 'unknown': ('不明', '#ff9b91'),
-}
+from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
+
+
+def intent_style(tag_id: str, tags: TagRegistry = DEFAULT_TAG_REGISTRY) -> tuple[str, str]:
+    """Return (label, hex_color) for a tag ID from the active TagRegistry."""
+    return tags.style_for(tag_id)
 
 
 class ChipFlow(QLayout):
@@ -33,6 +32,14 @@ class ChipFlow(QLayout):
         if 0 <= index < len(self.items):
             return self.items.pop(index)
         return None
+
+    def clear_widgets(self):
+        while self.count():
+            item = self.takeAt(0)
+            if item is not None and item.widget() is not None:
+                w = item.widget()
+                w.hide()
+                w.deleteLater()
 
     def minimumSize(self):
         size = QSize(0, 0)
@@ -77,10 +84,10 @@ def _card():
     return card, layout
 
 
-def _chips(flow, keys, *, muted=False):
+def _chips(flow, keys, *, tags: TagRegistry = DEFAULT_TAG_REGISTRY, muted: bool = False):
     widgets = []
     for key in keys:
-        name, color = INTENT_STYLE.get(key, (key, '#aab7ca'))
+        name, color = intent_style(key, tags)
         chip = QLabel(name)
         chip.setTextFormat(Qt.TextFormat.PlainText)
         chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -92,18 +99,20 @@ def _chips(flow, keys, *, muted=False):
 
 
 class IntentBadges(QWidget):
-    def __init__(self, *, comparison=False, show_legend=False):
+    def __init__(self, *, comparison=False, show_legend=False, tags: TagRegistry = DEFAULT_TAG_REGISTRY):
         super().__init__()
         self.comparison = comparison
         self.show_legend = show_legend or comparison
+        self._tags = tags
         self.stack = QHBoxLayout(self) if self.show_legend else QVBoxLayout(self)
         self.stack.setContentsMargins(0, 0, 0, 0)
         self.stack.setSpacing(6)
+        self.legend = None
         if self.show_legend:
             card, layout = _card()
             layout.addWidget(QLabel('種別一覧'))
             self.legend = ChipFlow()
-            _chips(self.legend, INTENT_STYLE, muted=True)
+            _chips(self.legend, [spec.id for spec in self._tags.enabled_specs()], tags=self._tags, muted=True)
             layout.addLayout(self.legend)
             layout.addStretch()
             self.legend_card = card
@@ -113,12 +122,24 @@ class IntentBadges(QWidget):
         self._displayed = None
         self.show_intents()
 
+    def set_tags(self, tags: TagRegistry):
+        self._tags = tags
+        if self.legend is not None:
+            self.legend.clear_widgets()
+            _chips(self.legend, [spec.id for spec in self._tags.enabled_specs()], tags=self._tags, muted=True)
+        prev = self._displayed
+        self._displayed = None
+        if prev is not None:
+            self.show_intents(*prev)
+        else:
+            self.show_intents()
+
     def _summary_card(self, title, keys):
         card, layout = _card()
         heading = QLabel(title)
         layout.addWidget(heading)
         flow = ChipFlow()
-        widgets = _chips(flow, keys)
+        widgets = _chips(flow, keys, tags=self._tags)
         layout.addLayout(flow)
         self.dynamic.extend([heading, *widgets])
         return card
@@ -132,7 +153,7 @@ class IntentBadges(QWidget):
             self.dynamic.append(placeholder)
             return
         flow = ChipFlow()
-        for chip in _chips(flow, keys):
+        for chip in _chips(flow, keys, tags=self._tags):
             chip.setToolTip(f'{role}：{chip.text()}')
             self.dynamic.append(chip)
         row.addLayout(flow, 1)

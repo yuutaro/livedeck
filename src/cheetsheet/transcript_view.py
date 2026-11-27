@@ -9,7 +9,8 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QTextEdit, QWidget
 
 from .core import Speaker
-from .intent_badges import INTENT_STYLE
+from .intent_badges import intent_style
+from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 from .transcript_layout import display_runs, sentence_offsets
 from .transcript_topics import (
     DEFAULT_TRANSCRIPT_LAYOUT,
@@ -146,6 +147,10 @@ class TranscriptView(QTextEdit):
                 fmt.setBottomBorderBrush(QColor(_TIMELINE_BORDER))
             cell.setFormat(fmt)
 
+    def set_tags(self, tags: TagRegistry):
+        self._tags = tags
+        self._render()
+
     def set_answers(self, keys, selected, marks=None):
         keys, marks = frozenset(keys), marks or {}
         if (keys, selected, marks) != (self._answer_keys, self._selected_key, self._intent_marks):
@@ -159,7 +164,7 @@ class TranscriptView(QTextEdit):
 
     def _actions(self, cursor, key, accent, *, painted_button=False):
         for intent in self._intent_marks.get(key, ()):
-            name, color = INTENT_STYLE.get(intent, (intent, '#aab7ca'))
+            name, color = intent_style(intent, getattr(self, '_tags', DEFAULT_TAG_REGISTRY))
             fmt = _ink(color, small=True)
             fmt.setToolTip(name)
             cursor.insertText('● ', fmt)
@@ -434,7 +439,7 @@ class TranscriptView(QTextEdit):
                 if topic.intents:
                     hc.insertText('   ', _ink('#8f9baa', small=True))
                     for intent in topic.intents:
-                        name, icol = INTENT_STYLE.get(intent, (intent, '#aab7ca'))
+                        name, icol = intent_style(intent, getattr(self, '_tags', DEFAULT_TAG_REGISTRY))
                         hc.insertText(f'● {name}  ', _ink(icol, small=True, bold=True))
                 continue
 

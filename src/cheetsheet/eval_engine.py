@@ -25,11 +25,12 @@ from .core import Cutoff, Interview, InterviewSettings, Speaker, Utterance
 from .cue_card_eval import CueCardQuality, evaluate_cue_card
 from .dialogue import DialogueState, extract_spoken_points_local
 from .generation import _StaticPlanner, analyze_and_generate, generate_answer, routed_model
-from .intent import ROUTES, Intent, IntentPlanner
+from .intent import ROUTES, IntentPlanner, routes_from_registry
 from .llm import LLMConfig, OpenAIAnswerModel
 from .replay import checkpoints_for, cutoff_at, replay_turns
 from .responders import DEFAULT_RESPONDER, get_responder
 from .search import DocumentIndex
+from .taxonomy import TagId
 from .workspace import Strict, Workspace
 
 EvalStage = Literal['retrieval', 'intent', 'answer', 'e2e']
@@ -45,7 +46,7 @@ class SingleTurnCase(Strict):
     id: str = Field(min_length=1)
     history: list[EvalTurn] = Field(default_factory=list)
     question: str = Field(min_length=1)
-    intents: list[Intent] = Field(min_length=1)
+    intents: list[TagId] = Field(min_length=1)
     notes: str = ''
 
 
@@ -83,7 +84,7 @@ class EvalCase(Strict):
     turn_id: str | None = None
     turns: list[EvalTurn]
     question: str
-    gold_intents: list[Intent]
+    gold_intents: list[TagId]
     relevant_record_ids: list[str] | None = None
     notes: str = ''
 
@@ -325,8 +326,8 @@ def _cutoff_from_case(case: EvalCase) -> Cutoff:
     return cutoff_at(utterances, len(utterances))
 
 
-def _intents_allow_search(intents: list[Intent]) -> bool:
-    return any((route := ROUTES.get(item)) is not None and bool(route.searchable) for item in intents)
+def _intents_allow_search(intents: list[TagId], routes=ROUTES) -> bool:
+    return any((route := routes.get(item)) is not None and bool(route.searchable) for item in intents)
 
 
 def _score_retrieval(
@@ -350,14 +351,15 @@ def _score_retrieval(
 def _eval_retrieval_case(case: EvalCase, ws: Workspace, index: DocumentIndex, titles: dict[str, str]) -> CaseResult:
     started = monotonic_ns()
     settings = ws.config().settings()
+    routes = routes_from_registry(ws.tags())
     cutoff = _cutoff_from_case(case)
     fixed_ids: list[str] = []
     ranked_ids: list[str] = []
     for item in case.gold_intents:
-        route = ROUTES.get(item)
+        route = routes.get(item)
         if route is None:
             continue
-        sub = replace(cutoff, history=()) if item == Intent.KNOWLEDGE else cutoff
+        sub = replace(cutoff, history=()) if route.isolate_context else cutoff
         injected, ranked = index.route_sources(sub, route.fixed, route.searchable, settings.target_id)
         fixed_ids.extend(s.document_id for s in injected if s.document_id)
         ranked_ids.extend(s.document_id for s in ranked if s.document_id)
@@ -366,7 +368,7 @@ def _eval_retrieval_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
     recall, precision, unexpected = _score_retrieval(
         case.relevant_record_ids,
         ranked_unique,
-        expects_no_search=not _intents_allow_search(case.gold_intents),
+        expects_no_search=not _intents_allow_search(case.gold_intents, routes),
     )
     used_ids = set(case.relevant_record_ids or ()) | set(fixed_unique) | set(ranked_unique)
     elapsed_ms = (monotonic_ns() - started) // 1_000_000
@@ -379,10 +381,10 @@ def _eval_retrieval_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
         turn_id=case.turn_id,
         question=case.question,
         history=case.turns[:-1],
-        gold_intents=[i.value for i in case.gold_intents],
+        gold_intents=list(case.gold_intents),
         predicted_intents=[],
         intent_exact=None,
-        used_intents_for_retrieval=[i.value for i in case.gold_intents],
+        used_intents_for_retrieval=list(case.gold_intents),
         gold_record_ids=case.relevant_record_ids,
         fixed_record_ids=fixed_unique,
         ranked_record_ids=ranked_unique,
@@ -406,7 +408,7 @@ async def _eval_intent_case(case: EvalCase, planner: IntentPlanner, settings: In
     except Exception as exc:
         error = str(exc) or '意図判定に失敗しました。'
     elapsed_ms = (monotonic_ns() - started) // 1_000_000
-    gold = [i.value for i in case.gold_intents]
+    gold = list(case.gold_intents)
     exact = (set(predicted) == set(gold)) if not error else False
     return CaseResult(
         case_id=case.id,
@@ -461,13 +463,11 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
     fixed_ids: list[str] = []
     evidence_texts: list[str] = []
     expected_cautions: list[str] = []
+    routes = routes_from_registry(ws.tags())
     for raw in predicted:
-        try:
-            route = ROUTES.get(Intent(raw))
-        except ValueError:
-            route = None
+        route = routes.get(raw)
         if route:
-            sub = replace(cutoff, history=()) if raw == Intent.KNOWLEDGE.value else cutoff
+            sub = replace(cutoff, history=()) if route.isolate_context else cutoff
             injected, ranked_srcs = index.route_sources(sub, route.fixed, route.searchable, settings.target_id)
             fixed_ids.extend(s.document_id for s in injected if s.document_id)
             for s in (*injected, *ranked_srcs):
@@ -478,7 +478,7 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
             evidence_texts.append(s.text)
             expected_cautions.extend(getattr(s, 'cautions', ()))
     fixed_unique = list(dict.fromkeys(fixed_ids))
-    gold = [i.value for i in case.gold_intents]
+    gold = list(case.gold_intents)
     exact = set(predicted) == set(gold)
     recall, precision, unexpected = _score_retrieval(
         case.relevant_record_ids,
@@ -566,7 +566,7 @@ async def _eval_answer_case(
     now = monotonic_ns()
     timing, error = await generate_answer(Interview(), cutoff, settings, index, static_model, now, now, update)
 
-    gold = [i.value for i in case.gold_intents]
+    gold = list(case.gold_intents)
     fixed_ids: list[str] = []
     ranked_ids: list[str] = []
     evidence_texts: list[str] = []
@@ -703,7 +703,7 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
         cue_rows = [r.cue_card for r in rows if r.cue_card is not None and r.cue_card.applicable]
         caution_rows = [c for c in cue_rows if c.caution_required]
         _, macro_f1, _ = _compute_intent_metrics(rows)
-        unknown_rate = (sum(Intent.UNKNOWN.value in r.predicted_intents for r in intent_rows) / len(intent_rows)
+        unknown_rate = (sum('unknown' in r.predicted_intents for r in intent_rows) / len(intent_rows)
                         if intent_rows else None)
         return GroupSummary(
             total=len(rows),

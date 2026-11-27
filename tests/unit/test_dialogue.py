@@ -27,14 +27,14 @@ def _u(idx: int, speaker: Speaker, text: str) -> Utterance:
 def test_tag_registry_supports_add_replace_remove_and_prompt_schema_sync():
     reg = default_tag_registry()
     assert reg.has('experience')
-    assert len(reg) == 10
+    assert len(reg) == 11
 
     # Add custom tag
     custom = IntentTagSpec(
         id='case_study',
         label='ケース面接',
         description='フェルミ推定やビジネスケースの口頭課題。',
-        actionable=True,
+        response_mode='cue_card',
         instruction='前提を置き、構造化して答える。',
         searchable=('knowledge',),
     )

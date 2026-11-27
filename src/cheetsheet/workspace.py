@@ -15,6 +15,9 @@ from .core import InterviewSettings, Source
 from .fixed_cues import CUES_DIRNAME, load_fixed_cues
 from .glossary import GlossaryCategory, build_stt_initial_prompt, extract_glossary_candidates
 from .search import DocumentIndex
+from .taxonomy import TagRegistry, default_tag_registry
+
+TAGS_FILENAME = 'tags.json'
 
 Kind = Literal['profile', 'self_intro', 'experience', 'research', 'es', 'motivation',
                'company', 'job', 'values', 'constraints', 'knowledge']
@@ -160,13 +163,43 @@ class Workspace:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
         self.config_path = self.root / 'workspace.json'
+        self.tags_path = self.root / TAGS_FILENAME
         self.documents = self.root / 'documents'
         self.cues_dir = self.root / CUES_DIRNAME
         self.records_dir = self.root / 'records'
         self.record_path = self.records_dir / 'index.json'
 
+    def tags(self) -> TagRegistry:
+        """Load workspace-scoped TagRegistry from `<workspace>/tags.json`, or default if absent."""
+        if self.tags_path.is_symlink():
+            raise ValueError('tags.json にシンボリックリンクは使用できません。')
+        if not self.tags_path.is_file():
+            return default_tag_registry()
+        raw = json.loads(self.tags_path.read_text(encoding='utf-8'))
+        return TagRegistry.from_dict(raw)
+
+    def save_tags(self, registry: TagRegistry) -> None:
+        """Atomically persist TagRegistry to `<workspace>/tags.json`."""
+        if self.tags_path.is_symlink():
+            raise ValueError('tags.json にシンボリックリンクは使用できません。')
+        payload = json.dumps(registry.to_dict(), ensure_ascii=False, indent=2) + '\n'
+        with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.root, delete=False) as f:
+            tmp = Path(f.name)
+            try:
+                f.write(payload)
+                f.flush()
+                os.replace(tmp, self.tags_path)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+    def reset_tags(self) -> TagRegistry:
+        """Remove workspace `<workspace>/tags.json` override and return default TagRegistry."""
+        if self.tags_path.is_file() and not self.tags_path.is_symlink():
+            self.tags_path.unlink()
+        return default_tag_registry()
+
     def fixed_cues(self):
-        return load_fixed_cues(self.root)
+        return load_fixed_cues(self.root, self.tags())
 
     @classmethod
     def create(cls, root, config):

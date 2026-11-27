@@ -13,6 +13,7 @@ from .dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
 from .intent import IntentPlanner
 from .llm import LLMError, OpenAIAnswerModel
 from .responders import DEFAULT_RESPONDER, get_responder
+from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 
 _SENTENCE = re.compile(r"[。！？!?]|[^\s]\n")
 
@@ -23,15 +24,25 @@ class Timing(NamedTuple):
     completion_ms: int
 
 
-def dialogue_analyzer(config, *, analyzer_name: str = DEFAULT_ANALYZER) -> DialogueAnalyzer:
-    return build_analyzer(analyzer_name, config)
+def dialogue_analyzer(
+    config,
+    *,
+    analyzer_name: str = DEFAULT_ANALYZER,
+    tags: TagRegistry = DEFAULT_TAG_REGISTRY,
+) -> DialogueAnalyzer:
+    return build_analyzer(analyzer_name, config, tags=tags.active_registry())
 
 
-def routed_model(config, *, analyzer_name: str = DEFAULT_ANALYZER,
-                 responder_name: str = DEFAULT_RESPONDER):
-    analyzer = build_analyzer(analyzer_name, config)
+def routed_model(
+    config,
+    *,
+    analyzer_name: str = DEFAULT_ANALYZER,
+    responder_name: str = DEFAULT_RESPONDER,
+    tags: TagRegistry = DEFAULT_TAG_REGISTRY,
+):
+    analyzer = build_analyzer(analyzer_name, config, tags=tags.active_registry())
     responder = get_responder(responder_name)
-    return IntentPlanner(analyzer, lambda prompt: OpenAIAnswerModel(config, prompt=prompt), responder=responder)
+    return IntentPlanner(analyzer, lambda prompt: OpenAIAnswerModel(config, prompt=prompt), responder=responder, tags=tags)
 
 
 def _enrich_proposal(proposal, responder):

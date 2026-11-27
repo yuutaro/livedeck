@@ -51,7 +51,7 @@ class Attempt(Strict):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     batch_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
     conditions: Conditions
-    predicted_intents: tuple[intent.Intent, ...] = ()
+    predicted_intents: tuple[str, ...] = ()
     answer: str = ''
     format_id: str = ''
     ranked_record_ids: tuple[str, ...] | None = None  # None for attempts predating retrieval tracking.
@@ -80,7 +80,7 @@ class Attempt(Strict):
         answer = proposal.text if proposal else ''
         fmt = proposal.format_id if proposal and proposal.format_id else ''
         return cls(conditions=conditions, batch_id=batch_id,
-                   predicted_intents=tuple(intent.Intent(i) for i in (proposal.intents if proposal else ())),
+                   predicted_intents=tuple(str(i) for i in (proposal.intents if proposal else ())),
                    answer=answer, format_id=fmt,
                    ranked_record_ids=proposal.ranked_record_ids if proposal else None,
                    cited_record_ids=[s.document_id for s in sources],

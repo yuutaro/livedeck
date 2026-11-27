@@ -11,7 +11,7 @@ from cheetsheet.eval_engine import (
     run_suite,
     save_report,
 )
-from cheetsheet.intent import Intent, IntentPart, IntentPlanner
+from cheetsheet.intent import IntentPart, IntentPlanner
 from cheetsheet.llm import LLMConfig
 from eval.runners.run_eval import main as run_eval_cli
 
@@ -41,14 +41,14 @@ def test_retrieval_stage_is_offline_deterministic_and_passes_default_gates(tmp_p
 def test_intent_stage_computes_per_class_f1_confusion_and_diff():
     async def weak_classifier(question, _history):
         # Always predict experience to generate predictable TP/FP/FN and confusions.
-        return [IntentPart(Intent.EXPERIENCE, 0, len(question))]
+        return [IntentPart('experience', 0, len(question))]
 
     async def strong_classifier(question, _history):
         if '自己紹介' in question:
-            return [IntentPart(Intent.INTRO, 0, len(question))]
+            return [IntentPart('self_intro', 0, len(question))]
         if '聞いておきたい' in question:
-            return [IntentPart(Intent.REVERSE, 0, len(question))]
-        return [IntentPart(Intent.EXPERIENCE, 0, len(question))]
+            return [IntentPart('reverse_question', 0, len(question))]
+        return [IntentPart('experience', 0, len(question))]
 
     base = asyncio.run(run_suite(
         DEFAULT_SUITE, stage='intent', repo_root=REPO_ROOT,
@@ -78,7 +78,7 @@ def test_e2e_stage_runs_generation_and_captures_answers_and_citations():
             yield AnswerDelta('テスト回答案です。', citation)
 
     async def classify(question, _history):
-        return [IntentPart(Intent.EXPERIENCE, 0, len(question))]
+        return [IntentPart('experience', 0, len(question))]
 
     report = asyncio.run(run_suite(
         DEFAULT_SUITE,

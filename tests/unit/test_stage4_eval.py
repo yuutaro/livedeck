@@ -95,15 +95,16 @@ def test_replay_checkpoints_fallback_to_dialogue_checkpoints():
     cps = checkpoints_for(ws, conv)
     # 15 substantive turns + 15 no_action turns (all continue/shift) from dialogue_checkpoints.json
     assert len(cps) == 30
-    assert cps['t0001'].intents[0].value == 'no_action'
-    assert cps['t0003'].intents[0].value == 'self_intro'
-    assert cps['t0013'].intents[0].value == 'no_action'
+    assert cps['t0001'].intents[0] == 'no_action'
+    assert cps['t0003'].intents[0] == 'self_intro'
+    assert cps['t0013'].intents[0] == 'no_action'
+    assert cps['t0083'].intents[0] == 'closing'
 
 
 def test_self_intro_fixed_script_zero_llm_and_fallback():
     from cheetsheet.attempts import Attempt, Conditions
     from cheetsheet.core import Cutoff, Interview, InterviewSettings, Source
-    from cheetsheet.intent import Intent, IntentPart, IntentPlanner
+    from cheetsheet.intent import IntentPart, IntentPlanner
     from cheetsheet.search import DocumentIndex
 
     ws = Workspace(REPO_ROOT / 'examples/workspaces/niihama-beverage')
@@ -119,7 +120,7 @@ def test_self_intro_fixed_script_zero_llm_and_fallback():
             yield AnswerDelta('一言: 自己紹介のフォールバック\n順1: 要点1')
 
     async def classify(q, _h):
-        return [IntentPart(Intent.INTRO, 0, len(q))]
+        return [IntentPart('self_intro', 0, len(q))]
 
     planner = IntentPlanner(classify, lambda _p: BoomModel())
     cutoff = Cutoff(1, (), '最初に簡単に自己紹介をお願いできますでしょうか。')

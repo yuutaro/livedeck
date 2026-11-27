@@ -42,7 +42,7 @@ def _build_llm_instructions(tags: TagRegistry) -> str:
 {tags.render_prompt_rules()}
 
 # 出力ルール
-1. 実効的な意図タグが 1 つ以上ある場合、同じ発話に含まれる greeting / no_action は出力しない。
+1. 実効的な意図タグが 1 つ以上ある場合、同じ発話に含まれる opening / closing / no_action は出力しない。
 2. 独立した複数の質問がある場合は本文順に最大 4 件まで parts に分ける。
 3. parts が 1 件のときは question を空文字 "" にしてよい。2 件以上のときだけ各意図に対応する質問部分を短く書く。'''
 

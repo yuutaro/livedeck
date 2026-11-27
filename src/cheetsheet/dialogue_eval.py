@@ -22,7 +22,7 @@ from .dialogue import (
     TurnAction,
     build_analyzer,
 )
-from .intent import ROUTES, Intent
+from .intent import routes_from_registry
 from .llm import LLMConfig
 from .title_similarity import (
     DEFAULT_TITLE_SIMILARITY_EVALUATORS,
@@ -401,8 +401,10 @@ async def evaluate_dialogue_session(
     cp_by_turn = {row['turn_id']: row for row in cp_doc['checkpoints']}
     expected_labels = _resolve_expected_topic_labels(cp_doc)
 
+    ws_tags = ws.tags()
+    routes = routes_from_registry(ws_tags)
     conv = ConversationStore(ws.root).load(session_id)
-    analyzer = build_analyzer(analyzer_id, llm_config)
+    analyzer = build_analyzer(analyzer_id, llm_config, tags=ws_tags.active_registry())
     products = index.product_readings()
     state = DialogueState()
 
@@ -437,10 +439,7 @@ async def evaluate_dialogue_session(
             if cutoff is not None and _is_answer_trigger(pred_action, pred_intents):
                 ranked_accum: list[str] = []
                 for intent_id in pred_intents:
-                    try:
-                        route = ROUTES.get(Intent(intent_id))
-                    except ValueError:
-                        route = None
+                    route = routes.get(intent_id)
                     if route and route.searchable:
                         _, ranked = index.route_sources(cutoff, route.fixed, route.searchable, settings.target_id)
                         ranked_accum.extend(s.document_id for s in ranked if s.document_id)

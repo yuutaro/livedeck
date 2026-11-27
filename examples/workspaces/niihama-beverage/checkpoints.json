@@ -14,6 +14,6 @@
     {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0021", "intents": ["logistics", "motivation"], "relevant_record_ids": []},
     {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0023", "intents": ["reverse_question"], "relevant_record_ids": []},
     {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0025", "intents": ["reverse_question"], "relevant_record_ids": []},
-    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0027", "intents": ["greeting"], "relevant_record_ids": []}
+    {"session_id": "2027-04-15_05-30-00-main1", "turn_id": "t0027", "intents": ["closing"], "relevant_record_ids": []}
   ]
 }

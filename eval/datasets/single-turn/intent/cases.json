@@ -5,13 +5,13 @@
     {
       "id": "gr01",
       "question": "本日はお時間をいただきありがとうございます。どうぞよろしくお願いいたします。",
-      "intents": ["greeting"],
+      "intents": ["opening"],
       "notes": "単独の開始挨拶"
     },
     {
       "id": "gr02",
       "question": "本日はこれで以上となります。結果については1週間以内にメールでご連絡いたします。ありがとうございました。",
-      "intents": ["greeting"],
+      "intents": ["closing"],
       "notes": "事務連絡を含む終了挨拶"
     },
     {
