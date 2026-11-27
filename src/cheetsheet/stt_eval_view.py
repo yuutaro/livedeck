@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -504,15 +505,21 @@ class STTEvalPage(QWidget):
         top.setSpacing(8)
         self.audio_label = QLabel('音声フォルダ未選択')
         self.audio_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.audio_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.audio_label.setMinimumWidth(80)
         self.pick_audio_btn = QPushButton('音声フォルダ選択')
         self.pick_audio_btn.clicked.connect(self._choose_audio_dir)
 
         self.backend_combo = QComboBox()
         self.backend_combo.setAccessibleName('ASR モデル / バックエンド')
+        self.backend_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.backend_combo.setMinimumContentsLength(8)
         self.refresh_backends()
 
         self.segmenter_combo = QComboBox()
         self.segmenter_combo.setAccessibleName('STT セグメンタ')
+        self.segmenter_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.segmenter_combo.setMinimumContentsLength(8)
         self.refresh_segmenters()
 
         self.device_combo = QComboBox()
@@ -688,11 +695,15 @@ class STTEvalPage(QWidget):
         rep_bar.setSpacing(8)
         self.session_filter_combo = QComboBox()
         self.session_filter_combo.setAccessibleName('セッション絞り込み')
+        self.session_filter_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.session_filter_combo.setMinimumContentsLength(8)
         self.session_filter_combo.addItem('全セッション', '')
         self.session_filter_combo.currentIndexChanged.connect(self._render_report_widgets)
 
         self.situation_filter_combo = QComboBox()
         self.situation_filter_combo.setAccessibleName('シチュエーション絞り込み')
+        self.situation_filter_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.situation_filter_combo.setMinimumContentsLength(8)
         self.situation_filter_combo.addItem('全シチュエーション', '')
         self.situation_filter_combo.currentIndexChanged.connect(self._render_report_widgets)
 

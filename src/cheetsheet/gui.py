@@ -548,6 +548,8 @@ class ReplayPage(InterviewPage):
         self._replay_recorded_upto = 0
         self.mode_combo = QComboBox()
         self.mode_combo.setAccessibleName('評価モード')
+        self.mode_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.mode_combo.setMinimumContentsLength(14)
         self.mode_combo.addItem('単体評価（話題分割済み正解）', 'isolated')
         self.mode_combo.addItem('通し E2E（中段アナライザ経由）', 'e2e')
         self.mode_combo.currentIndexChanged.connect(lambda _: self._refresh_answer())
@@ -1014,6 +1016,8 @@ class MainWindow(QMainWindow):
         self.replay.heading.hide()
         self.replay_sessions = QComboBox()
         self.replay_sessions.setAccessibleName('保存済みの会話')
+        self.replay_sessions.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.replay_sessions.setMinimumContentsLength(18)
         self.replay_open = QPushButton('会話を開く')
         self.replay_open.clicked.connect(self._open_replay)
         self.replay.controls.insertWidget(0, self.replay_sessions, 1)

@@ -282,7 +282,7 @@ class DialogueChartCanvas(QLabel):
         self._pixmap = QPixmap()
         self._last_rows: list[DialogueLeaderboardRow] = []
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setMinimumHeight(340)
         self.setStyleSheet('QLabel { background: #171c24; border: 1px solid #343f50; border-radius: 8px; }')
         app = QApplication.instance()

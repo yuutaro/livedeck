@@ -138,7 +138,7 @@ class AnswerChartCanvas(QLabel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setMinimumHeight(340)
         self.setStyleSheet('background: #13171d; border: 1px solid #2c3543; border-radius: 8px;')
         self._png_bytes: bytes = b''

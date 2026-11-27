@@ -89,6 +89,9 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
         qt_app.processEvents()
         assert not window.tabs.isTabVisible(review_index)
         assert window.settings.selected_analyzer() == DEFAULT_ANALYZER
+
+        # Regression guard: MainWindow minimum width must stay compact (never balloon to 3000+px).
+        assert window.minimumSizeHint().width() <= 1280
     finally:
         window.close()
         session.close()
