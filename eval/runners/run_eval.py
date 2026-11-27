@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         saved_path = save_report(report, out_path)
 
-    if not args.no_record_score and args.stage in ('answer', 'e2e'):
+    if not args.no_record_score and args.stage == 'answer':
         rec, score_path = upsert_answer_score(report, args.results_dir, runner=args.runner)
         if not args.quiet:
             print(f'Recorded Stage 4 score [{rec.record_id}]: {score_path}', file=sys.stderr)

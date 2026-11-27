@@ -119,10 +119,6 @@ def test_answer_report_widget_auto_loads_scores_and_filters_stage(tmp_path, qt_a
     try:
         assert widget.table.rowCount() == 1
         assert 'mock-model' in widget.table.item(0, 1).text()
-        widget.stage_filter.setCurrentIndex(widget.stage_filter.findData('e2e'))
-        assert widget.table.rowCount() == 0
-        widget.stage_filter.setCurrentIndex(widget.stage_filter.findData('answer'))
-        assert widget.table.rowCount() == 1
     finally:
         widget.close()
         widget.deleteLater()

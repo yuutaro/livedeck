@@ -82,6 +82,12 @@ def test_stage_answer_isolated_and_results_leaderboard(tmp_path):
     png = save_answer_leaderboard_chart(rows, tmp_path / 'chart.png')
     assert png.is_file() and png.stat().st_size > 1000
 
+    # E2E reports (via mid-stage analyzer) must be rejected from Git-tracked Stage 4 scores.
+    import pytest
+    e2e_report = report.model_copy(update={'stage': 'e2e'})
+    with pytest.raises(ValueError, match='単体評価'):
+        upsert_answer_score(e2e_report, results_dir, runner='pytest')
+
 
 def test_replay_checkpoints_fallback_to_dialogue_checkpoints():
     ws = Workspace(REPO_ROOT / 'examples/workspaces/niihama-beverage')

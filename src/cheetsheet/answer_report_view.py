@@ -45,11 +45,6 @@ class AnswerReportWidget(QWidget):
 
         bar = QHBoxLayout()
         bar.setSpacing(8)
-        self.stage_filter = QComboBox()
-        self.stage_filter.addItem('ステージ: すべて', None)
-        self.stage_filter.addItem('Stage 4 単体 (answer)', 'answer')
-        self.stage_filter.addItem('通し E2E (e2e)', 'e2e')
-        self.stage_filter.currentIndexChanged.connect(self.refresh)
         self.reload_btn = QPushButton('再読込')
         self.reload_btn.clicked.connect(self.refresh)
         self.save_png_btn = QPushButton('PNG保存')
@@ -59,7 +54,7 @@ class AnswerReportWidget(QWidget):
         self.status = QLabel('')
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setStyleSheet('color: #95a2b3; font-size: 12px;')
-        for w in (self.stage_filter, self.reload_btn, self.save_png_btn, self.copy_md_btn):
+        for w in (self.reload_btn, self.save_png_btn, self.copy_md_btn):
             bar.addWidget(w)
         bar.addWidget(self.status, 1)
         layout.addLayout(bar)
@@ -96,7 +91,7 @@ class AnswerReportWidget(QWidget):
 
     def refresh(self) -> None:
         records = load_all_answer_scores(self.results_dir)
-        rows = build_answer_leaderboard(records, stage=self.stage_filter.currentData())
+        rows = build_answer_leaderboard(records, stage='answer')
         self._rows = rows
         self.chart_canvas.set_rows(rows)
         self.table.setRowCount(len(rows))
@@ -136,7 +131,7 @@ class AnswerReportWidget(QWidget):
 
     def _copy_md(self) -> None:
         records = load_all_answer_scores(self.results_dir)
-        md = format_answer_leaderboard_markdown(records, stage=self.stage_filter.currentData())
+        md = format_answer_leaderboard_markdown(records, stage='answer')
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(md)

@@ -1,3 +1,4 @@
+import gc
 import pytest
 
 
@@ -7,4 +8,9 @@ def qt_app():
 
     app = QApplication.instance() or QApplication([])
     yield app
+    for widget in list(app.topLevelWidgets()):
+        widget.close()
+        widget.deleteLater()
+    app.processEvents()
+    gc.collect()
     app.shutdown()

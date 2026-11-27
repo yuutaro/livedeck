@@ -141,14 +141,7 @@ class AnswerChartCanvas(QLabel):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumHeight(340)
         self.setStyleSheet('background: #13171d; border: 1px solid #2c3543; border-radius: 8px;')
-        self._pixmap: QPixmap | None = None
-        app = QApplication.instance()
-        if app is not None:
-            app.aboutToQuit.connect(self._release_pixmap)
-
-    def _release_pixmap(self) -> None:
-        self._pixmap = None
-        self.clear()
+        self._png_bytes: bytes = b''
 
     def set_rows(self, rows: Sequence[AnswerLeaderboardRow]) -> None:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -157,17 +150,18 @@ class AnswerChartCanvas(QLabel):
         canvas = FigureCanvasAgg(fig)
         buf = io.BytesIO()
         canvas.print_png(buf)
-        pm = QPixmap()
-        pm.loadFromData(buf.getvalue(), 'PNG')
-        self._pixmap = pm
+        self._png_bytes = buf.getvalue()
         self._apply_scaled_pixmap()
 
     def _apply_scaled_pixmap(self) -> None:
-        if self._pixmap is None or self._pixmap.isNull():
+        if not self._png_bytes:
+            return
+        pm = QPixmap()
+        if not pm.loadFromData(self._png_bytes, 'PNG') or pm.isNull():
             return
         w = max(400, self.width() - 8)
         h = max(260, self.height() - 8)
-        self.setPixmap(self._pixmap.scaled(
+        self.setPixmap(pm.scaled(
             w, h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation,
         ))
 

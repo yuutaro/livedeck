@@ -116,8 +116,10 @@ def score_record_from_report(
     host: str = '',
     updated_at: str = '',
 ) -> AnswerScoreRecord:
-    if report.stage not in ('answer', 'e2e'):
-        raise ValueError(f'Stage 4 スコア記録は answer / e2e レポートのみ対応しています: {report.stage}')
+    if report.stage != 'answer':
+        raise ValueError(
+            f'Git 管理の Stage 4 スコア記録は単体評価 (stage="answer") のみ対象です（指定: {report.stage}）。'
+        )
     groups = sorted({c.group for c in report.cases if c.group})
     system = AnswerSystemProfile(
         stage=report.stage,
@@ -209,7 +211,7 @@ def _opt_mean(values: Sequence[float | None]) -> float | None:
 def build_answer_leaderboard(
     records: Sequence[AnswerScoreRecord],
     *,
-    stage: str | None = None,
+    stage: str | None = 'answer',
 ) -> list[AnswerLeaderboardRow]:
     filtered = [r for r in records if stage is None or r.system.stage == stage]
     by_sys: dict[str, list[AnswerScoreRecord]] = {}
@@ -262,7 +264,7 @@ def _fmt_ms(v: float | None) -> str:
 def format_answer_leaderboard_markdown(
     records: Sequence[AnswerScoreRecord],
     *,
-    stage: str | None = None,
+    stage: str | None = 'answer',
 ) -> str:
     rows = build_answer_leaderboard(records, stage=stage)
     if not rows:

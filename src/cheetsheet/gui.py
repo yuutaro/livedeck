@@ -19,16 +19,17 @@ from .analyzers import DEFAULT_ANALYZER, list_analyzers
 from .answer_report_view import AnswerReportWidget
 from .answer_view import AnswerViewHost
 from .audio import PlaybackStream, list_playback_streams, list_sources
-from .core import Interview, InterviewSettings, Proposal, Speaker
-from .dialogue import DialogueState, TurnAction
+from .core import Cutoff, Interview, InterviewSettings, Proposal, Speaker
+from .dialogue import DialogueState, TurnAction, extract_spoken_points_local
 from .dialogue_eval_view import DialogueEvalPage
-from .generation import dialogue_analyzer, routed_model
+from .generation import _StaticPlanner, dialogue_analyzer, routed_model
+from .intent import Intent, IntentPlanner
 from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
 from .attempts import Attempt, AttemptStore, Conditions
-from .responders import DEFAULT_RESPONDER
+from .responders import DEFAULT_RESPONDER, get_responder
 from .session import AnswerGeneration, DialogueAnswerGeneration
-from .llm import LLMConfig
+from .llm import LLMConfig, OpenAIAnswerModel
 from .search import DocumentIndex
 from .stt_eval_view import STTEvalPage
 from .transcript_layout import Fragment
@@ -540,8 +541,16 @@ class ReplayPage(InterviewPage):
         self.batch_size = self.batch_errors = 0
         self._analyzer = None
         self._use_dialogue_run = False
+        self._use_isolated_run = False
+        self._isolated_planner = None
+        self._topic_map = {}
         self._replay_dialogue = DialogueState()
         self._replay_recorded_upto = 0
+        self.mode_combo = QComboBox()
+        self.mode_combo.setAccessibleName('評価モード')
+        self.mode_combo.addItem('単体評価（話題分割済み正解）', 'isolated')
+        self.mode_combo.addItem('通し E2E（中段アナライザ経由）', 'e2e')
+        self.mode_combo.currentIndexChanged.connect(lambda _: self._refresh_answer())
         self.generate_all = QPushButton('一括生成')
         self.generate_all.clicked.connect(self.start_batch)
         self.analyzer = QComboBox()
@@ -567,6 +576,8 @@ class ReplayPage(InterviewPage):
 
         self.gen_controls = QHBoxLayout()
         self.gen_controls.setSpacing(8)
+        self.gen_controls.addWidget(_nowrap('モード'))
+        self.gen_controls.addWidget(self.mode_combo)
         self.gen_controls.addWidget(_nowrap('中段アナライザ'))
         self.gen_controls.addWidget(self.analyzer)
         self.gen_controls.addWidget(_nowrap('温度'))
@@ -626,6 +637,7 @@ class ReplayPage(InterviewPage):
         self._selected = None
         self._replay_dialogue = DialogueState()
         self._replay_recorded_upto = 0
+        self._topic_map = {}
         self.history.set_topic_map({})
         self.history.set_turns(())
         self.status.setText('保存済みの会話を選んでください。')
@@ -643,7 +655,8 @@ class ReplayPage(InterviewPage):
         self._chosen = {}
         self._answers = {i: (t.text, None, None) for i, t in enumerate(self.turns, 1)
                          if t.speaker == Speaker.INTERVIEWER}
-        self.history.set_topic_map(load_session_topic_map(workspace.root, conversation))
+        self._topic_map = load_session_topic_map(workspace.root, conversation)
+        self.history.set_topic_map(self._topic_map)
         self.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in self.turns))
         self._selected = next(iter(self._answers), None)
         self.status.setText(conversation.info.name)
@@ -710,8 +723,10 @@ class ReplayPage(InterviewPage):
     def _refresh_answer(self):
         super()._refresh_answer()
         available = self.job is None and not self.queue
+        is_e2e = self.mode_combo.currentData() == 'e2e'
+        self.mode_combo.setEnabled(available and bool(self._answers))
         self.generate_all.setEnabled(available and bool(self._answers))
-        self.analyzer.setEnabled(available and bool(self._answers))
+        self.analyzer.setEnabled(available and bool(self._answers) and is_e2e)
         self.temperature.setEnabled(available and bool(self._answers))
         self.avoid_repetition.setEnabled(available and bool(self._answers))
         self._refresh_attempts(available)
@@ -729,7 +744,32 @@ class ReplayPage(InterviewPage):
 
     def start_batch(self):
         if self.job is None and self._answers:
-            self._begin(list(self._answers), batch=True)
+            if self.model_factory is routed_model and self.mode_combo.currentData() == 'isolated' and self.gold:
+                keys = [k for k in self._answers if k in self.gold]
+            else:
+                keys = list(self._answers)
+            self._begin(keys, batch=True)
+
+    def _isolated_cutoff(self, key: int) -> Cutoff:
+        """Build a topic-scoped Cutoff from gold topic_map without invoking the mid-stage analyzer."""
+        base = cutoff_at(self.turns, key)
+        target_meta = self._topic_map.get(base.time_ns)
+        if target_meta is None:
+            return base
+        scoped = tuple(
+            turn for turn in base.history
+            if (meta := self._topic_map.get(turn.end_ns)) is not None and meta.topic_id == target_meta.topic_id
+        )
+        if not scoped:
+            return base
+        fragments: list[str] = []
+        for turn in reversed(scoped):
+            if turn.speaker == Speaker.INTERVIEWER:
+                fragments.append(turn.text.strip())
+            elif fragments:
+                break
+        question = '\n'.join(reversed(fragments)) if fragments else base.question
+        return Cutoff(base.time_ns, scoped, question)
 
     def _begin(self, keys, *, batch):
         try:
@@ -740,11 +780,21 @@ class ReplayPage(InterviewPage):
             llm_config = self.llm_config()
             if self.temperature.value() >= 0:
                 llm_config = replace(llm_config, temperature=self.temperature.value())
-            analyzer_name = self.analyzer.currentData() or DEFAULT_ANALYZER
+            is_isolated = self.model_factory is routed_model and self.mode_combo.currentData() == 'isolated'
+            analyzer_name = 'gold' if is_isolated else (self.analyzer.currentData() or DEFAULT_ANALYZER)
             responder_name = DEFAULT_RESPONDER
-            self._use_dialogue_run = self.model_factory is routed_model
+            self._use_isolated_run = is_isolated
+            self._use_dialogue_run = self.model_factory is routed_model and not is_isolated
             self._analyzer = (dialogue_analyzer(llm_config, analyzer_name=analyzer_name)
                               if self._use_dialogue_run else None)
+            self._isolated_planner = (
+                IntentPlanner(
+                    None,
+                    lambda prompt: OpenAIAnswerModel(llm_config, prompt=prompt),
+                    responder=get_responder(responder_name),
+                )
+                if is_isolated else None
+            )
             self._replay_dialogue = DialogueState()
             self._replay_recorded_upto = 0
             self._conditions = Conditions.capture(
@@ -752,8 +802,12 @@ class ReplayPage(InterviewPage):
                 classifier=analyzer_name,
                 responder=responder_name,
             )
-            self._model = (routed_model(llm_config, analyzer_name=analyzer_name, responder_name=responder_name)
-                           if self.model_factory is routed_model else self.model_factory(llm_config))
+            self._model = (
+                None if is_isolated else (
+                    routed_model(llm_config, analyzer_name=analyzer_name, responder_name=responder_name)
+                    if self.model_factory is routed_model else self.model_factory(llm_config)
+                )
+            )
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return
@@ -774,10 +828,26 @@ class ReplayPage(InterviewPage):
 
     def _next_job(self):
         key = self.queue.pop(0)
-        cutoff = cutoff_at(self.turns, key)
+        cutoff = self._isolated_cutoff(key) if self._use_isolated_run else cutoff_at(self.turns, key)
         self._job_key = key
         self._answers[key] = (cutoff.question, None, None)
-        if self._use_dialogue_run and self._analyzer is not None:
+        if self._use_isolated_run and self._isolated_planner is not None:
+            raw_intents = self.gold.get(key) or ('experience',)
+            intents_enum = tuple(Intent(i) for i in raw_intents)
+            spoken_used: tuple[str, ...] = ()
+            if self.avoid_repetition.isChecked():
+                prior_user = [t.text for t in cutoff.history[:-1] if t.speaker == Speaker.USER][-2:]
+                spoken_used = tuple(p for txt in prior_user for p in extract_spoken_points_local(txt))
+            items = tuple((intent_item, cutoff.question) for intent_item in intents_enum)
+            routed, intents = self._isolated_planner._route_parts(
+                cutoff, items, self._settings, self._search, spoken_points=spoken_used,
+            )
+            plan = self._isolated_planner.build_plan(routed, intents)
+            static_model = _StaticPlanner(plan, self._isolated_planner.responder)
+            self.job = AnswerGeneration(
+                Interview(), cutoff, self._settings, self._search, static_model, monotonic_ns(), self,
+            )
+        elif self._use_dialogue_run and self._analyzer is not None:
             self._advance_replay_dialogue(key)
             force = not bool(self.batch_size)
             self.job = DialogueAnswerGeneration(
