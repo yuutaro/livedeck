@@ -16,12 +16,12 @@ from PySide6.QtWidgets import (
 )
 
 from .analyzers import DEFAULT_ANALYZER, list_analyzers
+from .answer_report_view import AnswerReportWidget
 from .answer_view import AnswerViewHost
 from .audio import PlaybackStream, list_playback_streams, list_sources
 from .core import Interview, InterviewSettings, Proposal, Speaker
 from .dialogue import DialogueState, TurnAction
 from .dialogue_eval_view import DialogueEvalPage
-from .eval_view import EvalBenchmarkPage
 from .generation import dialogue_analyzer, routed_model
 from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
@@ -925,11 +925,20 @@ class MainWindow(QMainWindow):
             self._sync_workspace()
 
     def _build_review(self):
+        repo_root = Path(__file__).resolve().parents[2]
         self.review = QWidget()
         layout = QVBoxLayout(self.review)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+        self.review_tabs = QTabWidget()
+        layout.addWidget(self.review_tabs, 1)
+
+        replay_tab = QWidget()
+        replay_layout = QVBoxLayout(replay_tab)
+        replay_layout.setContentsMargins(0, 6, 0, 0)
         bar = QHBoxLayout()
         bar.addLayout(self._workspace_bar(), 1)
-        layout.addLayout(bar)
+        replay_layout.addLayout(bar)
         self.replay = ReplayPage(self.settings.llm_config, self.model_factory)
         self.replay.heading.hide()
         self.replay_sessions = QComboBox()
@@ -938,32 +947,29 @@ class MainWindow(QMainWindow):
         self.replay_open.clicked.connect(self._open_replay)
         self.replay.controls.insertWidget(0, self.replay_sessions, 1)
         self.replay.controls.insertWidget(1, self.replay_open)
-        layout.addWidget(self.replay, 1)
+        replay_layout.addWidget(self.replay, 1)
         self.replay.busy_changed.connect(self._buttons)
-        self.stt_eval_page = STTEvalPage(self.settings.llm_config,
-                                         repo_root=Path(__file__).resolve().parents[2])
+        self.review_tabs.addTab(replay_tab, '会話リプレイ')
+
+        self.answer_report = AnswerReportWidget(repo_root=repo_root)
+        self.review_tabs.addTab(self.answer_report, 'レポート')
+
+        self.stt_eval_page = STTEvalPage(self.settings.llm_config, repo_root=repo_root)
         self.stt_eval_page.busy_changed.connect(self._buttons)
         self.tabs.addTab(self.stt_eval_page, 'STT 評価')
-        self.dialogue_eval_page = DialogueEvalPage(self.settings.llm_config,
-                                                   repo_root=Path(__file__).resolve().parents[2])
+        self.dialogue_eval_page = DialogueEvalPage(self.settings.llm_config, repo_root=repo_root)
         self.dialogue_eval_page.busy_changed.connect(self._buttons)
         self.tabs.addTab(self.dialogue_eval_page, 'アナライザ評価')
-        self.tabs.addTab(self.review, '会話リプレイ')
-        self.eval_page = EvalBenchmarkPage(self.settings.llm_config,
-                                           repo_root=Path(__file__).resolve().parents[2],
-                                           model_factory=self.model_factory)
-        self.tabs.addTab(self.eval_page, '評価ベンチマーク')
+        self.tabs.addTab(self.review, '回答案評価')
         self.settings.analyzer_changed.connect(self._sync_analyzer)
         self.dialogue_eval_page.analyzer_changed.connect(self._sync_analyzer)
         self.replay.analyzer_changed.connect(self._sync_analyzer)
-        self.eval_page.analyzer_changed.connect(self._sync_analyzer)
         self._sync_analyzer(self.settings.analyzer.currentData() or DEFAULT_ANALYZER)
 
     def _sync_analyzer(self, name: str):
         self.settings.set_analyzer(name)
         self.dialogue_eval_page.set_analyzer(name)
         self.replay.set_analyzer(name)
-        self.eval_page.set_analyzer(name)
 
     def _sync_workspace(self, *_):
         workspace = self.workspace_page.workspace
@@ -1010,12 +1016,11 @@ class MainWindow(QMainWindow):
         self._buttons()
 
     def _developer_mode(self, enabled):
-        if not enabled and self.tabs.currentWidget() in (self.stt_eval_page, self.dialogue_eval_page, self.review, self.eval_page):
+        if not enabled and self.tabs.currentWidget() in (self.stt_eval_page, self.dialogue_eval_page, self.review):
             self.tabs.setCurrentWidget(self.settings)
         self.tabs.setTabVisible(self.tabs.indexOf(self.stt_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.dialogue_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
-        self.tabs.setTabVisible(self.tabs.indexOf(self.eval_page), enabled)
 
     def _open_replay(self):
         if not self.settings.developer_mode.isChecked():
@@ -1102,6 +1107,5 @@ class MainWindow(QMainWindow):
             self.replay.job.wait()
         self.stt_eval_page.stop_worker()
         self.dialogue_eval_page.stop_worker()
-        self.eval_page.stop_worker()
         self.session.close()
         super().closeEvent(event)

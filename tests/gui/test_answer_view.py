@@ -38,7 +38,7 @@ def test_main_window_omits_non_cue_card_ui_and_uses_cue_card_default(tmp_path, q
         assert not hasattr(window.settings, 'responder')
         assert not hasattr(window.replay, 'responder')
         assert not hasattr(window.replay, 'compare_responders_btn')
-        assert not hasattr(window.eval_page, 'responder_combo')
+        assert not hasattr(window, 'eval_page')
 
         window.settings.developer_mode.setChecked(True)
         qt_app.processEvents()
