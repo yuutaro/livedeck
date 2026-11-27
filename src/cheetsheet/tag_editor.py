@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
+    QColorDialog,
     QComboBox,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -63,6 +65,72 @@ def _hex_to_rgba(color: str, alpha: float) -> str:
     return f'rgba({r}, {g}, {b}, {alpha:.2f})'
 
 
+_ENABLED_BADGE_COLOR = '#71ddc1'
+_DISABLED_BADGE_COLOR = '#7c8798'
+
+
+def _status_badge_style(enabled: bool) -> str:
+    color = _ENABLED_BADGE_COLOR if enabled else _DISABLED_BADGE_COLOR
+    return (
+        f'background: {_hex_to_rgba(color, 0.16)}; color: {color}; '
+        f'border: 1px solid {_hex_to_rgba(color, 0.45)}; border-radius: 9px; '
+        'padding: 1px 7px; font-size: 10px; font-weight: bold;'
+    )
+
+
+class _ColorPaletteDialog(QDialog):
+    """Sub-window showing curated dark-theme tag color swatches plus optional custom color picker."""
+
+    def __init__(self, current_color: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('バッジ色を選択')
+        self.selected_color: str = current_color if HEX_COLOR_RE.fullmatch(current_color) else '#aab7ca'
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
+
+        hint = QLabel('プリセット色をクリックして選択してください')
+        hint.setStyleSheet('color: #aab3bf; font-size: 12px;')
+        layout.addWidget(hint)
+
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for idx, (cname, hex_col) in enumerate(TAG_COLOR_PALETTE):
+            is_cur = hex_col.lower() == self.selected_color.lower()
+            btn = QPushButton(f'● {cname}')
+            btn.setToolTip(hex_col)
+            border = f'2px solid {hex_col}' if is_cur else '1px solid #3b4658'
+            btn.setStyleSheet(
+                f'QPushButton {{ background: #1d242e; color: {hex_col}; border: {border}; '
+                'border-radius: 6px; padding: 6px 10px; font-weight: bold; text-align: left; }'
+                f'QPushButton:hover {{ background: #263040; border: 1px solid {hex_col}; }}'
+            )
+            btn.clicked.connect(lambda _=False, c=hex_col: self._choose(c))
+            grid.addWidget(btn, idx // 3, idx % 3)
+        layout.addLayout(grid)
+
+        bottom = QHBoxLayout()
+        bottom.setSpacing(8)
+        custom_btn = QPushButton('カスタム色…')
+        custom_btn.clicked.connect(self._open_custom_color)
+        cancel_btn = QPushButton('キャンセル')
+        cancel_btn.clicked.connect(self.reject)
+        bottom.addWidget(custom_btn)
+        bottom.addStretch(1)
+        bottom.addWidget(cancel_btn)
+        layout.addLayout(bottom)
+
+    def _choose(self, hex_color: str):
+        self.selected_color = hex_color
+        self.accept()
+
+    def _open_custom_color(self):
+        picked = QColorDialog.getColor(QColor(self.selected_color), self, 'カスタム色を選択')
+        if picked.isValid():
+            self._choose(picked.name())
+
+
 def _tag_row_widget(spec: IntentTagSpec) -> QWidget:
     """Explorer row: white/bright for enabled tags, muted gray for disabled tags."""
     row = QWidget()
@@ -90,15 +158,9 @@ def _tag_row_widget(spec: IntentTagSpec) -> QWidget:
     name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     top.addWidget(name, 1)
 
-    badge_text = '読込中' if spec.enabled else '無効'
-    badge_color = spec.color if spec.enabled else '#7c8798'
-    badge = QLabel(badge_text)
+    badge = QLabel('有効' if spec.enabled else '無効')
     badge.setTextFormat(Qt.TextFormat.PlainText)
-    badge.setStyleSheet(
-        f'background: {_hex_to_rgba(badge_color, 0.16)}; color: {badge_color}; '
-        f'border: 1px solid {_hex_to_rgba(badge_color, 0.45)}; border-radius: 9px; '
-        'padding: 1px 7px; font-size: 10px; font-weight: bold;'
-    )
+    badge.setStyleSheet(_status_badge_style(spec.enabled))
     badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     top.addWidget(badge)
     outer.addLayout(top)
@@ -178,8 +240,12 @@ class TagSettingsWidget(QWidget):
         self.tag_title.setObjectName('wsDetailTitle')
         self.tag_title.setTextFormat(Qt.TextFormat.PlainText)
         hdr.addWidget(self.tag_title, 1)
-        self.enabled_check = QCheckBox('有効（中段アナライザで読み込む）')
-        self.enabled_check.toggled.connect(self._on_form_edited)
+        self.enabled_badge = QLabel('有効')
+        self.enabled_badge.setTextFormat(Qt.TextFormat.PlainText)
+        self.enabled_badge.setStyleSheet(_status_badge_style(True))
+        hdr.addWidget(self.enabled_badge)
+        self.enabled_check = QCheckBox('タグを有効化')
+        self.enabled_check.toggled.connect(self._on_enabled_toggled)
         hdr.addWidget(self.enabled_check)
         r_layout.addLayout(hdr)
 
@@ -203,14 +269,16 @@ class TagSettingsWidget(QWidget):
 
         color_col = QVBoxLayout()
         color_col.setSpacing(4)
-        l2 = QLabel('バッジ色 (#RRGGBB)')
+        l2 = QLabel('バッジ色')
         l2.setObjectName('wsSectionLabel')
         color_col.addWidget(l2)
         c_input_row = QHBoxLayout()
         c_input_row.setSpacing(6)
-        self.color_preview = QLabel('  ')
-        self.color_preview.setFixedSize(22, 22)
-        c_input_row.addWidget(self.color_preview)
+        self.color_btn = QPushButton()
+        self.color_btn.setFixedSize(28, 26)
+        self.color_btn.setToolTip('クリックしてカラーパレットを開く')
+        self.color_btn.clicked.connect(self._open_color_palette)
+        c_input_row.addWidget(self.color_btn)
         self.color_edit = QLineEdit()
         self.color_edit.setMaximumWidth(96)
         self.color_edit.textEdited.connect(self._on_color_text_edited)
@@ -219,24 +287,6 @@ class TagSettingsWidget(QWidget):
         color_col.addLayout(c_input_row)
         lbl_row.addLayout(color_col, 1)
         r_layout.addLayout(lbl_row)
-
-        # Palette swatches
-        swatch_row = QHBoxLayout()
-        swatch_row.setSpacing(4)
-        self._swatch_buttons: list[tuple[str, QPushButton]] = []
-        for cname, hex_col in TAG_COLOR_PALETTE:
-            btn = QPushButton()
-            btn.setFixedSize(20, 20)
-            btn.setToolTip(f'{cname} ({hex_col})')
-            btn.setStyleSheet(
-                f'QPushButton {{ background: {hex_col}; border: 1px solid #455065; border-radius: 4px; }}'
-                f'QPushButton:hover {{ border: 2px solid #ffffff; }}'
-            )
-            btn.clicked.connect(lambda _=False, c=hex_col: self._pick_color(c))
-            swatch_row.addWidget(btn)
-            self._swatch_buttons.append((hex_col, btn))
-        swatch_row.addStretch(1)
-        r_layout.addLayout(swatch_row)
 
         # Classification rule description
         desc_lbl = QLabel('判定ルール説明（中段アナライザの分類基準）')
@@ -371,14 +421,12 @@ class TagSettingsWidget(QWidget):
 
     def _set_editor_enabled(self, enabled: bool):
         for w in (
-            self.enabled_check, self.label_edit, self.color_edit, self.desc_edit,
+            self.enabled_check, self.label_edit, self.color_btn, self.color_edit, self.desc_edit,
             self.mode_combo, self.phrase_edit, self.open_script_btn,
             self.rag_enabled_check, self.isolate_check, self.instruction_edit,
             self.save_btn,
         ):
             w.setEnabled(enabled)
-        for _, btn in self._swatch_buttons:
-            btn.setEnabled(enabled)
         for cb in self.kind_checks.values():
             cb.setEnabled(enabled)
 
@@ -429,6 +477,7 @@ class TagSettingsWidget(QWidget):
             self.tag_meta.setText(f'ID: {spec.id} · {kind_desc}')
 
             self.enabled_check.setChecked(spec.enabled)
+            self._update_enabled_badge(spec.enabled)
             can_disable = spec.id not in NON_DISABLEABLE_TAG_IDS
             self.enabled_check.setEnabled(has_ws and can_disable)
             self.delete_btn.setEnabled(has_ws and not spec.is_builtin)
@@ -456,11 +505,25 @@ class TagSettingsWidget(QWidget):
         finally:
             self._loading_form = False
 
+    def _update_enabled_badge(self, enabled: bool):
+        self.enabled_badge.setText('有効' if enabled else '無効')
+        self.enabled_badge.setStyleSheet(_status_badge_style(enabled))
+
+    def _on_enabled_toggled(self, checked: bool):
+        self._update_enabled_badge(checked)
+        self._on_form_edited()
+
     def _update_color_preview(self, color: str):
         valid = color if HEX_COLOR_RE.fullmatch(color) else '#aab7ca'
-        self.color_preview.setStyleSheet(
-            f'background: {valid}; border: 1px solid #455065; border-radius: 4px;'
+        self.color_btn.setStyleSheet(
+            f'QPushButton {{ background: {valid}; border: 1px solid #455065; border-radius: 5px; }}'
+            'QPushButton:hover { border: 2px solid #ffffff; }'
         )
+
+    def _open_color_palette(self):
+        dlg = _ColorPaletteDialog(self.color_edit.text().strip(), self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._pick_color(dlg.selected_color)
 
     def _pick_color(self, hex_color: str):
         self.color_edit.setText(hex_color)

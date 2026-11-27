@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QCoreApplication, QEvent
 
-from cheetsheet.tag_editor import TagSettingsWidget
+from cheetsheet.tag_editor import TagSettingsWidget, _ColorPaletteDialog
 from cheetsheet.workspace import Workspace, WorkspaceConfig
 
 
@@ -20,10 +20,19 @@ def test_tag_settings_widget_edit_toggle_reset(tmp_path, qt_app):
     )
     widget.tag_list.setCurrentRow(knowledge_row)
     assert widget.label_edit.text() == '専門質問'
+    assert widget.enabled_check.text() == 'タグを有効化'
     assert widget.enabled_check.isChecked()
+    assert widget.enabled_badge.text() == '有効'
     assert widget.isolate_check.isChecked()
 
     widget.enabled_check.setChecked(False)
+    assert widget.enabled_badge.text() == '無効'
+
+    dlg = _ColorPaletteDialog(widget.color_edit.text(), widget)
+    dlg._choose('#5fd4e8')
+    assert dlg.selected_color == '#5fd4e8'
+    dlg.deleteLater()
+
     widget._pick_color('#5fd4e8')
     widget._save_current_tag()
     assert ws.tags_path.is_file()
