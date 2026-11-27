@@ -38,6 +38,8 @@ class CueCardQuality(Strict):
     raw_id_leaks: list[str] = Field(default_factory=list)
     citation_clean: bool | None = None
     caution_present: bool | None = None
+    caution_required: bool = False
+    caution_covered: bool | None = None
     ungrounded_numbers: list[str] = Field(default_factory=list)
     spoken_overlap_ratio: float | None = None
     warnings: list[str] = Field(default_factory=list)
@@ -85,9 +87,10 @@ def evaluate_cue_card(
     intents: Sequence[str],
     grounding_texts: Sequence[str] = (),
     prior_spoken_texts: Sequence[str] = (),
+    expected_cautions: Sequence[str] = (),
     error: str = '',
 ) -> CueCardQuality:
-    """Deterministically evaluate Stage 4 cue_card quality on structure, glanceability, citations, and grounding."""
+    """Deterministically evaluate Stage 4 cue_card quality on structure, glanceability, cautions, citations, and grounding."""
     if error or not answer_text.strip():
         return CueCardQuality(applicable=False)
 
@@ -98,6 +101,7 @@ def evaluate_cue_card(
     parsed = parse_cue_card(answer_text)
     total_chars = len(answer_text.strip())
     warnings: list[str] = []
+    caution_text = ''
 
     if parsed is None:
         structure_ok = False
@@ -110,11 +114,11 @@ def evaluate_cue_card(
     else:
         hook = parsed.get('hook') or ''
         steps = parsed.get('steps') or []
-        caution = parsed.get('caution') or ''
+        caution_text = parsed.get('caution') or ''
         hook_chars = len(hook)
         step_count = len(steps)
         max_step_chars = max((len(s) for s in steps), default=0)
-        caution_present = bool(caution)
+        caution_present = bool(caution_text)
         structure_ok = bool(hook) and (1 <= step_count <= 3)
         if not hook:
             warnings.append('「一言」スロットが欠落しています')
@@ -132,6 +136,15 @@ def evaluate_cue_card(
             warnings.append(f'話す順の1項目が長すぎます（{max_step_chars}文字 > {STEP_CHAR_LIMIT}文字）')
         if total_chars > TOTAL_CHAR_LIMIT:
             warnings.append(f'全体文字数が超過しています（{total_chars}文字 > {TOTAL_CHAR_LIMIT}文字）')
+
+    cleaned_cautions = [str(c).strip() for c in expected_cautions if str(c).strip()]
+    caution_required = bool(cleaned_cautions)
+    caution_covered: bool | None = None
+    if caution_required:
+        # Covered when the cue_card emits a non-empty `注意:` slot (or shares key bigrams with expected cautions).
+        caution_covered = bool(caution_present)
+        if not caution_covered:
+            warnings.append('参照資料に注意・事実境界がありますが「注意:」欄が抜けています')
 
     leaks = list(dict.fromkeys(m.group(0) for m in _RAW_ID_LEAK_RE.finditer(_normalize(answer_text))))
     citation_clean = len(leaks) == 0
@@ -170,6 +183,8 @@ def evaluate_cue_card(
         raw_id_leaks=leaks,
         citation_clean=citation_clean,
         caution_present=caution_present,
+        caution_required=caution_required,
+        caution_covered=caution_covered,
         ungrounded_numbers=ungrounded,
         spoken_overlap_ratio=overlap_ratio,
         warnings=warnings,

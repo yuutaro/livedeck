@@ -147,26 +147,6 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     assert 'テストBへの言及' in view.answer.toPlainText()
     assert view.attempts.currentData() == history[turn_id][-1].id
     assert len(classifier_input) == 5  # No API activity on restore.
-    QTest.mouseClick(view.run_eval, Qt.MouseButton.LeftButton)
-    wait_for_generation()
-    assert '評価完了：3件' in view.status.text()
-    evaluation, = view.eval_store.load()
-    assert evaluation.summary()['intent_accuracy'] == 0
-    score = evaluation.turns[turn_id]
-    assert score.recall == 1 and score.precision == 1 / 3
-    assert score.ranked == ('r-33e09cc17f911fdea96b',)
-    assert view.eval_picker.currentData() == evaluation
-    view.select_answer(3)
-    assert '学園祭受付' in view.eval_detail.toPlainText()
-    assert 'Recall@3 100.0%' in view.eval_detail.toPlainText()
-    view.generate_row(3)
-    wait_for_generation()
-    assert view.eval_picker.currentIndex() == 0
-    view.load_conversation(ws, saved)
-    view.eval_picker.setCurrentIndex(1)
-    view.select_answer(3)
-    assert view._chosen[3] == score.attempt_id
-    assert view._chosen[3] != view.attempt_store.load()[turn_id][-1].id
     assert (ws.root / 'checkpoints.json').read_bytes() == (example / 'checkpoints.json').read_bytes()
     relative = Path('sessions') / saved.id / 'conversation.jsonl'
     assert (ws.root / relative).read_bytes() == (example / relative).read_bytes()

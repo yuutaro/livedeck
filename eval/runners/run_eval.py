@@ -11,6 +11,12 @@ from pathlib import Path
 import sys
 
 from cheetsheet.analyzers import DEFAULT_ANALYZER, get_analyzer_spec, list_analyzers
+from cheetsheet.answer_results import (
+    DEFAULT_ANSWER_RESULTS_DIR,
+    format_answer_leaderboard_markdown,
+    load_all_answer_scores,
+    upsert_answer_score,
+)
 from cheetsheet.eval_engine import (
     check_gates,
     compare_reports,
@@ -37,7 +43,7 @@ def build_parser(repo_root: Path) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--suite', type=Path, default=repo_root / 'eval/suites/default.json',
                         help='Suite JSON path (default: eval/suites/default.json)')
-    parser.add_argument('--stage', choices=('retrieval', 'intent', 'e2e'),
+    parser.add_argument('--stage', choices=('retrieval', 'intent', 'answer', 'e2e'),
                         help='Evaluation layer to execute')
     parser.add_argument('--analyzer', default=DEFAULT_ANALYZER,
                         help=f'Mid-stage analyzer ID (default: {DEFAULT_ANALYZER})')
@@ -59,6 +65,15 @@ def build_parser(repo_root: Path) -> argparse.ArgumentParser:
                         help='Max concurrent LLM requests for intent/e2e (default: 4)')
     parser.add_argument('--output', type=Path, help='Output RunReport JSON path')
     parser.add_argument('--no-save', action='store_true', help='Do not persist RunReport JSON')
+    parser.add_argument('--results-dir', type=Path, default=repo_root / DEFAULT_ANSWER_RESULTS_DIR,
+                        help='Git-tracked lightweight Stage 4 score directory (default: eval/results/answer)')
+    parser.add_argument('--no-record-score', action='store_true',
+                        help='Do not write lightweight score JSON to --results-dir for answer/e2e stages')
+    parser.add_argument('--import-report', type=Path,
+                        help='Import an existing answer/e2e RunReport JSON into --results-dir and exit')
+    parser.add_argument('--leaderboard', action='store_true',
+                        help='Print Stage 4 cross-run Markdown leaderboard from --results-dir')
+    parser.add_argument('--runner', default='', help='Runner label stored in lightweight score JSON')
     parser.add_argument('--compare', type=Path, help='Baseline RunReport JSON to diff against')
     parser.add_argument('--markdown', type=Path, help='Write Markdown summary report to this path')
     parser.add_argument('--json-summary', action='store_true', help='Print JSON summary instead of Markdown to stdout')
@@ -83,11 +98,23 @@ def main(argv: list[str] | None = None) -> int:
                 print(f'{spec.id}\t[{spec.format_id}]\t{spec.label} — {spec.description}')
         return 0
 
+    if args.import_report is not None:
+        imported = load_report(args.import_report)
+        rec, score_path = upsert_answer_score(imported, args.results_dir, runner=args.runner)
+        print(f'Recorded Stage 4 score [{rec.record_id}]: {score_path}', file=sys.stderr)
+        if args.leaderboard:
+            print(format_answer_leaderboard_markdown(load_all_answer_scores(args.results_dir)), end='')
+        return 0
+
+    if args.leaderboard and not args.stage:
+        print(format_answer_leaderboard_markdown(load_all_answer_scores(args.results_dir)), end='')
+        return 0
+
     if not args.stage:
-        parser.error('--stage is required unless --list-analyzers / --list-responders is passed')
+        parser.error('--stage is required unless --list-analyzers / --list-responders / --import-report / --leaderboard is passed')
 
     llm_config: LLMConfig | None = None
-    needs_llm = args.stage == 'e2e'
+    needs_llm = args.stage in ('answer', 'e2e')
     if args.stage == 'intent':
         try:
             needs_llm = get_analyzer_spec(args.analyzer).requires_llm
@@ -147,6 +174,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         saved_path = save_report(report, out_path)
 
+    if not args.no_record_score and args.stage in ('answer', 'e2e'):
+        rec, score_path = upsert_answer_score(report, args.results_dir, runner=args.runner)
+        if not args.quiet:
+            print(f'Recorded Stage 4 score [{rec.record_id}]: {score_path}', file=sys.stderr)
+
     diff = None
     if args.compare:
         diff = compare_reports(load_report(args.compare), report)
@@ -175,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
         print(markdown)
         if saved_path:
             print(f'Saved report: {saved_path}', file=sys.stderr)
+        if args.leaderboard:
+            print(format_answer_leaderboard_markdown(load_all_answer_scores(args.results_dir)), end='')
 
     if gate_failures:
         return 1

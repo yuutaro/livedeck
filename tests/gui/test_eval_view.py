@@ -46,6 +46,7 @@ def test_eval_benchmark_page_runs_retrieval_and_compares_reports(tmp_path, qt_ap
         lambda: LLMConfig('http://localhost:8000/v1', 'mock-model'),
         repo_root=REPO_ROOT,
         model_factory=lambda _cfg: IntentPlanner(classify, lambda _prompt: DummyModel()),
+        results_dir=tmp_path / 'answer_results',
     )
     page.show()
     qt_app.processEvents()
@@ -151,7 +152,7 @@ def test_main_window_toggles_eval_benchmark_tab_with_developer_mode(tmp_path, qt
         unregister_analyzer('gui-test-analyzer')
 
 
-def test_eval_benchmark_page_renders_stage4_cue_card_and_quality_warnings(qt_app):
+def test_eval_benchmark_page_renders_stage4_cue_card_and_quality_warnings(tmp_path, qt_app):
     class MixedCueModel:
         def __init__(self):
             self.calls = 0
@@ -168,10 +169,12 @@ def test_eval_benchmark_page_renders_stage4_cue_card_and_quality_warnings(qt_app
         return [IntentPart(Intent.EXPERIENCE, 0, len(question))]
 
     model = MixedCueModel()
+    results_dir = tmp_path / 'answer_results'
     page = EvalBenchmarkPage(
         lambda: LLMConfig('http://localhost:8000/v1', 'mock-model'),
         repo_root=REPO_ROOT,
         model_factory=lambda _cfg: IntentPlanner(classify, lambda _prompt: model),
+        results_dir=results_dir,
     )
     page.show()
     qt_app.processEvents()
@@ -187,9 +190,15 @@ def test_eval_benchmark_page_renders_stage4_cue_card_and_quality_warnings(qt_app
         assert '根拠外数値' in page.summary_bar.text()
         assert page.answer_view.stack.currentWidget() is page.answer_view.rich_view
 
+        # Lightweight score auto-recorded and reflected in Report tab.
+        assert page.report_table.rowCount() == 1
+        assert len(list(results_dir.glob('*.json'))) == 1
+
         # Select a warned case and verify quality diagnostics appear in case_meta.
         page.filter_combo.setCurrentIndex(page.filter_combo.findData('mismatch'))
         assert page.case_list.count() > 0
         assert 'カンペ品質' in page.case_meta.toPlainText()
     finally:
         page.close()
+        page.deleteLater()
+        qt_app.processEvents()

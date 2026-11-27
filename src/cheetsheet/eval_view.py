@@ -8,23 +8,36 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from .analyzers import DEFAULT_ANALYZER, get_analyzer_spec, list_analyzers
+from .answer_charts import AnswerChartCanvas, save_answer_leaderboard_chart
+from .answer_results import (
+    DEFAULT_ANSWER_RESULTS_DIR,
+    AnswerLeaderboardRow,
+    build_answer_leaderboard,
+    format_answer_leaderboard_markdown,
+    load_all_answer_scores,
+    upsert_answer_score,
+)
 from .answer_view import AnswerViewHost
 from .core import Cutoff, Proposal, Speaker, Utterance
 from .eval_engine import (
@@ -106,11 +119,20 @@ class EvalBenchmarkPage(QWidget):
     busy_changed = Signal()
     analyzer_changed = Signal(str)
 
-    def __init__(self, llm_config, *, repo_root: Path, model_factory=routed_model, parent=None):
+    def __init__(
+        self,
+        llm_config,
+        *,
+        repo_root: Path,
+        model_factory=routed_model,
+        results_dir: Path | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.llm_config = llm_config
         self.repo_root = repo_root
         self.model_factory = model_factory
+        self.results_dir = results_dir if results_dir is not None else (repo_root / DEFAULT_ANSWER_RESULTS_DIR)
         self.worker: EvalWorker | None = None
         self.suite_path = repo_root / 'eval' / 'suites' / 'default.json'
         self.report: RunReport | None = None
@@ -118,10 +140,20 @@ class EvalBenchmarkPage(QWidget):
         self.diff: DiffReport | None = None
         self._case_map: dict[str, CaseResult] = {}
         self._base_map: dict[str, CaseResult] = {}
+        self._leaderboard_rows: list[AnswerLeaderboardRow] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
-        root.setSpacing(10)
+        root.setSpacing(8)
+
+        self.main_tabs = QTabWidget()
+        root.addWidget(self.main_tabs, 1)
+
+        # --- Tab 1: Case evaluation & cue_card inspection ---
+        eval_tab = QWidget()
+        eval_layout = QVBoxLayout(eval_tab)
+        eval_layout.setContentsMargins(6, 8, 6, 6)
+        eval_layout.setSpacing(10)
 
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -135,13 +167,14 @@ class EvalBenchmarkPage(QWidget):
         self.stage_combo.setAccessibleName('評価ステージ')
         self.stage_combo.addItem('検索のみ (LLMなし)', 'retrieval')
         self.stage_combo.addItem('種別判定のみ (高速)', 'intent')
+        self.stage_combo.addItem('回答案のみ (Stage 4 単体)', 'answer')
         self.stage_combo.addItem('通し E2E (回答生成)', 'e2e')
         self.analyzer_combo = QComboBox()
         self.analyzer_combo.setAccessibleName('中段アナライザ')
         self.analyzer_combo.currentIndexChanged.connect(self._on_analyzer_changed)
         self.avoid_repetition = QCheckBox('既出重複防止')
         self.avoid_repetition.setChecked(True)
-        self.avoid_repetition.setToolTip('E2E 実行時に既出の spoken_points を回答生成プロンプトへ渡して重複を抑えます')
+        self.avoid_repetition.setToolTip('answer/E2E 実行時に既出の spoken_points を回答生成プロンプトへ渡して重複を抑えます')
         self.run_button = QPushButton('評価を実行')
         self.run_button.setProperty('primary', True)
         self.run_button.clicked.connect(self.start_run)
@@ -155,11 +188,12 @@ class EvalBenchmarkPage(QWidget):
         self.clear_compare_btn.clicked.connect(self.clear_baseline)
 
         for widget in (self.suite_label, self.pick_suite, self.group_combo, self.stage_combo,
-                       self.analyzer_combo, self.avoid_repetition, self.run_button, self.stop_button,
+                       self.analyzer_combo, self.avoid_repetition,
+                       self.run_button, self.stop_button,
                        self.open_report_btn, self.compare_btn, self.clear_compare_btn):
             top.addWidget(widget)
         top.addStretch()
-        root.addLayout(top)
+        eval_layout.addLayout(top)
 
         status_row = QHBoxLayout()
         self.status = QLabel('スイートを選んで評価を実行するか、CLI の結果 JSON を開いてください。')
@@ -174,12 +208,12 @@ class EvalBenchmarkPage(QWidget):
         self.filter_combo.currentIndexChanged.connect(self._refresh_list)
         status_row.addWidget(self.status, 1)
         status_row.addWidget(self.filter_combo)
-        root.addLayout(status_row)
+        eval_layout.addLayout(status_row)
 
         self.summary_bar = QLabel('')
         self.summary_bar.setTextFormat(Qt.TextFormat.PlainText)
         self.summary_bar.setWordWrap(True)
-        root.addWidget(self.summary_bar)
+        eval_layout.addWidget(self.summary_bar)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.case_list = QListWidget()
@@ -230,10 +264,66 @@ class EvalBenchmarkPage(QWidget):
 
         splitter.addWidget(right_tabs)
         splitter.setSizes([420, 760])
-        root.addWidget(splitter, 1)
+        eval_layout.addWidget(splitter, 1)
+
+        self.main_tabs.addTab(eval_tab, 'ケース評価・カンペ確認')
+
+        # --- Tab 2: Stage 4 Leaderboard Report (auto-loaded from eval/results/answer/*.json) ---
+        report_tab = QWidget()
+        rep_layout = QVBoxLayout(report_tab)
+        rep_layout.setContentsMargins(6, 8, 6, 6)
+        rep_layout.setSpacing(8)
+
+        rep_bar = QHBoxLayout()
+        rep_bar.setSpacing(8)
+        self.report_stage_filter = QComboBox()
+        self.report_stage_filter.addItem('ステージ: すべて', None)
+        self.report_stage_filter.addItem('Stage 4 単体 (answer)', 'answer')
+        self.report_stage_filter.addItem('通し E2E (e2e)', 'e2e')
+        self.report_stage_filter.currentIndexChanged.connect(self.refresh_report_tab)
+        self.report_reload_btn = QPushButton('再読込')
+        self.report_reload_btn.clicked.connect(self.refresh_report_tab)
+        self.report_save_png_btn = QPushButton('PNG保存')
+        self.report_save_png_btn.clicked.connect(self._save_report_png)
+        self.report_copy_md_btn = QPushButton('Markdownコピー')
+        self.report_copy_md_btn.clicked.connect(self._copy_report_md)
+        self.report_status = QLabel('')
+        self.report_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.report_status.setStyleSheet('color: #95a2b3; font-size: 12px;')
+        for w in (self.report_stage_filter, self.report_reload_btn, self.report_save_png_btn, self.report_copy_md_btn):
+            rep_bar.addWidget(w)
+        rep_bar.addWidget(self.report_status, 1)
+        rep_layout.addLayout(rep_bar)
+
+        rep_split = QSplitter(Qt.Orientation.Vertical)
+        self.chart_canvas = AnswerChartCanvas()
+        rep_split.addWidget(self.chart_canvas)
+
+        self.report_table = QTableWidget(0, 11)
+        self.report_table.setStyleSheet(
+            'QTableWidget { background: #151a21; color: #e6ebf2; gridline-color: #2c3543; border: 1px solid #2c3543; border-radius: 6px; }'
+            'QTableWidget::item:selected { background: #31316b; color: #ffffff; }'
+            'QHeaderView::section { background: #1d242e; color: #c5ccd6; padding: 6px; border: 0; border-bottom: 1px solid #343f50; font-weight: bold; }'
+        )
+        self.report_table.setHorizontalHeaderLabels([
+            '#', 'システム', 'Stage', '件数', '構造', '一瞥', '注意', 'ID清潔', '根拠外', '警告', '初速p50 / 完了p50',
+        ])
+        self.report_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.report_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.report_table.verticalHeader().setVisible(False)
+        hdr = self.report_table.horizontalHeader()
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for col in (0, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        rep_split.addWidget(self.report_table)
+        rep_split.setSizes([460, 220])
+        rep_layout.addWidget(rep_split, 1)
+
+        self.main_tabs.addTab(report_tab, 'レポート')
 
         self._load_suite_metadata(self.suite_path)
         self.refresh_analyzers()
+        self.refresh_report_tab()
         self._update_controls()
 
     def refresh_analyzers(self, selected: str | None = None):
@@ -318,7 +408,7 @@ class EvalBenchmarkPage(QWidget):
         analyzer_name = self.analyzer_combo.currentData() or DEFAULT_ANALYZER
         responder_name = DEFAULT_RESPONDER
         config = None
-        needs_llm = stage == 'e2e'
+        needs_llm = stage in ('answer', 'e2e')
         if stage == 'intent':
             try:
                 needs_llm = get_analyzer_spec(analyzer_name).requires_llm
@@ -364,6 +454,12 @@ class EvalBenchmarkPage(QWidget):
             saved_msg = f'（保存: {out_path.name}）'
         except OSError:
             saved_msg = '（保存失敗）'
+        if report.stage in ('answer', 'e2e'):
+            try:
+                upsert_answer_score(report, self.results_dir, runner='gui')
+                self.refresh_report_tab()
+            except (OSError, ValueError):
+                pass
         self.load_run_report(report)
         self.status.setText(f'評価完了：{report.summary.total}件（失敗 {report.summary.failed}件）{saved_msg}')
 
@@ -445,6 +541,7 @@ class EvalBenchmarkPage(QWidget):
             parts.extend([
                 f'構造遵守: {self._pct(s.cue_card_structure_rate)}',
                 f'一瞥合格: {self._pct(s.cue_card_glanceable_rate)}',
+                f'注意カバー: {self._pct(s.caution_coverage_rate)}',
                 f'ID清潔: {self._pct(s.citation_clean_rate)}',
                 f'根拠外数値: {self._pct(s.ungrounded_number_rate)}',
             ])
@@ -575,3 +672,52 @@ class EvalBenchmarkPage(QWidget):
         else:
             self.base_box.hide()
             self.base_answer_view.clear()
+
+    def refresh_report_tab(self):
+        records = load_all_answer_scores(self.results_dir)
+        stage_filter = self.report_stage_filter.currentData()
+        rows = build_answer_leaderboard(records, stage=stage_filter)
+        self._leaderboard_rows = rows
+        self.chart_canvas.set_rows(rows)
+        self.report_table.setRowCount(len(rows))
+        for idx, row in enumerate(rows):
+            lat = (
+                f'{row.avg_first_sentence_p50_ms:.0f} / {row.avg_latency_p50_ms:.0f} ms'
+                if row.avg_first_sentence_p50_ms is not None and row.avg_latency_p50_ms is not None
+                else (f'— / {row.avg_latency_p50_ms:.0f} ms' if row.avg_latency_p50_ms is not None else '—')
+            )
+            vals = [
+                f'#{idx + 1}',
+                row.label,
+                row.stage,
+                str(row.total_cases),
+                self._pct(row.avg_structure_rate),
+                self._pct(row.avg_glanceable_rate),
+                self._pct(row.avg_caution_coverage),
+                self._pct(row.avg_citation_clean),
+                self._pct(row.avg_ungrounded_rate),
+                str(row.total_warning_cases),
+                lat,
+            ]
+            for col, text in enumerate(vals):
+                item = QTableWidgetItem(text)
+                if col != 1:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.report_table.setItem(idx, col, item)
+        self.report_status.setText(f'{len(rows)}システム / {len(records)}スコア読込 ({self.results_dir.name})')
+
+    def _save_report_png(self):
+        if not self._leaderboard_rows:
+            return
+        selected, _ = QFileDialog.getSaveFileName(self, 'レポートチャートをPNG保存', 'stage4_report.png', 'PNG (*.png)')
+        if selected:
+            save_answer_leaderboard_chart(self._leaderboard_rows, Path(selected))
+            self.report_status.setText(f'PNG保存完了: {Path(selected).name}')
+
+    def _copy_report_md(self):
+        records = load_all_answer_scores(self.results_dir)
+        md = format_answer_leaderboard_markdown(records, stage=self.report_stage_filter.currentData())
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(md)
+        self.report_status.setText('リーダーボード Markdown をコピーしました')

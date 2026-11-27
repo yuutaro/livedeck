@@ -1,5 +1,6 @@
 """Text replay inputs shared by developer tools; never pass gold or future turns to the model."""
 
+import json
 from typing import Literal
 
 from .core import Cutoff, Speaker, Utterance
@@ -20,17 +21,44 @@ class Checkpoints(Strict):
 
 
 def checkpoints_for(workspace, conversation):
-    path = workspace.root / 'checkpoints.json'
-    if not path.is_file():
-        return {}
     valid = {turn.id for turn in conversation.turns if turn.speaker == 'i'}
+    path = workspace.root / 'checkpoints.json'
+    if path.is_file():
+        result = {}
+        for point in Checkpoints.model_validate_json(path.read_bytes()).checkpoints:
+            if point.session_id != conversation.id:
+                continue
+            if point.turn_id not in valid or point.turn_id in result or not point.intents:
+                raise ValueError('チェックポイントの発言 ID または種別を確認してください。')
+            result[point.turn_id] = point
+        if result:
+            return result
+
+    # Fallback: load trigger turns from dialogue_checkpoints.json when targeting this session.
+    dc_path = workspace.root / 'dialogue_checkpoints.json'
+    if not dc_path.is_file():
+        return {}
+    doc = json.loads(dc_path.read_text(encoding='utf-8'))
+    if not isinstance(doc, dict) or str(doc.get('session_id') or '').strip() != conversation.id:
+        return {}
     result = {}
-    for point in Checkpoints.model_validate_json(path.read_bytes()).checkpoints:
-        if point.session_id != conversation.id:
+    for row in doc.get('checkpoints') or ():
+        if not isinstance(row, dict):
             continue
-        if point.turn_id not in valid or point.turn_id in result or not point.intents:
-            raise ValueError('チェックポイントの発言 ID または種別を確認してください。')
-        result[point.turn_id] = point
+        if str(row.get('expected_action') or '').strip() not in ('continue', 'shift'):
+            continue
+        turn_id = str(row.get('turn_id') or '').strip()
+        raw_intents = row.get('expected_intents') or ()
+        if not turn_id or turn_id not in valid or turn_id in result or not raw_intents:
+            continue
+        intents = [Intent(str(i)) for i in raw_intents]
+        rel = row.get('relevant_record_ids')
+        result[turn_id] = Checkpoint(
+            session_id=conversation.id,
+            turn_id=turn_id,
+            intents=intents,
+            relevant_record_ids=list(rel) if isinstance(rel, list) else None,
+        )
     return result
 
 

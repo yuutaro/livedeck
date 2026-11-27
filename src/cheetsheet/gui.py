@@ -22,7 +22,6 @@ from .core import Interview, InterviewSettings, Proposal, Speaker
 from .dialogue import DialogueState, TurnAction
 from .dialogue_eval_view import DialogueEvalPage
 from .eval_view import EvalBenchmarkPage
-from .full_eval import EvaluationBatch, EvaluationStore
 from .generation import dialogue_analyzer, routed_model
 from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
@@ -545,8 +544,6 @@ class ReplayPage(InterviewPage):
         self._replay_recorded_upto = 0
         self.generate_all = QPushButton('一括生成')
         self.generate_all.clicked.connect(self.start_batch)
-        self.run_eval = QPushButton('評価を実行')
-        self.run_eval.clicked.connect(self.start_evaluation)
         self.analyzer = QComboBox()
         self.analyzer.setAccessibleName('中段アナライザ')
         self.analyzer.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -576,7 +573,6 @@ class ReplayPage(InterviewPage):
         self.gen_controls.addWidget(self.temperature)
         self.gen_controls.addWidget(self.avoid_repetition)
         self.gen_controls.addWidget(self.generate_all)
-        self.gen_controls.addWidget(self.run_eval)
         self.gen_controls.addStretch()
         self.layout().insertLayout(self.layout().indexOf(self.session_splitter), self.gen_controls)
         self.controls.addStretch()
@@ -589,18 +585,6 @@ class ReplayPage(InterviewPage):
         self.attempt_store = None
         self._history = {}
         self._chosen = {}
-        self.eval_store = self._eval_batch = self._evaluation = None
-        self.eval_picker = QComboBox()
-        self.eval_picker.setAccessibleName('表示する評価')
-        self.eval_picker.currentIndexChanged.connect(self._choose_evaluation)
-        self.controls.insertWidget(self.controls.count() - 1, self.eval_picker)
-        self.eval_summary = label()
-        self.eval_summary.setWordWrap(True)
-        self.layout().insertWidget(self.layout().indexOf(self.session_splitter), self.eval_summary)
-        self.eval_detail = text_view()
-        self.eval_detail.setFixedHeight(94)
-        self.timing.parentWidget().layout().insertWidget(
-            self.timing.parentWidget().layout().indexOf(self.timing), self.eval_detail)
         self.history.set_inline_generate(True)
         self.history.generate_requested.connect(self.generate_row)
         self.clear_conversation()
@@ -636,9 +620,7 @@ class ReplayPage(InterviewPage):
             self.analyzer_changed.emit(name)
 
     def clear_conversation(self):
-        self.workspace = self.conversation = self.attempt_store = self.eval_store = None
-        self._evaluation = None
-        self._set_evaluations([])
+        self.workspace = self.conversation = self.attempt_store = None
         self.turns = ()
         self.gold, self._history, self._chosen, self._answers = {}, {}, {}, {}
         self._selected = None
@@ -657,7 +639,6 @@ class ReplayPage(InterviewPage):
         self.turns = replay_turns(conversation)
         self.gold = {i: gold[t.id] for i, t in enumerate(conversation.turns, 1) if t.id in gold}
         self.attempt_store = AttemptStore(workspace, conversation)
-        self.eval_store = EvaluationStore(self.attempt_store)
         self._history = {}
         self._chosen = {}
         self._answers = {i: (t.text, None, None) for i, t in enumerate(self.turns, 1)
@@ -674,72 +655,7 @@ class ReplayPage(InterviewPage):
                     self._show_attempt(key, rows[-1])
         except (ValueError, OSError, TypeError):
             self.status.setText('試行履歴を読み込めません。')
-        try:
-            self._set_evaluations(self.eval_store.load())
-        except (ValueError, OSError):
-            self._set_evaluations([])
-            self.status.setText('評価履歴を読み込めません。')
         self._refresh_answer()
-
-    def _set_evaluations(self, evaluations, selected=None):
-        self.eval_picker.blockSignals(True)
-        try:
-            self.eval_picker.clear()
-            self.eval_picker.addItem('手動試行', None)
-            for i, evaluation in reversed(list(enumerate(evaluations, 1))):
-                self.eval_picker.addItem(f'評価 {i} · {evaluation.created_at.astimezone():%m/%d %H:%M}', evaluation)
-                if evaluation.id == selected:
-                    self.eval_picker.setCurrentIndex(self.eval_picker.count() - 1)
-        finally:
-            self.eval_picker.blockSignals(False)
-        self._evaluation = self.eval_picker.currentData()
-
-    def _choose_evaluation(self, _index=None):
-        self._evaluation = self.eval_picker.currentData()
-        for key in self._answers:
-            turn_id = self._turn_id(key)
-            self._answers[key] = (cutoff_at(self.turns, key).question, None, None)
-            self._chosen.pop(key, None)
-            rows = self._history.get(turn_id, ())
-            if self._evaluation is None:
-                row = rows[-1] if rows else None
-            else:
-                score = self._evaluation.turns.get(turn_id)
-                row = next((a for a in rows if score and a.id == score.attempt_id), None)
-            if row is not None:
-                self._show_attempt(key, row)
-        self._refresh_answer()
-
-    @staticmethod
-    def _pct(value):
-        return '—' if value is None else f'{value:.1%}'
-
-    def _show_evaluation(self):
-        evaluation = self._evaluation
-        self.eval_summary.setVisible(evaluation is not None)
-        score = None
-        if evaluation is not None:
-            s = evaluation.summary()
-            self.eval_summary.setText(
-                f"種別一致 {self._pct(s['intent_accuracy'])}（{s['intent_count']}件）   "
-                f"Recall@3 {self._pct(s['recall_at_3'])}   Precision@3 {self._pct(s['precision_at_3'])}"
-                f"（{s['retrieval_count']}件）   不要な検索 {s['unexpected_retrieval']}/{s['no_retrieval_count']}   "
-                f"失敗 {s['failed']}/{s['total']}")
-            if self._selected in self._answers:
-                score = evaluation.turns.get(self._turn_id(self._selected))
-        self.eval_detail.setVisible(score is not None)
-        if score is not None:
-            def records(ids):
-                if ids is None:
-                    return '未計測／未付与'
-                return '、'.join(f'{evaluation.record_titles[record_id]} [{record_id}]'
-                                if record_id in evaluation.record_titles else record_id for record_id in ids) or 'なし'
-            self.eval_detail.setPlainText(
-                f'正解レコード：{records(score.gold.relevant_record_ids)}\n'
-                f'検索上位3件：{records(score.ranked)}\n引用：{records(score.cited)}\n'
-                f'Recall@3 {self._pct(score.recall)} ／ Precision@3 {self._pct(score.precision)}'
-                + (f'\n{score.error}' if score.error else ''))
-        return score
 
     def _turn_id(self, key):
         return self.conversation.turns[key - 1].id
@@ -797,17 +713,12 @@ class ReplayPage(InterviewPage):
         self.analyzer.setEnabled(available and bool(self._answers))
         self.temperature.setEnabled(available and bool(self._answers))
         self.avoid_repetition.setEnabled(available and bool(self._answers))
-        self.run_eval.setEnabled(available and bool(self.gold))
-        self.eval_picker.setVisible(self.eval_picker.count() > 1)
-        self.eval_picker.setEnabled(available)
-        self._refresh_attempts(available and self._evaluation is None)
-        self.attempts.setVisible(self.attempts.count() > 0 and self._evaluation is None)
+        self._refresh_attempts(available)
+        self.attempts.setVisible(self.attempts.count() > 0)
         self.history.set_inline_generate(True, available)
-        score = self._show_evaluation()
         proposal = self._answers.get(self._selected, ('', None, None))[1]
-        predicted = score.predicted_intents if score else proposal.intents if proposal else ()
-        gold = (tuple(i.value for i in score.gold.intents) if score else
-                self.gold.get(self._selected) if self._evaluation is None else None)
+        predicted = proposal.intents if proposal else ()
+        gold = self.gold.get(self._selected)
         self.intent_badges.show_intents(predicted, gold)
 
     def generate_row(self, key):
@@ -819,11 +730,7 @@ class ReplayPage(InterviewPage):
         if self.job is None and self._answers:
             self._begin(list(self._answers), batch=True)
 
-    def start_evaluation(self):
-        if self.job is None and self.gold:
-            self._begin([], batch=True, evaluate=True)
-
-    def _begin(self, keys, *, batch, evaluate=False):
+    def _begin(self, keys, *, batch):
         try:
             config = self.workspace.config()
             self._settings = config.settings()
@@ -834,7 +741,7 @@ class ReplayPage(InterviewPage):
                 llm_config = replace(llm_config, temperature=self.temperature.value())
             analyzer_name = self.analyzer.currentData() or DEFAULT_ANALYZER
             responder_name = DEFAULT_RESPONDER
-            self._use_dialogue_run = self.model_factory is routed_model and not evaluate
+            self._use_dialogue_run = self.model_factory is routed_model
             self._analyzer = (dialogue_analyzer(llm_config, analyzer_name=analyzer_name)
                               if self._use_dialogue_run else None)
             self._replay_dialogue = DialogueState()
@@ -846,15 +753,10 @@ class ReplayPage(InterviewPage):
             )
             self._model = (routed_model(llm_config, analyzer_name=analyzer_name, responder_name=responder_name)
                            if self.model_factory is routed_model else self.model_factory(llm_config))
-            eval_batch = EvaluationBatch(self.workspace, self.conversation, records, self._conditions) if evaluate else None
-            if eval_batch:
-                keys = [key for key in self._answers if self._turn_id(key) in eval_batch.points]
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return
-        self.eval_picker.setCurrentIndex(0)
-        self._eval_batch = eval_batch
-        self._batch_id = eval_batch.id if eval_batch else uuid4().hex if batch else None
+        self._batch_id = uuid4().hex if batch else None
         self.batch_size = len(keys) if batch else 0
         self.batch_errors = 0
         self.queue = keys
@@ -897,8 +799,7 @@ class ReplayPage(InterviewPage):
         self.job.update.connect(self._update)
         self.job.outcome.connect(self._outcome)
         self.job.finished.connect(self._finished)
-        batch_label = '評価中' if self._eval_batch else '一括生成中'
-        self.status.setText(f'{batch_label}：{self.batch_size - len(self.queue)} / {self.batch_size}'
+        self.status.setText(f'一括生成中：{self.batch_size - len(self.queue)} / {self.batch_size}'
                             if self.batch_size else '回答案を生成中…')
         self._refresh_answer()
         self.job.start()
@@ -946,16 +847,7 @@ class ReplayPage(InterviewPage):
         if self.queue:
             self._next_job()
             return
-        eval_batch, self._eval_batch = self._eval_batch, None
-        if eval_batch:
-            result = eval_batch.score(self._history)
-            try:
-                self._set_evaluations(self.eval_store.append(result), selected=result.id)
-                self._choose_evaluation()
-                self.status.setText(f'評価完了：{self.batch_size}件（失敗 {self.batch_errors}件）')
-            except (ValueError, OSError):
-                self.status.setText('評価履歴に保存できませんでした。')
-        elif self.batch_size:
+        if self.batch_size:
             self.status.setText(f'一括生成完了：{self.batch_size}件（失敗 {self.batch_errors}件）')
         self._refresh_answer()
         self.busy_changed.emit()

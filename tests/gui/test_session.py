@@ -107,7 +107,7 @@ def test_main_navigation_shares_workspace_and_keeps_reports_read_only(session, t
         window.replay_sessions.setCurrentIndex(window.replay_sessions.findData('2026-01-15_02-30-00-aoba2'))
         window.replay_open.click()
         assert window.replay.conversation.id == '2026-01-15_02-30-00-aoba2'
-        assert window.replay.run_eval.isVisible() and window.replay.run_eval.isEnabled()
+        assert window.replay.generate_all.isVisible() and window.replay.generate_all.isEnabled()
         assert window.replay_open.isVisible()
         window.workspace_buttons[1].click()
         window.workspace_page.clear()

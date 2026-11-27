@@ -24,15 +24,15 @@ from .conversations import ConversationStore
 from .core import Cutoff, Interview, InterviewSettings, Speaker, Utterance
 from .cue_card_eval import CueCardQuality, evaluate_cue_card
 from .dialogue import DialogueState, extract_spoken_points_local
-from .generation import analyze_and_generate, generate_answer, routed_model
+from .generation import _StaticPlanner, analyze_and_generate, generate_answer, routed_model
 from .intent import ROUTES, Intent, IntentPlanner
-from .llm import LLMConfig
+from .llm import LLMConfig, OpenAIAnswerModel
 from .replay import checkpoints_for, cutoff_at, replay_turns
-from .responders import DEFAULT_RESPONDER
+from .responders import DEFAULT_RESPONDER, get_responder
 from .search import DocumentIndex
 from .workspace import Strict, Workspace
 
-EvalStage = Literal['retrieval', 'intent', 'e2e']
+EvalStage = Literal['retrieval', 'intent', 'answer', 'e2e']
 K = 3
 
 
@@ -144,6 +144,8 @@ class GroupSummary(Strict):
     cue_card_count: int = 0
     cue_card_structure_rate: float | None = None
     cue_card_glanceable_rate: float | None = None
+    caution_required_count: int = 0
+    caution_coverage_rate: float | None = None
     citation_clean_rate: float | None = None
     ungrounded_number_rate: float | None = None
     first_sentence_p50_ms: float | None = None
@@ -169,6 +171,8 @@ class RunSummary(Strict):
     cue_card_count: int = 0
     cue_card_structure_rate: float | None = None
     cue_card_glanceable_rate: float | None = None
+    caution_required_count: int = 0
+    caution_coverage_rate: float | None = None
     citation_clean_rate: float | None = None
     ungrounded_number_rate: float | None = None
     first_sentence_p50_ms: float | None = None
@@ -456,6 +460,7 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
     cited = [s.document_id for s in (proposal.citations if proposal else ())]
     fixed_ids: list[str] = []
     evidence_texts: list[str] = []
+    expected_cautions: list[str] = []
     for raw in predicted:
         try:
             route = ROUTES.get(Intent(raw))
@@ -465,9 +470,13 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
             sub = replace(cutoff, history=()) if raw == Intent.KNOWLEDGE.value else cutoff
             injected, ranked_srcs = index.route_sources(sub, route.fixed, route.searchable, settings.target_id)
             fixed_ids.extend(s.document_id for s in injected if s.document_id)
-            evidence_texts.extend(s.text for s in (*injected, *ranked_srcs))
+            for s in (*injected, *ranked_srcs):
+                evidence_texts.append(s.text)
+                expected_cautions.extend(getattr(s, 'cautions', ()))
     if proposal and proposal.citations:
-        evidence_texts.extend(s.text for s in proposal.citations)
+        for s in proposal.citations:
+            evidence_texts.append(s.text)
+            expected_cautions.extend(getattr(s, 'cautions', ()))
     fixed_unique = list(dict.fromkeys(fixed_ids))
     gold = [i.value for i in case.gold_intents]
     exact = set(predicted) == set(gold)
@@ -491,6 +500,7 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
         intents=predicted or gold,
         grounding_texts=grounding_texts,
         prior_spoken_texts=prior_spoken_texts,
+        expected_cautions=expected_cautions,
         error=error,
     )
     return CaseResult(
@@ -506,6 +516,107 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
         predicted_intents=predicted,
         intent_exact=exact,
         used_intents_for_retrieval=predicted,
+        gold_record_ids=case.relevant_record_ids,
+        fixed_record_ids=fixed_unique,
+        ranked_record_ids=ranked_top,
+        cited_record_ids=cited,
+        recall_at_3=recall,
+        precision_at_3=precision,
+        unexpected_retrieval=unexpected,
+        answer=answer_text,
+        spoken_points=list(spoken_used),
+        cue_card=cue_quality,
+        latency_ms=timing.completion_ms if timing else None,
+        first_sentence_ms=timing.first_sentence_ms if timing else None,
+        error=error,
+        record_titles={rid: titles[rid] for rid in used_ids if rid in titles},
+        notes=case.notes,
+    )
+
+
+async def _eval_answer_case(
+    case: EvalCase,
+    ws: Workspace,
+    index: DocumentIndex,
+    titles: dict[str, str],
+    planner: IntentPlanner,
+    *,
+    avoid_repetition: bool = True,
+) -> CaseResult:
+    """Evaluate Stage 4 Responder in isolation using gold intents + deterministic retrieval (no Hop 1 drift)."""
+    settings = ws.config().settings()
+    cutoff = _cutoff_from_case(case)
+    spoken_used: tuple[str, ...] = ()
+    if avoid_repetition:
+        prior_user = [t.text for t in case.turns[:-1] if t.speaker == 'u'][-2:]
+        spoken_used = tuple(p for txt in prior_user for p in extract_spoken_points_local(txt))
+
+    items = tuple((intent, cutoff.question) for intent in case.gold_intents)
+    routed, intents = planner._route_parts(cutoff, items, settings, index, spoken_points=spoken_used)
+    plan = planner.build_plan(routed, intents)
+    static_model = _StaticPlanner(plan, planner.responder)
+
+    proposal = None
+
+    def update(value):
+        nonlocal proposal
+        proposal = value
+
+    now = monotonic_ns()
+    timing, error = await generate_answer(Interview(), cutoff, settings, index, static_model, now, now, update)
+
+    gold = [i.value for i in case.gold_intents]
+    fixed_ids: list[str] = []
+    ranked_ids: list[str] = []
+    evidence_texts: list[str] = []
+    expected_cautions: list[str] = []
+    for part in routed:
+        ranked_set = {s.document_id for s in part.ranked if s.document_id}
+        for s in part.request.evidence:
+            evidence_texts.append(s.text)
+            expected_cautions.extend(getattr(s, 'cautions', ()))
+            if s.document_id and s.document_id not in ranked_set:
+                fixed_ids.append(s.document_id)
+        ranked_ids.extend(s.document_id for s in part.ranked if s.document_id)
+    fixed_unique = list(dict.fromkeys(fixed_ids))
+    ranked_top = list(dict.fromkeys(ranked_ids))[:K]
+    cited = [s.document_id for s in (proposal.citations if proposal else ())]
+    recall, precision, unexpected = _score_retrieval(
+        case.relevant_record_ids,
+        ranked_top,
+        expects_no_search=not _intents_allow_search(case.gold_intents),
+    )
+    used_ids = set(case.relevant_record_ids or ()) | set(fixed_unique) | set(ranked_top) | set(cited)
+
+    answer_text = proposal.text if proposal else ''
+    grounding_texts = [
+        settings.situation,
+        settings.answer_policy,
+        *(t.text for t in case.turns),
+        *evidence_texts,
+    ]
+    prior_spoken_texts = list(spoken_used) if spoken_used else [t.text for t in case.turns[:-1] if t.speaker == 'u'][-1:]
+    cue_quality = evaluate_cue_card(
+        answer_text,
+        intents=gold,
+        grounding_texts=grounding_texts,
+        prior_spoken_texts=prior_spoken_texts,
+        expected_cautions=expected_cautions,
+        error=error,
+    )
+    return CaseResult(
+        case_id=case.id,
+        group=case.group,
+        source_kind=case.source_kind,
+        workspace_path=case.workspace_path,
+        session_id=case.session_id,
+        turn_id=case.turn_id,
+        question=case.question,
+        history=case.turns[:-1],
+        gold_intents=gold,
+        predicted_intents=gold,
+        intent_exact=None,
+        used_intents_for_retrieval=gold,
         gold_record_ids=case.relevant_record_ids,
         fixed_record_ids=fixed_unique,
         ranked_record_ids=ranked_top,
@@ -588,6 +699,7 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
         latencies = [r.latency_ms for r in rows if r.latency_ms is not None]
         first_ms = [r.first_sentence_ms for r in rows if r.first_sentence_ms is not None]
         cue_rows = [r.cue_card for r in rows if r.cue_card is not None and r.cue_card.applicable]
+        caution_rows = [c for c in cue_rows if c.caution_required]
         _, macro_f1, _ = _compute_intent_metrics(rows)
         unknown_rate = (sum(Intent.UNKNOWN.value in r.predicted_intents for r in intent_rows) / len(intent_rows)
                         if intent_rows else None)
@@ -606,6 +718,8 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
             cue_card_count=len(cue_rows),
             cue_card_structure_rate=(mean(int(bool(c.structure_ok)) for c in cue_rows) if cue_rows else None),
             cue_card_glanceable_rate=(mean(int(bool(c.glanceable_ok)) for c in cue_rows) if cue_rows else None),
+            caution_required_count=len(caution_rows),
+            caution_coverage_rate=(mean(int(bool(c.caution_covered)) for c in caution_rows) if caution_rows else None),
             citation_clean_rate=(mean(int(bool(c.citation_clean)) for c in cue_rows) if cue_rows else None),
             ungrounded_number_rate=(mean(int(bool(c.ungrounded_numbers)) for c in cue_rows) if cue_rows else None),
             first_sentence_p50_ms=_percentile(first_ms, 0.50),
@@ -637,6 +751,8 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
         cue_card_count=overall.cue_card_count,
         cue_card_structure_rate=overall.cue_card_structure_rate,
         cue_card_glanceable_rate=overall.cue_card_glanceable_rate,
+        caution_required_count=overall.caution_required_count,
+        caution_coverage_rate=overall.caution_coverage_rate,
         citation_clean_rate=overall.citation_clean_rate,
         ungrounded_number_rate=overall.ungrounded_number_rate,
         first_sentence_p50_ms=overall.first_sentence_p50_ms,
@@ -668,7 +784,7 @@ async def run_suite(
 
     if stage == 'retrieval':
         selected = [c for c in cases if c.workspace_path is not None and c.relevant_record_ids is not None]
-    elif stage == 'e2e':
+    elif stage in ('answer', 'e2e'):
         selected = [c for c in cases if c.workspace_path is not None]
     else:
         selected = cases
@@ -676,7 +792,7 @@ async def run_suite(
     if not selected:
         raise ValueError(f'ステージ {stage} の対象ケースがありません。')
 
-    if stage == 'e2e' and llm_config is None and model_factory is routed_model:
+    if stage in ('answer', 'e2e') and llm_config is None and model_factory is routed_model:
         raise ValueError(f'ステージ {stage} には LLM 設定が必要です。')
 
     results: list[CaseResult | None] = [None] * len(selected)
@@ -718,6 +834,29 @@ async def run_suite(
             _record(idx, res)
 
         await asyncio.gather(*(_worker(i, c) for i, c in enumerate(selected)))
+    elif stage == 'answer':
+        if model_factory is routed_model:
+            responder = get_responder(responder_name)
+            planner = IntentPlanner(None, lambda prompt: OpenAIAnswerModel(llm_config, prompt=prompt), responder=responder)
+        else:
+            built = model_factory(llm_config)
+            if isinstance(built, IntentPlanner):
+                planner = built
+            else:
+                planner = IntentPlanner(None, lambda _prompt: built, responder=get_responder(responder_name))
+        used_classifier = 'gold'
+        used_responder = planner.responder_id
+        sem = asyncio.Semaphore(max(1, concurrency))
+
+        async def _answer_worker(idx: int, case: EvalCase) -> None:
+            ws, index, titles = workspaces[case.workspace_path]
+            async with sem:
+                res = await _eval_answer_case(
+                    case, ws, index, titles, planner, avoid_repetition=avoid_repetition,
+                )
+            _record(idx, res)
+
+        await asyncio.gather(*(_answer_worker(i, c) for i, c in enumerate(selected)))
     else:
         model = (routed_model(llm_config, analyzer_name=analyzer_name, responder_name=responder_name)
                  if model_factory is routed_model else model_factory(llm_config))
@@ -777,7 +916,7 @@ async def run_suite(
         model=llm_config.model if llm_config else None,
         temperature=llm_config.temperature if llm_config else None,
         qwen_thinking_disabled=llm_config.disable_qwen_thinking if llm_config else None,
-        avoid_repetition=avoid_repetition if stage == 'e2e' else None,
+        avoid_repetition=avoid_repetition if stage in ('answer', 'e2e') else None,
         summary=summarize_results(final_results),
         cases=final_results,
     )
@@ -806,6 +945,7 @@ def check_gates(report: RunReport, thresholds: dict[str, float]) -> list[str]:
         'min_precision_at_3': ('Precision@3', s.precision_at_3),
         'min_cue_card_structure_rate': ('カンペ構造遵守率', s.cue_card_structure_rate),
         'min_cue_card_glanceable_rate': ('一瞥合格率', s.cue_card_glanceable_rate),
+        'min_caution_coverage_rate': ('注意・事実境界カバー率', s.caution_coverage_rate),
         'min_citation_clean_rate': ('生ID漏れなし率', s.citation_clean_rate),
     }
     max_checks = {
@@ -926,6 +1066,7 @@ def format_markdown(report: RunReport, diff: DiffReport | None = None,
         f'| Precision@3 | {_fmt_pct(s.precision_at_3)} |',
         f'| Unexpected Retrieval | {s.unexpected_retrieval}/{s.no_retrieval_count} |',
         f'| Cue Card Structure / Glanceable | {_fmt_pct(s.cue_card_structure_rate)} / {_fmt_pct(s.cue_card_glanceable_rate)} ({s.cue_card_count} cases) |',
+        f'| Caution Coverage | {_fmt_pct(s.caution_coverage_rate)} ({s.caution_required_count} cases) |',
         f'| Citation Clean / Ungrounded Numbers | {_fmt_pct(s.citation_clean_rate)} / {_fmt_pct(s.ungrounded_number_rate)} |',
         f'| First Sentence p50 / p95 | {s.first_sentence_p50_ms or 0:.0f} ms / {s.first_sentence_p95_ms or 0:.0f} ms |',
         f'| Completion Latency p50 / p95 | {s.latency_p50_ms or 0:.0f} ms / {s.latency_p95_ms or 0:.0f} ms |',
