@@ -95,6 +95,9 @@ class LLMDialogueAnalyzer:
         self.config = config
         self.tags = tags
 
+    def _instructions(self) -> str:
+        return _build_llm_instructions(self.tags)
+
     async def analyze(
         self,
         state: DialogueState,
@@ -150,7 +153,7 @@ class LLMDialogueAnalyzer:
                     extra_body={'chat_template_kwargs': {'enable_thinking': False}}
                     if self.config.disable_qwen_thinking else None,
                     messages=[
-                        {'role': 'system', 'content': _build_llm_instructions(self.tags)},
+                        {'role': 'system', 'content': self._instructions()},
                         {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)},
                     ],
                 )

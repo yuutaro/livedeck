@@ -129,3 +129,5 @@ async def invoke_analyzer(
 # Register built-in mid-stage analyzers on import.
 from . import llm_stateful_v1 as _llm_stateful_v1  # noqa: E402, F401
 from . import heuristic_offline as _heuristic_offline  # noqa: E402, F401
+from . import llm_explicit_request_v1 as _llm_explicit_request_v1  # noqa: E402, F401
+from . import llm_question_fidelity_v1 as _llm_question_fidelity_v1  # noqa: E402, F401
