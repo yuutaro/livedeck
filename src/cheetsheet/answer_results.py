@@ -43,6 +43,8 @@ class AnswerBenchmarkMetrics(Strict):
     cue_card_glanceable_rate: float | None = None
     caution_required_count: int = 0
     caution_coverage_rate: float | None = None
+    gold_citation_recall: float | None = None
+    non_redundant_rate: float | None = None
     citation_clean_rate: float | None = None
     ungrounded_number_rate: float | None = None
     avg_spoken_overlap_ratio: float | None = None
@@ -82,6 +84,8 @@ class AnswerLeaderboardRow(Strict):
     avg_structure_rate: float | None = None
     avg_glanceable_rate: float | None = None
     avg_caution_coverage: float | None = None
+    avg_gold_citation_recall: float | None = None
+    avg_non_redundant_rate: float | None = None
     avg_citation_clean: float | None = None
     avg_ungrounded_rate: float | None = None
     avg_spoken_overlap: float | None = None
@@ -148,6 +152,8 @@ def score_record_from_report(
         cue_card_glanceable_rate=s.cue_card_glanceable_rate,
         caution_required_count=s.caution_required_count,
         caution_coverage_rate=s.caution_coverage_rate,
+        gold_citation_recall=s.gold_citation_recall,
+        non_redundant_rate=s.non_redundant_rate,
         citation_clean_rate=s.citation_clean_rate,
         ungrounded_number_rate=s.ungrounded_number_rate,
         avg_spoken_overlap_ratio=round(mean(overlaps), 4) if overlaps else None,
@@ -234,6 +240,8 @@ def build_answer_leaderboard(
             avg_structure_rate=_opt_mean([i.metrics.cue_card_structure_rate for i in items]),
             avg_glanceable_rate=_opt_mean([i.metrics.cue_card_glanceable_rate for i in items]),
             avg_caution_coverage=_opt_mean([i.metrics.caution_coverage_rate for i in items]),
+            avg_gold_citation_recall=_opt_mean([i.metrics.gold_citation_recall for i in items]),
+            avg_non_redundant_rate=_opt_mean([i.metrics.non_redundant_rate for i in items]),
             avg_citation_clean=_opt_mean([i.metrics.citation_clean_rate for i in items]),
             avg_ungrounded_rate=_opt_mean([i.metrics.ungrounded_number_rate for i in items]),
             avg_spoken_overlap=_opt_mean([i.metrics.avg_spoken_overlap_ratio for i in items]),
@@ -272,14 +280,15 @@ def format_answer_leaderboard_markdown(
     lines = [
         '# Stage 4 Answer Leaderboard',
         '',
-        '| # | System | Stage | Cases | Struct | Glance | Caution | Clean ID | Ungrounded | Warn | 1st p50 | Done p50 |',
-        '| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        '| # | System | Stage | Cases | Struct | Glance | Caution | Cite R | Non-Dup | Clean ID | Ungrounded | Warn | 1st p50 | Done p50 |',
+        '| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ]
     for idx, r in enumerate(rows, 1):
         lines.append(
             f'| {idx} | {r.label} | `{r.stage}` | {r.total_cases} | '
             f'{_fmt_pct(r.avg_structure_rate)} | {_fmt_pct(r.avg_glanceable_rate)} | '
-            f'{_fmt_pct(r.avg_caution_coverage)} | {_fmt_pct(r.avg_citation_clean)} | '
+            f'{_fmt_pct(r.avg_caution_coverage)} | {_fmt_pct(r.avg_gold_citation_recall)} | '
+            f'{_fmt_pct(r.avg_non_redundant_rate)} | {_fmt_pct(r.avg_citation_clean)} | '
             f'{_fmt_pct(r.avg_ungrounded_rate)} | {r.total_warning_cases} | '
             f'{_fmt_ms(r.avg_first_sentence_p50_ms)} | {_fmt_ms(r.avg_latency_p50_ms)} |'
         )

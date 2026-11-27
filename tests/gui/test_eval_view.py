@@ -53,7 +53,7 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
         assert stt_index >= 0 and dialogue_index >= 0 and review_index >= 0
         assert window.tabs.tabText(review_index) == '回答案評価'
         assert [window.review_tabs.tabText(i) for i in range(window.review_tabs.count())] == [
-            '会話リプレイ', 'レポート',
+            '会話リプレイ', '単発テスト', 'レポート',
         ]
 
         # Developer mode OFF: all 3 dev tabs and settings analyzer selector hidden.

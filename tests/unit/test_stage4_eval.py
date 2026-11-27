@@ -46,8 +46,17 @@ def test_caution_coverage_scoring():
 
 def test_stage_answer_isolated_and_results_leaderboard(tmp_path):
     class FakeCueAnswerModel:
-        async def stream(self, _request):
-            yield AnswerDelta('一言: 結論から簡潔にお伝えします。\n順1: 資料の具体例を順序立てて話す\n注意: 未測定の数値は断定しない')
+        async def stream(self, request):
+            caution_line = '未測定の数値は断定しない'
+            for src in request.evidence:
+                if getattr(src, 'cautions', ()):
+                    caution_line = src.cautions[0][:30]
+                    break
+            yield AnswerDelta(
+                f'一言: 結論から簡潔にお伝えします。\n'
+                f'順1: 資料の具体例を順序立てて話す\n'
+                f'注意: {caution_line}'
+            )
 
     report = asyncio.run(run_suite(
         DEFAULT_SUITE,

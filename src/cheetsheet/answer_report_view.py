@@ -63,21 +63,21 @@ class AnswerReportWidget(QWidget):
         self.chart_canvas = AnswerChartCanvas()
         split.addWidget(self.chart_canvas)
 
-        self.table = QTableWidget(0, 11)
+        self.table = QTableWidget(0, 13)
         self.table.setStyleSheet(
             'QTableWidget { background: #151a21; color: #e6ebf2; gridline-color: #2c3543; border: 1px solid #2c3543; border-radius: 6px; }'
             'QTableWidget::item:selected { background: #31316b; color: #ffffff; }'
             'QHeaderView::section { background: #1d242e; color: #c5ccd6; padding: 6px; border: 0; border-bottom: 1px solid #343f50; font-weight: bold; }'
         )
         self.table.setHorizontalHeaderLabels([
-            '#', 'システム', 'Stage', '件数', '構造', '一瞥', '注意', 'ID清潔', '根拠外', '警告', '初速p50 / 完了p50',
+            '#', 'システム', 'Stage', '件数', '構造', '一瞥', '注意', '引用率', '非重複', 'ID清潔', '根拠外', '警告', '初速p50 / 完了p50',
         ])
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.verticalHeader().setVisible(False)
         hdr = self.table.horizontalHeader()
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for col in (0, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+        for col in (0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         split.addWidget(self.table)
         split.setSizes([460, 220])
@@ -109,6 +109,8 @@ class AnswerReportWidget(QWidget):
                 self._pct(row.avg_structure_rate),
                 self._pct(row.avg_glanceable_rate),
                 self._pct(row.avg_caution_coverage),
+                self._pct(row.avg_gold_citation_recall),
+                self._pct(row.avg_non_redundant_rate),
                 self._pct(row.avg_citation_clean),
                 self._pct(row.avg_ungrounded_rate),
                 str(row.total_warning_cases),

@@ -42,6 +42,9 @@ class CueCardQuality(Strict):
     caution_present: bool | None = None
     caution_required: bool = False
     caution_covered: bool | None = None
+    gold_citation_recall: float | None = None
+    shape_match: bool | None = None
+    concept_recall: float | None = None
     ungrounded_numbers: list[str] = Field(default_factory=list)
     spoken_overlap_ratio: float | None = None
     warnings: list[str] = Field(default_factory=list)
@@ -83,6 +86,40 @@ def _extract_factual_numbers(text: str) -> list[tuple[str, str]]:
     return found
 
 
+_CAUTION_BOUNDARY_KEYWORDS = (
+    '未計測', '未測定', '測って', '断定', '言い切ら', '言い過ぎ', '盛ら', '厳密',
+    '目安', '非公開', '開示', '予定', '確認', '条件', '仮定', '誇張', '限定',
+)
+
+
+def _caution_matches_expected(caution_text: str, expected_cautions: Sequence[str]) -> bool:
+    """Return True when the emitted caution line shares key terms or boundary cues with expected_cautions."""
+    if not caution_text.strip():
+        return False
+    norm_caution = _normalize(caution_text).casefold()
+    caution_terms = _bigrams(caution_text)
+    expected_blob = '\n'.join(expected_cautions)
+    norm_expected = _normalize(expected_blob).casefold()
+    expected_terms = _bigrams(expected_blob)
+    if caution_terms and expected_terms and (caution_terms & expected_terms):
+        return True
+    return any(kw in norm_caution and kw in norm_expected for kw in _CAUTION_BOUNDARY_KEYWORDS)
+
+
+def _compute_concept_recall(answer_text: str, expected_concepts: Sequence[str]) -> float | None:
+    """Compute fraction of expected concept groups (pipe-separated synonyms allowed) present in answer_text."""
+    groups = [g.strip() for g in expected_concepts if g and g.strip()]
+    if not groups:
+        return None
+    norm = _normalize(answer_text).casefold()
+    hits = 0
+    for group in groups:
+        variants = [_normalize(v).casefold().strip() for v in group.split('|') if v.strip()]
+        if any(v in norm for v in variants):
+            hits += 1
+    return round(hits / len(groups), 4)
+
+
 def evaluate_cue_card(
     answer_text: str,
     *,
@@ -90,6 +127,10 @@ def evaluate_cue_card(
     grounding_texts: Sequence[str] = (),
     prior_spoken_texts: Sequence[str] = (),
     expected_cautions: Sequence[str] = (),
+    gold_record_ids: Sequence[str] = (),
+    cited_record_ids: Sequence[str] = (),
+    expected_shape: str = '',
+    expected_concepts: Sequence[str] = (),
     format_id: str = 'cue_card',
     error: str = '',
 ) -> CueCardQuality:
@@ -104,6 +145,7 @@ def evaluate_cue_card(
     total_chars = len(answer_text.strip())
     warnings: list[str] = []
     caution_text = ''
+    shape_match: bool | None = None
 
     if format_id == 'knowledge_card':
         parsed = parse_knowledge_card(answer_text)
@@ -112,6 +154,8 @@ def evaluate_cue_card(
             hook_chars = step_count = max_step_chars = 0
             caution_present = False
             glanceable_ok = False
+            if expected_shape in ('flow', 'compare'):
+                shape_match = False
             warnings.append('専門解説カード形式（結論/流れ・比較）で出力されていません')
         else:
             conclusion = parsed.get('conclusion') or ''
@@ -129,6 +173,14 @@ def evaluate_cue_card(
             )
             caution_present = bool(caution_text)
             structure_ok = bool(conclusion) and (step_count >= 1)
+            if expected_shape == 'flow':
+                shape_match = len(flow) >= 3
+                if not shape_match:
+                    warnings.append(f'フロー図（流れ: 3ステップ以上）が不足しています（現在 {len(flow)} 件）')
+            elif expected_shape == 'compare':
+                shape_match = bool(parsed.get('compare_header')) and len(compare_rows) >= 2
+                if not shape_match:
+                    warnings.append(f'比較テーブル（比較: 見出し＋2行以上）が不足しています（現在 {len(compare_rows)} 行）')
             glanceable_ok = structure_ok and total_chars <= 360
     elif format_id == 'choice_cards':
         parsed = parse_choice_cards(answer_text)
@@ -145,7 +197,10 @@ def evaluate_cue_card(
             step_count = len(choices)
             max_step_chars = max((len(c['question']) for c in choices), default=0)
             caution_present = bool(caution_text)
-            structure_ok = 1 <= step_count <= 3
+            all_have_aim = bool(choices) and all(bool(c.get('aim')) for c in choices)
+            structure_ok = (1 <= step_count <= 3) and all_have_aim
+            if not all_have_aim:
+                warnings.append('質問候補に「ねらい（| 区切り）」が欠けている項目があります')
             glanceable_ok = structure_ok and total_chars <= 320
     else:
         parsed = parse_cue_card(answer_text)
@@ -187,10 +242,25 @@ def evaluate_cue_card(
     caution_required = bool(cleaned_cautions)
     caution_covered: bool | None = None
     if caution_required:
-        # Covered when the cue_card emits a non-empty `注意:` slot (or shares key bigrams with expected cautions).
-        caution_covered = bool(caution_present)
-        if not caution_covered:
+        if not caution_present:
+            caution_covered = False
             warnings.append('参照資料に注意・事実境界がありますが「注意:」欄が抜けています')
+        else:
+            caution_covered = _caution_matches_expected(caution_text, cleaned_cautions)
+            if not caution_covered:
+                warnings.append('「注意:」欄が参照資料の事実境界を踏まえていません')
+
+    gold_citation_recall: float | None = None
+    gold_set = {str(r).strip() for r in gold_record_ids if str(r).strip()}
+    if gold_set:
+        cited_set = {str(r).strip() for r in cited_record_ids if str(r).strip()}
+        gold_citation_recall = round(len(gold_set & cited_set) / len(gold_set), 4)
+        if gold_citation_recall == 0.0:
+            warnings.append('正解資料が回答案の出典（[[S*]]）として引用されていません')
+
+    concept_recall = _compute_concept_recall(answer_text, expected_concepts)
+    if concept_recall is not None and concept_recall < 0.6:
+        warnings.append(f'重要概念カバー率が低いです（{concept_recall:.0%}）')
 
     leaks = list(dict.fromkeys(m.group(0) for m in _RAW_ID_LEAK_RE.finditer(_normalize(answer_text))))
     citation_clean = len(leaks) == 0
@@ -231,6 +301,9 @@ def evaluate_cue_card(
         caution_present=caution_present,
         caution_required=caution_required,
         caution_covered=caution_covered,
+        gold_citation_recall=gold_citation_recall,
+        shape_match=shape_match,
+        concept_recall=concept_recall,
         ungrounded_numbers=ungrounded,
         spoken_overlap_ratio=overlap_ratio,
         warnings=warnings,

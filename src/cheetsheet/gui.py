@@ -29,6 +29,7 @@ from .replay import cutoff_at, gold_labels, replay_turns
 from .attempts import Attempt, AttemptStore, Conditions
 from .responders import DEFAULT_RESPONDER, get_responder
 from .session import AnswerGeneration, DialogueAnswerGeneration
+from .single_turn_view import SingleTurnTestPage
 from .llm import LLMConfig, OpenAIAnswerModel
 from .search import DocumentIndex
 from .stt_eval_view import STTEvalPage
@@ -1033,6 +1034,10 @@ class MainWindow(QMainWindow):
         self.replay.busy_changed.connect(self._buttons)
         self.review_tabs.addTab(replay_tab, '会話リプレイ')
 
+        self.single_turn_page = SingleTurnTestPage(self.settings.llm_config, repo_root=repo_root)
+        self.single_turn_page.busy_changed.connect(self._buttons)
+        self.review_tabs.addTab(self.single_turn_page, '単発テスト')
+
         self.answer_report = AnswerReportWidget(repo_root=repo_root)
         self.review_tabs.addTab(self.answer_report, 'レポート')
 
@@ -1101,6 +1106,7 @@ class MainWindow(QMainWindow):
             active_tags = default_tag_registry()
         self.interview.set_tags(active_tags)
         self.replay.set_tags(active_tags)
+        self.single_turn_page.set_workspace(workspace, active_tags)
         self._buttons()
 
     def _developer_mode(self, enabled):
@@ -1134,6 +1140,7 @@ class MainWindow(QMainWindow):
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
         workspace_available = (not self.session.capture.running and self.replay.job is None
+                               and self.single_turn_page.job is None
                                and self.stt_eval_page.worker is None
                                and self.dialogue_eval_page.worker is None)
         self.workspace_page.setEnabled(workspace_available)
@@ -1196,6 +1203,7 @@ class MainWindow(QMainWindow):
             self.replay.queue.clear()
             self.replay.job.cancel()
             self.replay.job.wait()
+        self.single_turn_page.stop_worker()
         self.stt_eval_page.stop_worker()
         self.dialogue_eval_page.stop_worker()
         self.session.close()

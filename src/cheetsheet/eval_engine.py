@@ -147,6 +147,9 @@ class GroupSummary(Strict):
     cue_card_glanceable_rate: float | None = None
     caution_required_count: int = 0
     caution_coverage_rate: float | None = None
+    gold_citation_recall: float | None = None
+    non_redundant_rate: float | None = None
+    avg_spoken_overlap_ratio: float | None = None
     citation_clean_rate: float | None = None
     ungrounded_number_rate: float | None = None
     first_sentence_p50_ms: float | None = None
@@ -174,6 +177,9 @@ class RunSummary(Strict):
     cue_card_glanceable_rate: float | None = None
     caution_required_count: int = 0
     caution_coverage_rate: float | None = None
+    gold_citation_recall: float | None = None
+    non_redundant_rate: float | None = None
+    avg_spoken_overlap_ratio: float | None = None
     citation_clean_rate: float | None = None
     ungrounded_number_rate: float | None = None
     first_sentence_p50_ms: float | None = None
@@ -501,6 +507,8 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
         grounding_texts=grounding_texts,
         prior_spoken_texts=prior_spoken_texts,
         expected_cautions=expected_cautions,
+        gold_record_ids=case.relevant_record_ids or (),
+        cited_record_ids=cited,
         format_id=proposal.format_id if proposal else 'cue_card',
         error=error,
     )
@@ -603,6 +611,8 @@ async def _eval_answer_case(
         grounding_texts=grounding_texts,
         prior_spoken_texts=prior_spoken_texts,
         expected_cautions=expected_cautions,
+        gold_record_ids=case.relevant_record_ids or (),
+        cited_record_ids=cited,
         format_id=proposal.format_id if proposal else 'cue_card',
         error=error,
     )
@@ -702,6 +712,8 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
         first_ms = [r.first_sentence_ms for r in rows if r.first_sentence_ms is not None]
         cue_rows = [r.cue_card for r in rows if r.cue_card is not None and r.cue_card.applicable]
         caution_rows = [c for c in cue_rows if c.caution_required]
+        gold_cite_scores = [c.gold_citation_recall for c in cue_rows if c.gold_citation_recall is not None]
+        overlap_scores = [c.spoken_overlap_ratio for c in cue_rows if c.spoken_overlap_ratio is not None]
         _, macro_f1, _ = _compute_intent_metrics(rows)
         unknown_rate = (sum('unknown' in r.predicted_intents for r in intent_rows) / len(intent_rows)
                         if intent_rows else None)
@@ -722,6 +734,12 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
             cue_card_glanceable_rate=(mean(int(bool(c.glanceable_ok)) for c in cue_rows) if cue_rows else None),
             caution_required_count=len(caution_rows),
             caution_coverage_rate=(mean(int(bool(c.caution_covered)) for c in caution_rows) if caution_rows else None),
+            gold_citation_recall=(round(mean(gold_cite_scores), 4) if gold_cite_scores else None),
+            non_redundant_rate=(
+                round(mean(int(o < cue_card_eval.REDUNDANCY_WARN_THRESHOLD) for o in overlap_scores), 4)
+                if overlap_scores else None
+            ),
+            avg_spoken_overlap_ratio=(round(mean(overlap_scores), 4) if overlap_scores else None),
             citation_clean_rate=(mean(int(bool(c.citation_clean)) for c in cue_rows) if cue_rows else None),
             ungrounded_number_rate=(mean(int(bool(c.ungrounded_numbers)) for c in cue_rows) if cue_rows else None),
             first_sentence_p50_ms=_percentile(first_ms, 0.50),
@@ -755,6 +773,9 @@ def summarize_results(results: list[CaseResult]) -> RunSummary:
         cue_card_glanceable_rate=overall.cue_card_glanceable_rate,
         caution_required_count=overall.caution_required_count,
         caution_coverage_rate=overall.caution_coverage_rate,
+        gold_citation_recall=overall.gold_citation_recall,
+        non_redundant_rate=overall.non_redundant_rate,
+        avg_spoken_overlap_ratio=overall.avg_spoken_overlap_ratio,
         citation_clean_rate=overall.citation_clean_rate,
         ungrounded_number_rate=overall.ungrounded_number_rate,
         first_sentence_p50_ms=overall.first_sentence_p50_ms,
