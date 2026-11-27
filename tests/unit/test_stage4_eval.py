@@ -91,3 +91,59 @@ def test_replay_checkpoints_fallback_to_dialogue_checkpoints():
     assert len(cps) == 15
     assert 't0003' in cps
     assert cps['t0003'].intents[0].value == 'self_intro'
+
+
+def test_self_intro_fixed_script_zero_llm_and_fallback():
+    from cheetsheet.attempts import Attempt, Conditions
+    from cheetsheet.core import Cutoff, Interview, InterviewSettings, Source
+    from cheetsheet.intent import Intent, IntentPart, IntentPlanner
+    from cheetsheet.search import DocumentIndex
+
+    ws = Workspace(REPO_ROOT / 'examples/workspaces/niihama-beverage')
+    config = ws.config()
+    records = ws.records()
+    index = ws.validate(records, config=config)
+
+    llm_calls = []
+
+    class BoomModel:
+        async def stream(self, request):
+            llm_calls.append(request)
+            yield AnswerDelta('一言: 自己紹介のフォールバック\n順1: 要点1')
+
+    async def classify(q, _h):
+        return [IntentPart(Intent.INTRO, 0, len(q))]
+
+    planner = IntentPlanner(classify, lambda _p: BoomModel())
+    cutoff = Cutoff(1, (), '最初に簡単に自己紹介をお願いできますでしょうか。')
+
+    # 1. With cues/self_intro.md -> 0ms fixed_script without invoking LLM
+    async def run_fixed():
+        return [p async for p in Interview().propose(cutoff, config.settings(), index, planner)]
+
+    proposals = asyncio.run(run_fixed())
+    final = proposals[-1]
+    assert llm_calls == []
+    assert final.format_id == 'fixed_script'
+    assert '水野 遥と申します' in final.text
+    assert not final.text.startswith('#')
+    assert len(final.citations) == 1 and final.citations[0].path == 'cues/self_intro.md'
+
+    # Attempt preserves format_id='fixed_script'
+    cond = Conditions.capture(config, LLMConfig('http://localhost:8000/v1', 'mock'), records)
+    attempt = Attempt.from_proposal(cond, None, final, None, '')
+    assert attempt.format_id == 'fixed_script'
+
+    # 2. Without cues/self_intro.md (even if self_intro policy record exists) -> falls back to LLM cue_card
+    no_cue_index = DocumentIndex([
+        Source('S1', 'p.md', 1, 2, '情報専攻。', 'r-p', 'profile', mode='fixed'),
+        Source('S2', 'p.md', 4, 6, '## 自己紹介の方針\n①大学→②ゼミの順で話す。', 'r-s', 'self_intro', mode='fixed'),
+    ])
+
+    async def run_fallback():
+        return [p async for p in Interview().propose(cutoff, InterviewSettings(), no_cue_index, planner)]
+
+    fb_proposals = asyncio.run(run_fallback())
+    assert len(llm_calls) == 1
+    assert 'フォールバック' in fb_proposals[-1].text
+

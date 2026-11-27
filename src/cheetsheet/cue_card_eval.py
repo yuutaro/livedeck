@@ -88,10 +88,11 @@ def evaluate_cue_card(
     grounding_texts: Sequence[str] = (),
     prior_spoken_texts: Sequence[str] = (),
     expected_cautions: Sequence[str] = (),
+    format_id: str = 'cue_card',
     error: str = '',
 ) -> CueCardQuality:
     """Deterministically evaluate Stage 4 cue_card quality on structure, glanceability, cautions, citations, and grounding."""
-    if error or not answer_text.strip():
+    if error or not answer_text.strip() or format_id == 'fixed_script':
         return CueCardQuality(applicable=False)
 
     # Pure greeting / no_action / unknown turns use short fixed fallback text rather than cue_card slots.

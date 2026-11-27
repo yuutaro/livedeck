@@ -93,6 +93,8 @@ class AnswerJob:
     model: AnswerModel | None = None
     text: str = ""
     ranked: tuple[Source, ...] = ()
+    format_id: str = ""
+    fixed_citations: tuple[Source, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +160,15 @@ class Interview:
             allowed = {source.id: source for source in job.request.evidence}
             prefix = "\n\n" if proposal.text.strip() else ""
             if job.model is None:
-                proposal = replace(proposal, text=proposal.text + prefix + job.text)
+                for src in job.fixed_citations:
+                    citations[src.id] = src
+                next_fmt = job.format_id or proposal.format_id
+                proposal = replace(
+                    proposal,
+                    text=proposal.text + prefix + job.text,
+                    citations=tuple(citations.values()),
+                    format_id=next_fmt,
+                )
                 yield proposal
                 continue
             stream = job.model.stream(job.request)

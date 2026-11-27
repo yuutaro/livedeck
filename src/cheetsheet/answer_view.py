@@ -16,6 +16,24 @@ from .core import Proposal
 from .responders import DEFAULT_RESPONDER, get_responder
 
 
+def _render_fixed_script_html(text: str) -> str:
+    paragraphs = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    body_html = ''.join(
+        f'<p style="margin:6px 0;font-size:16px;line-height:1.55;color:#f1f3f6;">{escape(p)}</p>'
+        for p in paragraphs
+    )
+    return (
+        '<table width="100%" cellspacing="0" cellpadding="12" '
+        'style="background:#192826;border-left:4px solid #3fd4b0;border-top:1px solid #2b4a45;'
+        'border-right:1px solid #2b4a45;border-bottom:1px solid #2b4a45;">'
+        '<tr><td>'
+        '<div style="font-size:11px;color:#71ddc1;font-weight:bold;margin-bottom:6px;">'
+        '固定カンペ（事前用意・0ms表示）</div>'
+        f'{body_html}'
+        '</td></tr></table>'
+    )
+
+
 def _render_cue_card_html(payload: dict) -> str:
     blocks: list[str] = []
     hook = payload.get('hook', '')
@@ -111,6 +129,12 @@ class AnswerViewHost(QWidget):
         text = proposal.text
         self._raw_text = text
         fmt = format_override or proposal.format_id or DEFAULT_RESPONDER
+        if fmt == 'fixed_script' and text.strip():
+            self._format_id = fmt
+            self.rich_view.setHtml(_render_fixed_script_html(text))
+            self.stack.setCurrentWidget(self.rich_view)
+            return
+
         payload = proposal.payload
         if payload is None and fmt != 'plain' and text.strip():
             try:

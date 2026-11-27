@@ -501,6 +501,7 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
         grounding_texts=grounding_texts,
         prior_spoken_texts=prior_spoken_texts,
         expected_cautions=expected_cautions,
+        format_id=proposal.format_id if proposal else 'cue_card',
         error=error,
     )
     return CaseResult(
@@ -602,6 +603,7 @@ async def _eval_answer_case(
         grounding_texts=grounding_texts,
         prior_spoken_texts=prior_spoken_texts,
         expected_cautions=expected_cautions,
+        format_id=proposal.format_id if proposal else 'cue_card',
         error=error,
     )
     return CaseResult(

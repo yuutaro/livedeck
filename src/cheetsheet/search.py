@@ -132,7 +132,7 @@ def _document_parts(path, text):
 
 
 class DocumentIndex:
-    def __init__(self, sources: Iterable[Source] = (), *, glossary: Iterable = ()) -> None:
+    def __init__(self, sources: Iterable[Source] = (), *, glossary: Iterable = (), fixed_cues=None) -> None:
         self._entries = tuple(
             (
                 source,
@@ -142,9 +142,13 @@ class DocumentIndex:
             for source in sources
         )
         self._glossary = tuple(glossary)
+        self._fixed_cues: dict[str, Source] = dict(fixed_cues or {})
         counts = Counter(term for _, terms, _ in self._entries for term in terms)
         self._idf = {term: 1 + math.log1p((len(self._entries) - n) / n)
                      for term, n in counts.items()}
+
+    def fixed_cue_for(self, intent_id: str) -> Source | None:
+        return self._fixed_cues.get(intent_id)
 
     @property
     def sources(self) -> tuple[Source, ...]:

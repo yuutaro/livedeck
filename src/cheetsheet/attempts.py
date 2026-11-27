@@ -53,6 +53,7 @@ class Attempt(Strict):
     conditions: Conditions
     predicted_intents: tuple[intent.Intent, ...] = ()
     answer: str = ''
+    format_id: str = ''
     ranked_record_ids: tuple[str, ...] | None = None  # None for attempts predating retrieval tracking.
     cited_record_ids: list[str] = Field(default_factory=list)
     citations: list[dict] = Field(default_factory=list)
@@ -77,9 +78,11 @@ class Attempt(Strict):
     def from_proposal(cls, conditions, batch_id, proposal, timing, error):
         sources = proposal.citations if proposal else ()
         answer = proposal.text if proposal else ''
+        fmt = proposal.format_id if proposal and proposal.format_id else ''
         return cls(conditions=conditions, batch_id=batch_id,
                    predicted_intents=tuple(intent.Intent(i) for i in (proposal.intents if proposal else ())),
-                   answer=answer, ranked_record_ids=proposal.ranked_record_ids if proposal else None,
+                   answer=answer, format_id=fmt,
+                   ranked_record_ids=proposal.ranked_record_ids if proposal else None,
                    cited_record_ids=[s.document_id for s in sources],
                    citations=[asdict(s) for s in sources], status='failed' if error else 'completed' if answer else 'no_action',
                    completion_ms=timing.completion_ms if timing else None, error=error)

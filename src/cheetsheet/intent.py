@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from .core import AnswerJob, AnswerPlan, AnswerRequest, InterviewSettings
+from .fixed_cues import strip_cue_markdown_heading
 from .llm import LLMError
 from .responders import DEFAULT_RESPONDER, Responder, get_responder
 from .search import DocumentIndex
@@ -39,6 +40,7 @@ class Route:
     searchable: tuple[str, ...] = ()
     effort: str = 'fast'
     web_policy: str = 'disabled'
+    response_format: str = 'cue_card'
 
 
 ROUTES = {
@@ -48,6 +50,7 @@ ROUTES = {
         searchable=spec.searchable,
         effort=spec.effort,
         web_policy=spec.web_policy,
+        response_format=spec.response_format,
     )
     for spec in DEFAULT_TAG_REGISTRY
     if spec.actionable
@@ -85,6 +88,8 @@ class RoutedPart:
     route: Route | None = None
     fixed_text: str = ''
     ranked: tuple = ()
+    fixed_format_id: str = ''
+    fixed_citations: tuple = ()
 
 
 class IntentPlanner:
@@ -132,7 +137,20 @@ class IntentPlanner:
                 injected, ranked = search.route_sources(sub, route.fixed, route.searchable, settings.target_id)
                 evidence = injected + ranked
             else:
+                injected = ()
                 evidence = ranked = search.search(sub)[:3] if intent == Intent.EXPERIENCE else ()
+            if route.response_format == 'fixed_script' and intent == Intent.INTRO:
+                cue_src = search.fixed_cue_for(intent.value) if hasattr(search, 'fixed_cue_for') else None
+                if cue_src is not None:
+                    script_text = strip_cue_markdown_heading(cue_src.text)
+                    if script_text:
+                        routed.append(RoutedPart(
+                            AnswerRequest(sub, answer_settings, (cue_src,), spoken_points=part_spoken),
+                            fixed_text=script_text,
+                            fixed_format_id='fixed_script',
+                            fixed_citations=(cue_src,),
+                        ))
+                        continue
             routed.append(RoutedPart(
                 AnswerRequest(sub, answer_settings, evidence, spoken_points=part_spoken),
                 route=route,
@@ -212,7 +230,12 @@ class IntentPlanner:
         jobs = []
         for item in routed:
             if item.route is None:
-                jobs.append(AnswerJob(item.request, text=item.fixed_text))
+                jobs.append(AnswerJob(
+                    item.request,
+                    text=item.fixed_text,
+                    format_id=item.fixed_format_id,
+                    fixed_citations=item.fixed_citations,
+                ))
                 continue
             prompt = active.build_prompt(item.route.instruction, effort=item.route.effort)
             jobs.append(AnswerJob(item.request, self.model_for_prompt(prompt), ranked=item.ranked))

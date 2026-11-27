@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .core import InterviewSettings, Source
+from .fixed_cues import CUES_DIRNAME, load_fixed_cues
 from .glossary import GlossaryCategory, build_stt_initial_prompt, extract_glossary_candidates
 from .search import DocumentIndex
 
@@ -80,7 +81,7 @@ class Records(Strict):
     def stt_initial_prompt(self, *, max_terms: int = 32, max_chars: int = 220) -> str:
         return build_stt_initial_prompt(self.effective_glossary(), max_terms=max_terms, max_chars=max_chars)
 
-    def index(self, target_id):
+    def index(self, target_id, *, fixed_cues=None):
         ids = set()
         for r in self.records:
             if (r.id in ids or r.last_line < r.first_line or not r.text.strip()
@@ -99,6 +100,7 @@ class Records(Strict):
                 for i, r in enumerate(self.records, 1)
             ),
             glossary=self.effective_glossary(),
+            fixed_cues=fixed_cues,
         )
 
 
@@ -159,8 +161,12 @@ class Workspace:
         self.root = Path(root).expanduser().resolve()
         self.config_path = self.root / 'workspace.json'
         self.documents = self.root / 'documents'
+        self.cues_dir = self.root / CUES_DIRNAME
         self.records_dir = self.root / 'records'
         self.record_path = self.records_dir / 'index.json'
+
+    def fixed_cues(self):
+        return load_fixed_cues(self.root)
 
     @classmethod
     def create(cls, root, config):
@@ -185,7 +191,7 @@ class Workspace:
         config = self.config() if config is None else config
         if records.documents != {k: d.sha256 for k, d in originals.items()}:
             raise ValueError('原本が変更されました。資料を再準備してください。')
-        index = records.index(config.target_id)
+        index = records.index(config.target_id, fixed_cues=self.fixed_cues())
         for r in records.records:
             doc = originals[r.path]
             if r.text != doc.excerpt(r.first_line, r.last_line) or r.headings != doc.headings(r.first_line):

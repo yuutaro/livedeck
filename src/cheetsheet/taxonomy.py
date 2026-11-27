@@ -22,6 +22,7 @@ class IntentTagSpec:
     web_policy: str = 'disabled'
     isolate_context: bool = False
     fixed_response: str = ''
+    response_format: str = 'cue_card'
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.strip():
@@ -99,6 +100,7 @@ class TagRegistry:
                     'web_policy': spec.web_policy,
                     'isolate_context': spec.isolate_context,
                     'fixed_response': spec.fixed_response,
+                    'response_format': spec.response_format,
                 }
                 for spec in self._specs.values()
             ],
@@ -123,6 +125,7 @@ class TagRegistry:
                 web_policy=str(row.get('web_policy', 'disabled')),
                 isolate_context=bool(row.get('isolate_context', False)),
                 fixed_response=str(row.get('fixed_response', '')),
+                response_format=str(row.get('response_format', 'cue_card')),
             ))
         return cls(specs)
 
@@ -147,6 +150,7 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
         actionable=True,
         instruction='所属・職歴や研究・アピール点を短くまとめる。指定された長さに合わせ、情報不足なら骨子だけ。',
         fixed=('profile', 'self_intro'),
+        response_format='fixed_script',
     ),
     IntentTagSpec(
         id='experience',

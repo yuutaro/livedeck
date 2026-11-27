@@ -670,9 +670,10 @@ class ReplayPage(InterviewPage):
     def _show_attempt(self, key, row):
         self._chosen[key] = row.id
         cutoff = cutoff_at(self.turns, key)
+        fmt = row.format_id or row.conditions.responder
         self._answers[key] = (cutoff.question, Proposal(cutoff, row.answer, row.sources(),
                               tuple(i.value for i in row.predicted_intents),
-                              format_id=row.conditions.responder), self._result_label(row))
+                              format_id=fmt), self._result_label(row))
 
     def _choose_attempt(self, _index=None):
         if self._selected not in self._answers or self.job is not None:

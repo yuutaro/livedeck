@@ -35,6 +35,10 @@ def routed_model(config, *, analyzer_name: str = DEFAULT_ANALYZER,
 
 
 def _enrich_proposal(proposal, responder):
+    if proposal.format_id and proposal.format_id != 'plain':
+        if responder is not None and proposal.format_id == responder.spec.format_id:
+            return replace(proposal, payload=responder.parse(proposal.text))
+        return proposal
     if responder is None:
         return proposal
     return replace(proposal, format_id=responder.spec.format_id, payload=responder.parse(proposal.text))
