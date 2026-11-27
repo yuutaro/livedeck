@@ -104,7 +104,8 @@ async def analyze_and_generate(
     try:
         timeout_s = getattr(getattr(analyzer, 'spec', None), 'timeout_s', 12.0)
         async with asyncio.timeout(timeout_s):
-            analysis = await invoke_analyzer(analyzer, working, settings, catalog=catalog, glossary=glossary)
+            analysis = await invoke_analyzer(analyzer, working, settings, catalog=catalog, glossary=glossary,
+                                             products=search.product_readings() if hasattr(search, 'product_readings') else ())
     except TimeoutError:
         return None, None, '対話状態の解析がタイムアウトしました。'
     except LLMError as exc:

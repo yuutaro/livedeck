@@ -49,7 +49,7 @@ def test_candidate_changes_only_system_prompt(monkeypatch, parent_id, candidate_
     state.record('t0001', Utterance(Speaker.INTERVIEWER, 0, 10, '自己紹介をお願いします。'))
     settings = InterviewSettings()
 
-    assert build_analyzer(config=config).spec.id == 'llm_stateful_v1'
+    assert build_analyzer(config=config).spec.id == 'llm_product_fidelity_v1'
     baseline = build_analyzer(parent_id, config)
     candidate = build_analyzer(candidate_id, config)
     assert candidate.spec.id == candidate_id

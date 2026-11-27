@@ -162,6 +162,10 @@ class DocumentIndex:
         ordered = deduplicate_glossary(self._effective_glossary())[:max_items]
         return tuple(term for term, _, _ in ordered)
 
+    def product_readings(self) -> tuple[tuple[str, str], ...]:
+        return tuple((term, reading) for term, reading, category in deduplicate_glossary(self._effective_glossary())
+                     if category == 'product')
+
     def glossary_hints(self, *, max_items: int = 32) -> tuple[str, ...]:
         """Return compact term (reading) hints for mid-stage analyzer ASR repair."""
         return format_glossary_hints(self._effective_glossary(), max_items=max_items)

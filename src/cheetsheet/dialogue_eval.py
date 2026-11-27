@@ -386,7 +386,8 @@ async def evaluate_dialogue_session(
     ws = Workspace(workspace_dir)
     config = ws.config()
     settings = config.settings()
-    index = ws.validate(ws.records(), config=config)
+    records = ws.records()
+    index = ws.validate(records, config=config)
     catalog = index.catalog() if hasattr(index, 'catalog') else ()
     glossary = index.glossary_hints() if hasattr(index, 'glossary_hints') else ()
 
@@ -397,6 +398,7 @@ async def evaluate_dialogue_session(
 
     conv = ConversationStore(ws.root).load(session_id)
     analyzer = build_analyzer(analyzer_id, llm_config)
+    products = index.product_readings()
     state = DialogueState()
 
     total_eval = sum(1 for t in conv.turns if t.id in cp_by_turn)
@@ -411,7 +413,7 @@ async def evaluate_dialogue_session(
             continue
 
         started = monotonic_ns()
-        analysis = await invoke_analyzer(analyzer, state, settings, catalog=catalog, glossary=glossary)
+        analysis = await invoke_analyzer(analyzer, state, settings, catalog=catalog, glossary=glossary, products=products)
         elapsed_ms = (monotonic_ns() - started) // 1_000_000
         latencies_ms.append(elapsed_ms)
         topic = state.apply_analysis(analysis)

@@ -138,6 +138,19 @@ class LLMDialogueAnalyzer:
         if glossary:
             payload['固有名詞・重要語辞書'] = list(glossary[:32])
         try:
+            raw = await self._complete(self._instructions(), payload, _build_llm_schema(self.tags))
+            return _normalize_analysis(
+                raw,
+                pending_ids=tuple(rec.turn_id for rec in pending),
+                pending_text='\n'.join(rec.utterance.text for rec in pending),
+                has_active_topic=active is not None,
+                tags=self.tags,
+            )
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError):
+            raise LLMError('対話状態の解析に失敗しました。') from None
+
+    async def _complete(self, instructions: str, payload: dict, schema: dict) -> dict:
+        try:
             async with AsyncOpenAI(
                 base_url=self.config.base_url,
                 api_key=self.config.api_key or 'EMPTY',
@@ -149,22 +162,15 @@ class LLMDialogueAnalyzer:
                     model=self.config.model,
                     temperature=0,
                     max_tokens=300,
-                    response_format={'type': 'json_schema', 'json_schema': _build_llm_schema(self.tags)},
+                    response_format={'type': 'json_schema', 'json_schema': schema},
                     extra_body={'chat_template_kwargs': {'enable_thinking': False}}
                     if self.config.disable_qwen_thinking else None,
                     messages=[
-                        {'role': 'system', 'content': self._instructions()},
+                        {'role': 'system', 'content': instructions},
                         {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)},
                     ],
                 )
-            raw = json.loads(result.choices[0].message.content)
-            return _normalize_analysis(
-                raw,
-                pending_ids=tuple(rec.turn_id for rec in pending),
-                pending_text='\n'.join(rec.utterance.text for rec in pending),
-                has_active_topic=active is not None,
-                tags=self.tags,
-            )
+            return json.loads(result.choices[0].message.content)
         except (APIError, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, IndexError):
             raise LLMError('対話状態の解析に失敗しました。') from None
 

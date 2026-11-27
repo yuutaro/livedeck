@@ -14,7 +14,7 @@ from ..taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 if TYPE_CHECKING:
     from ..dialogue import DialogueState, TurnAnalysis
 
-DEFAULT_ANALYZER = 'llm_stateful_v1'
+DEFAULT_ANALYZER = 'llm_product_fidelity_v1'
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,10 +114,13 @@ async def invoke_analyzer(
     *,
     catalog: Sequence[str] = (),
     glossary: Sequence[str] = (),
+    products: Sequence[tuple[str, str]] = (),
 ) -> TurnAnalysis:
     """Invoke `analyzer.analyze`, passing `glossary` only if accepted (backward compatible with custom fakes)."""
     import inspect
 
+    if isinstance(analyzer, _llm_product_fidelity_v1.ProductFidelityAnalyzer):
+        return await analyzer.analyze(state, settings, catalog=catalog, glossary=glossary, products=products)
     sig = inspect.signature(analyzer.analyze)
     if 'glossary' in sig.parameters or any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
@@ -131,3 +134,4 @@ from . import llm_stateful_v1 as _llm_stateful_v1  # noqa: E402, F401
 from . import heuristic_offline as _heuristic_offline  # noqa: E402, F401
 from . import llm_explicit_request_v1 as _llm_explicit_request_v1  # noqa: E402, F401
 from . import llm_question_fidelity_v1 as _llm_question_fidelity_v1  # noqa: E402, F401
+from . import llm_product_fidelity_v1 as _llm_product_fidelity_v1  # noqa: E402, F401

@@ -156,6 +156,7 @@ class IntentPlanner:
                 async with asyncio.timeout(timeout_s):
                     analysis = await invoke_analyzer(
                         self.classify, state, settings, catalog=catalog, glossary=glossary,
+                        products=search.product_readings() if hasattr(search, 'product_readings') else (),
                     )
             except (LLMError, ValueError, TimeoutError):
                 return self._route_parts(cutoff, ((Intent.UNKNOWN, question),), settings, search)
