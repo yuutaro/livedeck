@@ -76,8 +76,8 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
         assert ws_page.subtabs.tabText(1).startswith('引用レコード')
         assert ws_page.subtabs.tabText(2).startswith('タグ設定')
         assert ws_page.subtabs.tabText(3).startswith('固定台本')
-        assert ws_page.subtabs.tabText(4) == '面接設定'
-        assert ws_page.subtabs.tabText(5).startswith('固有名詞辞書')
+        assert ws_page.subtabs.tabText(4).startswith('固有名詞辞書')
+        assert ws_page.subtabs.tabText(5) == '面接設定'
         assert not hasattr(ws_page, 'conversations')
 
         # Loaded all 35 records and 9 documents, without the old in-app prepare button.
@@ -111,8 +111,8 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
         assert ws_page.record_list.count() >= 1
         assert '案内POP' in ws_page.detail_title_edit.text() or '案内POP' in ws_page.detail_excerpt.toPlainText()
 
-        # Settings tab (index 4) shows target_id and situation
-        ws_page.subtabs.setCurrentIndex(4)
+        # Settings tab (index 5) shows target_id and situation
+        ws_page.subtabs.setCurrentIndex(5)
         qt_app.processEvents()
         assert ws_page.cfg_target_edit.text() == 'niihama-beverage'
         assert '新浜飲料' in ws_page.cfg_situation.toPlainText()

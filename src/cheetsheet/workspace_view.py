@@ -661,8 +661,8 @@ class WorkspacePage(QWidget):
         self.tag_settings.tags_changed.connect(self._on_tags_changed)
         self.subtabs.addTab(self.tag_settings, 'タグ設定')
         self.subtabs.addTab(self._build_fixed_cues_tab(), '固定台本')
-        self.subtabs.addTab(self._build_settings_tab(), '面接設定')
         self.subtabs.addTab(self._build_glossary_tab(), '固有名詞辞書')
+        self.subtabs.addTab(self._build_settings_tab(), '面接設定')
         root.addWidget(self.subtabs, 1)
 
         configured = path if path is not None else settings.storage.value('interview/workspace', '')
@@ -1170,7 +1170,12 @@ class WorkspacePage(QWidget):
         layout.setContentsMargins(0, 10, 0, 0)
         layout.setSpacing(8)
 
-        preview_row = QHBoxLayout()
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.setHandleWidth(8)
+
+        preview_container = QWidget()
+        preview_row = QHBoxLayout(preview_container)
+        preview_row.setContentsMargins(0, 0, 0, 0)
         preview_row.setSpacing(8)
 
         stt_card = QFrame()
@@ -1183,9 +1188,9 @@ class WorkspacePage(QWidget):
         self.glossary_prompt_view = QPlainTextEdit()
         self.glossary_prompt_view.setObjectName('wsExcerpt')
         self.glossary_prompt_view.setReadOnly(True)
-        self.glossary_prompt_view.setMaximumHeight(64)
+        self.glossary_prompt_view.setMinimumHeight(76)
         s_layout.addWidget(s_hdr)
-        s_layout.addWidget(self.glossary_prompt_view)
+        s_layout.addWidget(self.glossary_prompt_view, 1)
 
         ana_card = QFrame()
         ana_card.setObjectName('wsCard')
@@ -1197,13 +1202,13 @@ class WorkspacePage(QWidget):
         self.glossary_hints_view = QPlainTextEdit()
         self.glossary_hints_view.setObjectName('wsExcerpt')
         self.glossary_hints_view.setReadOnly(True)
-        self.glossary_hints_view.setMaximumHeight(64)
+        self.glossary_hints_view.setMinimumHeight(76)
         a_layout.addWidget(a_hdr)
-        a_layout.addWidget(self.glossary_hints_view)
+        a_layout.addWidget(self.glossary_hints_view, 1)
 
         preview_row.addWidget(stt_card, 1)
         preview_row.addWidget(ana_card, 1)
-        layout.addLayout(preview_row)
+        splitter.addWidget(preview_container)
 
         list_card = QFrame()
         list_card.setObjectName('wsCard')
@@ -1249,7 +1254,9 @@ class WorkspacePage(QWidget):
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         l_layout.addWidget(self.glossary_table, 1)
 
-        layout.addWidget(list_card, 1)
+        splitter.addWidget(list_card)
+        splitter.setSizes([145, 475])
+        layout.addWidget(splitter, 1)
         return page
 
     # --- Workspace loading & refreshing ---
@@ -2040,7 +2047,7 @@ class WorkspacePage(QWidget):
         ws = self.workspace
         self.glossary_table.setRowCount(0)
         if ws is None:
-            self.subtabs.setTabText(5, '固有名詞辞書 (0)')
+            self.subtabs.setTabText(4, '固有名詞辞書 (0)')
             self.glossary_prompt_view.setPlainText('')
             self.glossary_hints_view.setPlainText('')
             self.glossary_meta.setText('固有名詞・重要語辞書 (glossary.json)')
@@ -2054,7 +2061,7 @@ class WorkspacePage(QWidget):
 
         is_standalone = ws.glossary_path.is_file()
         source_note = 'glossary.json（単独保存済み）' if is_standalone else '自動抽出 / レコード辞書（保存で glossary.json を作成）'
-        self.subtabs.setTabText(5, f'固有名詞辞書 ({len(entries)})')
+        self.subtabs.setTabText(4, f'固有名詞辞書 ({len(entries)})')
         self.glossary_meta.setText(f'固有名詞・重要語辞書 · {len(entries)}語（{source_note}）')
         self.glossary_prompt_view.setPlainText(build_stt_initial_prompt(entries))
         self.glossary_hints_view.setPlainText(' / '.join(format_glossary_hints(entries)))
