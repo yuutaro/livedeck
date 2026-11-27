@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -127,6 +128,51 @@ class Original:
                     stack.pop()
                 stack.append((level, m[2]))
         return [title for _, title in stack]
+
+
+LinkKind = Literal['manual', 'synced', 'shifted', 'diverged', 'missing_doc']
+
+
+@dataclass(frozen=True, slots=True)
+class RecordLinkStatus:
+    kind: LinkKind
+    matched_first_line: int | None = None
+    matched_last_line: int | None = None
+
+    @property
+    def has_warning(self) -> bool:
+        return self.kind in ('shifted', 'diverged', 'missing_doc')
+
+    @property
+    def short_label(self) -> str:
+        return {
+            'manual': '手動作成',
+            'synced': '同期済み',
+            'shifted': '行ズレ',
+            'diverged': '本文乖離',
+            'missing_doc': '原本なし',
+        }[self.kind]
+
+
+def evaluate_record_link(record: Record, originals: Mapping[str, Original]) -> RecordLinkStatus:
+    """Compare a linked Record against current `documents/` originals without relying on hashes."""
+    if not record.path:
+        return RecordLinkStatus('manual')
+    doc = originals.get(record.path)
+    if doc is None:
+        return RecordLinkStatus('missing_doc')
+    try:
+        if doc.excerpt(record.first_line, record.last_line) == record.text:
+            return RecordLinkStatus('synced', record.first_line, record.last_line)
+    except ValueError:
+        pass
+    rec_lines = tuple(record.text.splitlines())
+    n = len(rec_lines)
+    if n > 0 and n <= len(doc.lines):
+        for idx in range(len(doc.lines) - n + 1):
+            if doc.lines[idx:idx + n] == rec_lines:
+                return RecordLinkStatus('shifted', idx + 1, idx + n)
+    return RecordLinkStatus('diverged')
 
 
 def workspace_root():

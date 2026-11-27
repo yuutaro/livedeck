@@ -146,9 +146,13 @@ def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_gl
     window.show()
     try:
         ws_page = window.workspace_page
-        # 1. Documents default to view mode (Markdown preview); edit button switches to wrapped line-number editor
-        assert ws_page.doc_stack.currentWidget() is ws_page.doc_preview
+        # 1. Documents default to coverage link view; Preview toggle switches to Markdown preview; Edit switches to editor
+        assert ws_page.doc_stack.currentWidget() is ws_page.cov_viewer
         assert not ws_page.doc_save_btn.isVisible()
+        ws_page.doc_mode_preview_btn.setChecked(True)
+        assert ws_page.doc_stack.currentWidget() is ws_page.doc_preview
+        ws_page.doc_mode_preview_btn.setChecked(False)
+        assert ws_page.doc_stack.currentWidget() is ws_page.cov_viewer
         assert isinstance(ws_page.doc_editor, LineNumberPlainTextEdit)
         assert ws_page.doc_editor.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
         ws_page._set_doc_editing(True)
@@ -156,7 +160,7 @@ def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_gl
         ws_page.doc_editor.setPlainText('# メモ\n更新後の本文')
         ws_page._save_selected_doc()
         assert (ws.documents / 'メモ.md').read_text(encoding='utf-8') == '# メモ\n更新後の本文'
-        assert ws_page.doc_stack.currentWidget() is ws_page.doc_preview
+        assert ws_page.doc_stack.currentWidget() is ws_page.cov_viewer
 
         # 2. Add & edit & save manual reverse_question record (returns to read-only view mode after save)
         assert isinstance(ws_page.detail_excerpt, LineNumberPlainTextEdit)
@@ -202,6 +206,83 @@ def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_gl
         assert any(e.term == 'アクメ株式会社' for e in ws.glossary())
         assert 'アクメ株式会社' in ws_page.glossary_prompt_view.toPlainText()
         assert 'アクメ株式会社' in ws_page.glossary_hints_view.toPlainText()
+    finally:
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_bidirectional_links_drift_warnings_and_one_click_repairs(qt_app, tmp_path):
+    from cheetsheet.workspace import Record, Records, WorkspaceConfig, evaluate_record_link
+
+    ws = Workspace.create(tmp_path / 'drift-ws', WorkspaceConfig(name='乖離テストWS', target_id='acme'))
+    doc_file = ws.documents / '実績.md'
+    doc_file.write_text('# 実績\n受付の待機時間を短縮した。\n', encoding='utf-8')
+    ws.save_records(Records(records=[
+        Record(
+            id='rec-1',
+            kind='experience',
+            title='受付改善',
+            mode='searchable',
+            path='実績.md',
+            first_line=2,
+            last_line=2,
+            headings=['実績'],
+            text='受付の待機時間を短縮した。',
+        ),
+    ]))
+
+    # 1. Synced initially
+    assert evaluate_record_link(ws.records().records[0], ws.originals()).kind == 'synced'
+
+    # 2. Inserting lines above causes `shifted`
+    doc_file.write_text('# 実績\n追記1\n追記2\n受付の待機時間を短縮した。\n', encoding='utf-8')
+    st_shifted = evaluate_record_link(ws.records().records[0], ws.originals())
+    assert st_shifted.kind == 'shifted' and st_shifted.matched_first_line == 4 and st_shifted.matched_last_line == 4
+
+    session = Session(_DummySTT(), _DummyCapture())
+    storage = QSettings(str(tmp_path / 'drift.ini'), QSettings.Format.IniFormat)
+    window = MainWindow(
+        session,
+        storage=storage,
+        sources=lambda: [],
+        playback_streams=lambda: [],
+        workspace_path=ws.root,
+    )
+    window.show()
+    try:
+        ws_page = window.workspace_page
+        window.tabs.setCurrentWidget(ws_page)
+        qt_app.processEvents()
+        assert '乖離1件' in ws_page.status_badge.text()
+
+        # Bidirectional jump: document -> record -> document
+        ws_page.jump_to_record('rec-1')
+        assert ws_page.subtabs.currentIndex() == 1
+        assert ws_page.rec_drift_bar.isVisible()
+        assert ws_page.rec_sync_lines_btn.isVisible()
+
+        # One-click auto-sync fixes line numbers
+        ws_page._repair_sync_lines()
+        repaired = ws.records().records[0]
+        assert (repaired.first_line, repaired.last_line) == (4, 4)
+        assert not ws_page.rec_drift_bar.isVisible()
+
+        # Modifying text in document causes `diverged` -> unlink converts to manual record
+        doc_file.write_text('# 実績\n追記1\n追記2\n別内容に書き換えた。\n', encoding='utf-8')
+        ws_page.reload_workspace()
+        ws_page.jump_to_record('rec-1')
+        assert ws_page.rec_drift_bar.isVisible()
+        assert ws_page.rec_pull_doc_btn.isVisible()
+
+        ws_page._jump_to_record_source()
+        assert ws_page.subtabs.currentIndex() == 0
+
+        ws_page.jump_to_record('rec-1')
+        ws_page._repair_unlink_record()
+        unlinked = ws.records().records[0]
+        assert unlinked.path == ''
+        assert not ws_page.rec_drift_bar.isVisible()
     finally:
         window.close()
         window.deleteLater()

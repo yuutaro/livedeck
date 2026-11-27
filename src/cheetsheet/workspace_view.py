@@ -41,9 +41,11 @@ from .workspace import (
     GlossaryEntry,
     Original,
     Record,
+    RecordLinkStatus,
     Records,
     Workspace,
     WorkspaceConfig,
+    evaluate_record_link,
     workspace_root,
 )
 
@@ -314,7 +316,7 @@ def _truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1] + '…'
 
 
-def _record_row_widget(rec: Record) -> QWidget:
+def _record_row_widget(rec: Record, link_status: RecordLinkStatus | None = None) -> QWidget:
     row = QWidget()
     row.setStyleSheet('background: transparent;')
     outer = QVBoxLayout(row)
@@ -341,7 +343,7 @@ def _record_row_widget(rec: Record) -> QWidget:
     top.addWidget(_make_mode_chip(rec.mode))
     outer.addLayout(top)
 
-    # Row 2: Kind name · source/manual · chars + optional caution chip
+    # Row 2: Kind name · source/manual · chars + drift warning / caution chips
     bottom = QHBoxLayout()
     bottom.setSpacing(6)
     origin = f'{rec.path}:L{rec.first_line}–{rec.last_line}' if rec.path else '手動作成'
@@ -353,6 +355,18 @@ def _record_row_widget(rec: Record) -> QWidget:
     sub.setStyleSheet('background: transparent; color: #95a2b3; font-size: 11px;')
     sub.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     bottom.addWidget(sub, 1)
+
+    if link_status is not None and link_status.has_warning:
+        w_col = '#ff627d' if link_status.kind == 'missing_doc' else '#fcb700'
+        drift = QLabel(f'⚠ {link_status.short_label}')
+        drift.setTextFormat(Qt.TextFormat.PlainText)
+        drift.setStyleSheet(
+            f'background: {_hex_to_rgba(w_col, 0.16)}; color: {w_col}; '
+            f'border: 1px solid {_hex_to_rgba(w_col, 0.55)}; border-radius: 5px; '
+            'padding: 0px 6px; font-size: 10px; font-weight: bold;'
+        )
+        drift.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        bottom.addWidget(drift)
 
     if rec.cautions:
         caut = QLabel(f'注意 {len(rec.cautions)}')
@@ -368,7 +382,13 @@ def _record_row_widget(rec: Record) -> QWidget:
     return row
 
 
-def _doc_row_widget(path: str, records: list[Record], doc: Original, has_index: bool) -> QWidget:
+def _doc_row_widget(
+    path: str,
+    records: list[Record],
+    doc: Original,
+    has_index: bool,
+    drift_count: int = 0,
+) -> QWidget:
     row = QWidget()
     row.setStyleSheet('background: transparent;')
     outer = QVBoxLayout(row)
@@ -383,6 +403,8 @@ def _doc_row_widget(path: str, records: list[Record], doc: Original, has_index: 
     name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     top.addWidget(name, 1)
 
+    if drift_count > 0:
+        top.addWidget(_make_pill(f'⚠ 乖離 {drift_count}', '#fcb700'))
     if not has_index:
         badge_text, badge_color = '未変換', '#aab3bf'
     elif records:
@@ -406,12 +428,23 @@ def _doc_row_widget(path: str, records: list[Record], doc: Original, has_index: 
     return row
 
 
-def _render_coverage_html(doc: Original, records: list[Record], has_index: bool) -> str:
+def _render_coverage_html(
+    doc: Original,
+    records: list[Record],
+    has_index: bool,
+    link_statuses: dict[str, RecordLinkStatus] | None = None,
+) -> str:
+    statuses = link_statuses or {}
     line_owner: dict[int, Record] = {}
-    span_starts: dict[int, Record] = {}
+    span_starts: dict[int, list[Record]] = {}
+    out_of_range: list[Record] = []
+    max_ln = len(doc.lines)
     for rec in sorted(records, key=lambda r: (r.first_line, r.last_line)):
-        span_starts[rec.first_line] = rec
-        for ln in range(rec.first_line, rec.last_line + 1):
+        if rec.first_line > max_ln:
+            out_of_range.append(rec)
+            continue
+        span_starts.setdefault(rec.first_line, []).append(rec)
+        for ln in range(rec.first_line, min(rec.last_line, max_ln) + 1):
             line_owner[ln] = rec
 
     blocks: list[str] = []
@@ -426,21 +459,36 @@ def _render_coverage_html(doc: Original, records: list[Record], has_index: bool)
             )
             current_rows.clear()
 
+    def _status_badge_html(sr: Record) -> str:
+        st = statuses.get(sr.id)
+        if st is None or st.kind == 'synced':
+            return '<span style="color:#71ddc1;font-size:11px;margin-left:6px;">● 同期</span>'
+        if st.kind == 'shifted':
+            return (
+                f'<span style="color:#fcb700;font-size:11px;font-weight:bold;margin-left:6px;">'
+                f'⚠ 行ズレ (現在 L{st.matched_first_line}–{st.matched_last_line})</span>'
+            )
+        return '<span style="color:#ff9b91;font-size:11px;font-weight:bold;margin-left:6px;">⚠ 本文乖離</span>'
+
     for idx, raw_line in enumerate(doc.lines, 1):
         rec = line_owner.get(idx)
         if idx in span_starts:
             flush_table()
-            sr = span_starts[idx]
-            k_label, k_color = KIND_STYLE.get(sr.kind, (sr.kind, '#aab3bf'))
-            m_label, _ = MODE_STYLE.get(sr.mode, (sr.mode, '#aab3bf'))
-            blocks.append(
-                f'<div style="margin: 10px 0 3px 0; background: #232b38; border-left: 3px solid {k_color}; '
-                f'padding: 5px 10px; font-size: 12px;">'
-                f'<span style="color: {k_color}; font-weight: bold;">[{escape(k_label)} · {escape(m_label)}]</span> '
-                f'<span style="color: #ffffff; font-weight: bold;">{escape(sr.title)}</span> '
-                f'<span style="color: #8f9baa;">(L{sr.first_line}–{sr.last_line} · {len(sr.text):,}字)</span>'
-                f'</div>'
-            )
+            for sr in span_starts[idx]:
+                k_label, k_color = KIND_STYLE.get(sr.kind, (sr.kind, '#aab3bf'))
+                m_label, _ = MODE_STYLE.get(sr.mode, (sr.mode, '#aab3bf'))
+                st = statuses.get(sr.id)
+                border_col = '#fcb700' if (st and st.has_warning) else k_color
+                blocks.append(
+                    f'<div style="margin: 10px 0 3px 0; background: #232b38; border-left: 3px solid {border_col}; '
+                    f'padding: 5px 10px; font-size: 12px;">'
+                    f'<span style="color: {k_color}; font-weight: bold;">[{escape(k_label)} · {escape(m_label)}]</span> '
+                    f'<a href="record:{escape(sr.id)}" style="color: #ffffff; font-weight: bold; text-decoration: none;">'
+                    f'{escape(sr.title)} ↗</a> '
+                    f'<span style="color: #8f9baa;">(L{sr.first_line}–{sr.last_line} · {len(sr.text):,}字)</span>'
+                    f'{_status_badge_html(sr)}'
+                    f'</div>'
+                )
 
         if rec is not None:
             k_label, k_color = KIND_STYLE.get(rec.kind, (rec.kind, '#aab3bf'))
@@ -476,6 +524,18 @@ def _render_coverage_html(doc: Original, records: list[Record], has_index: bool)
         )
 
     flush_table()
+    if out_of_range:
+        items_html = ''.join(
+            f'<div style="margin:4px 0;"><a href="record:{escape(sr.id)}" style="color:#fcb700;font-weight:bold;">'
+            f'⚠ {escape(sr.title)} (L{sr.first_line}–{sr.last_line} · 範囲外) ↗</a></div>'
+            for sr in out_of_range
+        )
+        blocks.append(
+            '<div style="margin-top:12px;padding:8px 10px;background:#261f16;border:1px solid #8a6427;border-radius:6px;">'
+            '<div style="color:#ffcf70;font-weight:bold;font-size:12px;margin-bottom:4px;">'
+            '⚠ ドキュメントの行範囲外になった引用レコード</div>'
+            f'{items_html}</div>'
+        )
     return (
         '<html><body style="margin: 0; padding: 4px; background: #151a21; color: #f1f3f6;">'
         + ''.join(blocks)
@@ -497,10 +557,11 @@ class WorkspacePage(QWidget):
         self._records_obj: Records | None = None
         self._all_records: list[Record] = []
         self._filtered_records: list[Record] = []
+        self._link_statuses: dict[str, RecordLinkStatus] = {}
         self._selected_record_id: str = ''
         self._selected_doc_path: str = ''
         self._doc_editing: bool = False
-        self._doc_view_submode: int = 0  # 0: Markdown/Text preview, 1: Coverage links
+        self._doc_view_submode: int = 0  # 0: Coverage links (default), 1: Markdown/Text preview
         self._rec_editing: bool = False
         self._cue_specs: tuple[FixedCueSpec, ...] = ()
 
@@ -644,9 +705,9 @@ class WorkspacePage(QWidget):
         self.doc_del_btn = QPushButton('削除')
         self.doc_del_btn.setObjectName('wsDangerBtn')
         self.doc_del_btn.clicked.connect(self._delete_document)
-        self.doc_mode_cov_btn = QPushButton('引用リンク')
-        self.doc_mode_cov_btn.setCheckable(True)
-        self.doc_mode_cov_btn.toggled.connect(lambda checked: self._set_doc_view_submode(1 if checked else 0))
+        self.doc_mode_preview_btn = QPushButton('プレビュー')
+        self.doc_mode_preview_btn.setCheckable(True)
+        self.doc_mode_preview_btn.toggled.connect(lambda checked: self._set_doc_view_submode(1 if checked else 0))
         self.doc_open_btn = QPushButton('外部で開く')
         self.doc_open_btn.clicked.connect(self._open_selected_doc_external)
         self.doc_edit_btn = QPushButton('編集')
@@ -659,7 +720,7 @@ class WorkspacePage(QWidget):
 
         for b in (
             self.doc_del_btn,
-            self.doc_mode_cov_btn,
+            self.doc_mode_preview_btn,
             self.doc_open_btn,
             self.doc_edit_btn,
             self.doc_cancel_btn,
@@ -675,6 +736,11 @@ class WorkspacePage(QWidget):
         r_layout.addWidget(self.cov_meta)
 
         self.doc_stack = QStackedWidget()
+        self.cov_viewer = QTextBrowser()
+        self.cov_viewer.setObjectName('wsCoverage')
+        self.cov_viewer.setOpenExternalLinks(False)
+        self.cov_viewer.setOpenLinks(False)
+        self.cov_viewer.anchorClicked.connect(self._on_coverage_anchor_clicked)
         self.doc_preview = QTextBrowser()
         self.doc_preview.setObjectName('wsCoverage')
         self.doc_preview.setOpenExternalLinks(False)
@@ -685,14 +751,11 @@ class WorkspacePage(QWidget):
             'pre { background: #12171e; padding: 8px; border-radius: 6px; }'
             'p { margin: 6px 0; } li { margin: 3px 0; }'
         )
-        self.cov_viewer = QTextBrowser()
-        self.cov_viewer.setObjectName('wsCoverage')
-        self.cov_viewer.setOpenExternalLinks(False)
         self.doc_editor = LineNumberPlainTextEdit()
         self.doc_editor.setObjectName('wsExcerpt')
         self.doc_editor.setPlaceholderText('Markdown またはテキスト形式で資料を編集できます…')
-        self.doc_stack.addWidget(self.doc_preview)   # 0: rendered preview
-        self.doc_stack.addWidget(self.cov_viewer)    # 1: coverage link view
+        self.doc_stack.addWidget(self.cov_viewer)    # 0: coverage link view (default)
+        self.doc_stack.addWidget(self.doc_preview)   # 1: Markdown/Text preview
         self.doc_stack.addWidget(self.doc_editor)    # 2: VSCode-style line-numbered editor
         r_layout.addWidget(self.doc_stack, 1)
 
@@ -704,15 +767,15 @@ class WorkspacePage(QWidget):
 
     def _set_doc_view_submode(self, submode: int):
         self._doc_view_submode = submode
-        self.doc_mode_cov_btn.blockSignals(True)
-        self.doc_mode_cov_btn.setChecked(submode == 1)
-        self.doc_mode_cov_btn.blockSignals(False)
+        self.doc_mode_preview_btn.blockSignals(True)
+        self.doc_mode_preview_btn.setChecked(submode == 1)
+        self.doc_mode_preview_btn.blockSignals(False)
         if not self._doc_editing:
             self.doc_stack.setCurrentIndex(submode)
 
     def _set_doc_editing(self, editing: bool):
         self._doc_editing = editing and bool(self._selected_doc_path)
-        self.doc_mode_cov_btn.setVisible(not self._doc_editing)
+        self.doc_mode_preview_btn.setVisible(not self._doc_editing)
         self.doc_edit_btn.setVisible(not self._doc_editing)
         self.doc_cancel_btn.setVisible(self._doc_editing)
         self.doc_save_btn.setVisible(self._doc_editing)
@@ -721,9 +784,9 @@ class WorkspacePage(QWidget):
             self.doc_editor.setFocus()
         else:
             self.doc_stack.setCurrentIndex(self._doc_view_submode)
-            self.doc_mode_cov_btn.blockSignals(True)
-            self.doc_mode_cov_btn.setChecked(self._doc_view_submode == 1)
-            self.doc_mode_cov_btn.blockSignals(False)
+            self.doc_mode_preview_btn.blockSignals(True)
+            self.doc_mode_preview_btn.setChecked(self._doc_view_submode == 1)
+            self.doc_mode_preview_btn.blockSignals(False)
 
     def _cancel_doc_edit(self):
         if self._selected_doc_path in self._originals:
@@ -759,6 +822,9 @@ class WorkspacePage(QWidget):
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._apply_record_filters)
 
+        self.warn_only_check = QCheckBox('乖離のみ')
+        self.warn_only_check.toggled.connect(self._apply_record_filters)
+
         self.records_stats = QLabel('')
         self.records_stats.setObjectName('wsMeta')
         self.records_stats.setTextFormat(Qt.TextFormat.PlainText)
@@ -772,6 +838,7 @@ class WorkspacePage(QWidget):
         filters.addWidget(self.mode_filter)
         filters.addWidget(self.doc_filter)
         filters.addWidget(self.search_input, 1)
+        filters.addWidget(self.warn_only_check)
         filters.addWidget(self.records_stats)
         filters.addWidget(self.rec_open_btn)
         filters.addWidget(self.rec_add_btn)
@@ -798,6 +865,16 @@ class WorkspacePage(QWidget):
         self.detail_meta.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_meta.setWordWrap(True)
         top_bar.addWidget(self.detail_meta, 1)
+        self.rec_source_link_btn = QPushButton('')
+        self.rec_source_link_btn.setFlat(True)
+        self.rec_source_link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rec_source_link_btn.setStyleSheet(
+            'QPushButton { color: #81d4fa; font-size: 12px; font-weight: bold; padding: 2px 6px; border: 0; }'
+            'QPushButton:hover { color: #c4ecff; text-decoration: underline; }'
+        )
+        self.rec_source_link_btn.clicked.connect(self._jump_to_record_source)
+        self.rec_source_link_btn.hide()
+        top_bar.addWidget(self.rec_source_link_btn)
         self.rec_del_btn = QPushButton('削除')
         self.rec_del_btn.setObjectName('wsDangerBtn')
         self.rec_del_btn.clicked.connect(self._delete_selected_record)
@@ -811,6 +888,30 @@ class WorkspacePage(QWidget):
         for b in (self.rec_del_btn, self.rec_edit_btn, self.rec_cancel_btn, self.rec_save_btn):
             top_bar.addWidget(b)
         d_layout.addLayout(top_bar)
+
+        # Drift warning bar (shown only when a linked record diverges from its source document)
+        self.rec_drift_bar = QFrame()
+        self.rec_drift_bar.setStyleSheet(
+            'QFrame { background: #261f16; border: 1px solid #8a6427; border-radius: 7px; }'
+        )
+        drift_l = QHBoxLayout(self.rec_drift_bar)
+        drift_l.setContentsMargins(10, 7, 10, 7)
+        drift_l.setSpacing(8)
+        self.rec_drift_label = QLabel('')
+        self.rec_drift_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.rec_drift_label.setWordWrap(True)
+        self.rec_drift_label.setStyleSheet('color: #ffe299; font-size: 12px; border: 0;')
+        drift_l.addWidget(self.rec_drift_label, 1)
+        self.rec_sync_lines_btn = QPushButton('行番号を自動同期')
+        self.rec_sync_lines_btn.clicked.connect(self._repair_sync_lines)
+        self.rec_pull_doc_btn = QPushButton('原本の該当行で上書き')
+        self.rec_pull_doc_btn.clicked.connect(self._repair_pull_from_doc)
+        self.rec_unlink_btn = QPushButton('リンク解除（独立化）')
+        self.rec_unlink_btn.clicked.connect(self._repair_unlink_record)
+        for b in (self.rec_sync_lines_btn, self.rec_pull_doc_btn, self.rec_unlink_btn):
+            drift_l.addWidget(b)
+        self.rec_drift_bar.hide()
+        d_layout.addWidget(self.rec_drift_bar)
 
         title_lbl = QLabel('タイトル (title)')
         title_lbl.setObjectName('wsSectionLabel')
@@ -1121,6 +1222,7 @@ class WorkspacePage(QWidget):
         self._records_obj = None
         self._all_records = []
         self._filtered_records = []
+        self._link_statuses = {}
         self.notice.hide()
         self.notice.clear()
 
@@ -1185,13 +1287,21 @@ class WorkspacePage(QWidget):
                 rec_obj = ws.records()
                 self._records_obj = rec_obj
                 self._all_records = list(rec_obj.records)
+                self._link_statuses = {r.id: evaluate_record_link(r, self._originals) for r in self._all_records}
                 ws.validate(rec_obj, self._originals, self._config)
                 fixed_n = sum(1 for r in self._all_records if r.mode == 'fixed')
                 search_n = len(self._all_records) - fixed_n
-                self._set_status(
-                    f'準備済み · {len(self._originals)}資料 / {len(self._all_records)}件 (固定{fixed_n}・検索{search_n})',
-                    '#71ddc1',
-                )
+                drift_n = sum(1 for st in self._link_statuses.values() if st.has_warning)
+                if drift_n > 0:
+                    self._set_status(
+                        f'準備済み · {len(self._originals)}資料 / {len(self._all_records)}件 (固定{fixed_n}・検索{search_n}) · ⚠ 乖離{drift_n}件',
+                        '#fcb700',
+                    )
+                else:
+                    self._set_status(
+                        f'準備済み · {len(self._originals)}資料 / {len(self._all_records)}件 (固定{fixed_n}・検索{search_n})',
+                        '#71ddc1',
+                    )
             except (ValueError, OSError) as exc:
                 self._set_status('レコード検証エラー', '#fcb700')
                 self._show_notice(f'検証エラー: {exc}')
@@ -1262,7 +1372,12 @@ class WorkspacePage(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, path)
             item.setSizeHint(QSize(0, 56))
             self.doc_list.addItem(item)
-            self.doc_list.setItemWidget(item, _doc_row_widget(path, by_path.get(path, []), doc, has_index))
+            doc_recs = by_path.get(path, [])
+            drift_n = sum(
+                1 for r in doc_recs
+                if self._link_statuses.get(r.id) is not None and self._link_statuses[r.id].has_warning
+            )
+            self.doc_list.setItemWidget(item, _doc_row_widget(path, doc_recs, doc, has_index, drift_count=drift_n))
             if path == self._selected_doc_path:
                 select_row = idx
         self.doc_list.blockSignals(False)
@@ -1315,8 +1430,37 @@ class WorkspacePage(QWidget):
         else:
             self.doc_preview.setPlainText(raw_text)
         self.doc_editor.setPlainText(raw_text)
-        self.cov_viewer.setHtml(_render_coverage_html(doc, recs, has_index))
+        self.cov_viewer.setHtml(_render_coverage_html(doc, recs, has_index, self._link_statuses))
         self._set_doc_editing(False)
+
+    def _on_coverage_anchor_clicked(self, url: QUrl):
+        raw = url.toString()
+        if raw.startswith('record:'):
+            self.jump_to_record(raw[len('record:'):])
+
+    def jump_to_record(self, record_id: str):
+        if not record_id:
+            return
+        self._selected_record_id = record_id
+        self.kind_filter.setCurrentIndex(0)
+        self.mode_filter.setCurrentIndex(0)
+        self.doc_filter.setCurrentIndex(0)
+        self.search_input.clear()
+        self.warn_only_check.setChecked(False)
+        self._apply_record_filters()
+        self.subtabs.setCurrentIndex(1)
+
+    def jump_to_document(self, path: str):
+        if not path or path not in self._originals:
+            return
+        self._selected_doc_path = path
+        for row in range(self.doc_list.count()):
+            if self.doc_list.item(row).data(Qt.ItemDataRole.UserRole) == path:
+                self.doc_list.setCurrentRow(row)
+                break
+        self._set_doc_view_submode(0)
+        self._set_doc_editing(False)
+        self.subtabs.setCurrentIndex(0)
 
     def _open_selected_doc_external(self):
         ws = self.workspace
@@ -1391,6 +1535,7 @@ class WorkspacePage(QWidget):
         mode_val = self.mode_filter.currentData() or ''
         doc_val = self.doc_filter.currentData() or ''
         query = self.search_input.text().strip().casefold()
+        warn_only = self.warn_only_check.isChecked()
 
         filtered = []
         for r in self._all_records:
@@ -1402,6 +1547,10 @@ class WorkspacePage(QWidget):
                 continue
             if doc_val and doc_val != '__manual__' and r.path != doc_val:
                 continue
+            if warn_only:
+                st = self._link_statuses.get(r.id)
+                if st is None or not st.has_warning:
+                    continue
             if query:
                 hay = f'{r.id}\n{r.title}\n{r.summary}\n{r.text}\n{r.path}'.casefold()
                 if query not in hay:
@@ -1421,7 +1570,7 @@ class WorkspacePage(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, r.id)
             item.setSizeHint(QSize(0, 56))
             self.record_list.addItem(item)
-            self.record_list.setItemWidget(item, _record_row_widget(r))
+            self.record_list.setItemWidget(item, _record_row_widget(r, self._link_statuses.get(r.id)))
             if r.id == self._selected_record_id:
                 select_row = idx
         self.record_list.blockSignals(False)
@@ -1436,6 +1585,8 @@ class WorkspacePage(QWidget):
         if not (0 <= row < len(self._filtered_records)):
             self._selected_record_id = ''
             self.detail_meta.setText('表示するレコードがありません')
+            self.rec_source_link_btn.hide()
+            self.rec_drift_bar.hide()
             self.detail_title_edit.setText('')
             self.detail_summary_edit.setText('')
             self.detail_cautions_edit.setPlainText('')
@@ -1454,8 +1605,43 @@ class WorkspacePage(QWidget):
         self.rec_save_btn.setEnabled(has_ws)
         self.rec_del_btn.setEnabled(has_ws)
 
-        origin = f'{rec.path} (L{rec.first_line}–{rec.last_line})' if rec.path else '手動作成'
-        self.detail_meta.setText(f'ID: {rec.id}  ·  出典: {origin}  ·  {len(rec.text):,}字')
+        st = self._link_statuses.get(rec.id) or evaluate_record_link(rec, self._originals)
+        self.detail_meta.setText(f'ID: {rec.id}  ·  {len(rec.text):,}字  ·  {st.short_label}')
+        if rec.path and rec.path in self._originals:
+            self.rec_source_link_btn.setText(f'出典: {rec.path} (L{rec.first_line}–{rec.last_line}) ↗')
+            self.rec_source_link_btn.show()
+        elif rec.path:
+            self.rec_source_link_btn.setText(f'出典: {rec.path}（削除済み）')
+            self.rec_source_link_btn.show()
+        else:
+            self.rec_source_link_btn.hide()
+
+        if st.has_warning:
+            if st.kind == 'shifted':
+                self.rec_drift_label.setText(
+                    f'⚠ 行ズレ検知：原本では L{st.matched_first_line}–{st.matched_last_line} に移動しています。'
+                )
+                self.rec_sync_lines_btn.show()
+                self.rec_pull_doc_btn.hide()
+            elif st.kind == 'diverged':
+                self.rec_drift_label.setText(
+                    '⚠ 本文乖離：元ドキュメントの該当行とレコード本文が一致しません。'
+                )
+                self.rec_sync_lines_btn.hide()
+                doc = self._originals.get(rec.path)
+                can_pull = bool(doc is not None and 1 <= rec.first_line <= rec.last_line <= len(doc.lines))
+                self.rec_pull_doc_btn.setVisible(can_pull)
+            else:
+                self.rec_drift_label.setText(
+                    f'⚠ 原本なし：参照元のドキュメント（{rec.path}）が見つかりません。'
+                )
+                self.rec_sync_lines_btn.hide()
+                self.rec_pull_doc_btn.hide()
+            self.rec_unlink_btn.show()
+            self.rec_drift_bar.show()
+        else:
+            self.rec_drift_bar.hide()
+
         self.detail_title_edit.setText(rec.title)
         self.rec_kind_combo.setCurrentIndex(max(0, self.rec_kind_combo.findData(rec.kind)))
         self.rec_mode_combo.setCurrentIndex(max(0, self.rec_mode_combo.findData(rec.mode)))
@@ -1464,6 +1650,70 @@ class WorkspacePage(QWidget):
         self.detail_cautions_edit.setPlainText('\n'.join(rec.cautions))
         self.detail_excerpt.setPlainText(rec.text)
         self._set_record_editing(False)
+
+    def _jump_to_record_source(self):
+        rec = next((r for r in self._all_records if r.id == self._selected_record_id), None)
+        if rec is not None and rec.path in self._originals:
+            self.jump_to_document(rec.path)
+
+    def _update_selected_record_fields(self, updates: dict):
+        ws = self.workspace
+        if ws is None or self._config is None or not self._selected_record_id:
+            return
+        updated_list = [
+            (r.model_copy(update=updates) if r.id == self._selected_record_id else r)
+            for r in self._all_records
+        ]
+        glossary_list = self._records_obj.glossary if self._records_obj is not None else []
+        try:
+            rec_obj = Records(records=updated_list, glossary=glossary_list)
+            ws.validate(rec_obj, config=self._config)
+            ws.save_records(rec_obj)
+            self.reload_workspace()
+        except (ValueError, OSError) as exc:
+            self._show_notice(f'レコードを更新できませんでした: {exc}')
+
+    def _repair_sync_lines(self):
+        rec = next((r for r in self._all_records if r.id == self._selected_record_id), None)
+        if rec is None:
+            return
+        st = self._link_statuses.get(rec.id)
+        doc = self._originals.get(rec.path)
+        if st is None or st.kind != 'shifted' or doc is None or st.matched_first_line is None or st.matched_last_line is None:
+            return
+        self._update_selected_record_fields({
+            'first_line': st.matched_first_line,
+            'last_line': st.matched_last_line,
+            'headings': doc.headings(st.matched_first_line),
+        })
+
+    def _repair_pull_from_doc(self):
+        rec = next((r for r in self._all_records if r.id == self._selected_record_id), None)
+        if rec is None:
+            return
+        doc = self._originals.get(rec.path)
+        if doc is None:
+            return
+        try:
+            excerpt = doc.excerpt(rec.first_line, rec.last_line)
+        except ValueError as exc:
+            self._show_notice(str(exc))
+            return
+        if not excerpt.strip():
+            self._show_notice('原本の該当行が空のため上書きできません。')
+            return
+        self._update_selected_record_fields({
+            'text': excerpt,
+            'headings': doc.headings(rec.first_line),
+        })
+
+    def _repair_unlink_record(self):
+        self._update_selected_record_fields({
+            'path': '',
+            'first_line': 1,
+            'last_line': 1,
+            'headings': [],
+        })
 
     def _add_record(self):
         ws = self.workspace
