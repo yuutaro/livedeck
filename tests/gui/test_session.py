@@ -215,16 +215,14 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
     profile = ws.documents / "実績.md"
     raw_text = "# プロジェクトA\n研究用のUIを設計しました。\n\n# プロジェクトB\n新メンバー向けに演習と手順書を用意しました。\n"
     profile.write_text(raw_text, encoding='utf-8')
-    doc_sha = hashlib.sha256(profile.read_bytes()).hexdigest()
     recs = Records(
-        documents={'実績.md': doc_sha},
         records=[
             Record(id='rec-a', kind='experience', title='プロジェクトA', mode='searchable',
                    path='実績.md', first_line=1, last_line=2, headings=['プロジェクトA'],
-                   sha256=doc_sha, text='# プロジェクトA\n研究用のUIを設計しました。'),
+                   text='# プロジェクトA\n研究用のUIを設計しました。'),
             Record(id='rec-b', kind='experience', title='プロジェクトB', mode='searchable',
                    path='実績.md', first_line=4, last_line=5, headings=['プロジェクトB'],
-                   sha256=doc_sha, text='# プロジェクトB\n新メンバー向けに演習と手順書を用意しました。'),
+                   text='# プロジェクトB\n新メンバー向けに演習と手順書を用意しました。'),
         ],
     )
     ws.publish(recs, ws.originals(), ws.config(), None)

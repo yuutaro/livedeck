@@ -102,11 +102,6 @@ def extract_glossary_candidates(texts, max_items: int = 40) -> list[dict[str, st
     return [entry for _, entry in ranked[:max_items]]
 
 
-def editable_hash(record: dict) -> str:
-    values = {k: v for k, v in record.items() if k not in ("generated_hash", "locked")}
-    return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-
-
 def read_config(ws_root: Path) -> dict:
     cfg_path = ws_root / "workspace.json"
     if not cfg_path.is_file():
@@ -175,9 +170,6 @@ def atomic_write_json(path: Path, payload: dict) -> None:
 def validate_records_payload(payload: dict, originals: dict, config: dict) -> list[str]:
     if not isinstance(payload, dict) or payload.get("version") != 1:
         raise ValueError("records/index.json の version が不正です。")
-    expected_docs = {k: d["sha256"] for k, d in originals.items()}
-    if payload.get("documents") != expected_docs:
-        raise ValueError("documents のハッシュ一覧が現在の原本と一致しません。")
     records = payload.get("records")
     if not isinstance(records, list):
         raise ValueError("records が配列ではありません。")
@@ -206,8 +198,8 @@ def validate_records_payload(payload: dict, originals: dict, config: dict) -> li
 
         path = r.get("path")
         doc = originals.get(path)
-        if doc is None or r.get("sha256") != doc["sha256"]:
-            raise ValueError(f"原本パスまたは sha256 が一致しません: {rid}")
+        if doc is None:
+            raise ValueError(f"原本パスが見つかりません: {rid}")
         first_line, last_line = r.get("first_line"), r.get("last_line")
         if type(first_line) is not int or type(last_line) is not int:
             raise ValueError(f"行番号は整数である必要があります: {rid}")
@@ -255,18 +247,14 @@ def cmd_inspect(ws_root: Path) -> int:
             prev = json.loads(rec_path.read_text(encoding="utf-8"))
             protected_paths = sorted({
                 r["path"] for r in prev.get("records", [])
-                if r.get("locked") or r.get("generated_hash") != editable_hash(r)
+                if r.get("locked") and r.get("path")
             })
-            changed_paths = sorted(
-                p for p, d in originals.items()
-                if prev.get("documents", {}).get(p) != d["sha256"]
-            )
-            removed_paths = sorted(set(prev.get("documents", {})) - set(originals))
+            prev_paths = {r.get("path", "") for r in prev.get("records", []) if r.get("path")}
+            removed_paths = sorted(prev_paths - set(originals))
             existing_info = {
                 "exists": True,
                 "record_count": len(prev.get("records", [])),
                 "protected_paths": protected_paths,
-                "changed_paths": changed_paths,
                 "removed_paths": removed_paths,
             }
         except Exception as exc:
@@ -376,12 +364,9 @@ def materialize_file(row: dict, doc: dict, config: dict, used_ids: set[str]) -> 
             "first_line": first_line,
             "last_line": last_line,
             "headings": headings_at(lines, first_line),
-            "sha256": doc["sha256"],
             "text": text,
             "locked": bool(span.get("locked", False)),
-            "generated_hash": "",
         }
-        rec["generated_hash"] = editable_hash(rec)
         built.append(rec)
 
     missing = [i for i, line in enumerate(lines, 1) if line.strip() and i not in (covered | ignored)]
@@ -418,13 +403,16 @@ def cmd_build(ws_root: Path, spec_arg: str, keep_unchanged: bool) -> int:
 
     kept_by_path: dict[str, list[dict]] = {}
     if previous is not None and keep_unchanged:
-        prev_docs = previous.get("documents", {})
         for path, doc in originals.items():
             if path in by_path:
                 continue
-            if prev_docs.get(path) != doc["sha256"]:
+            prev_recs = [r for r in previous.get("records", []) if r.get("path") == path]
+            if not prev_recs:
                 raise ValueError(f"変更された原本 {path} が spec に含まれていません。")
-            kept_by_path[path] = [r for r in previous.get("records", []) if r.get("path") == path]
+            for r in prev_recs:
+                if excerpt(doc["lines"], r["first_line"], r["last_line"], path) != r.get("text"):
+                    raise ValueError(f"変更された原本 {path} が spec に含まれていません。")
+            kept_by_path[path] = prev_recs
 
     missing_files = [p for p in originals if p not in by_path and p not in kept_by_path]
     if missing_files:
@@ -469,7 +457,6 @@ def cmd_build(ws_root: Path, spec_arg: str, keep_unchanged: bool) -> int:
         )
     payload = {
         "version": 1,
-        "documents": {p: d["sha256"] for p, d in originals.items()},
         "records": all_records,
         "glossary": glossary_out,
     }

@@ -65,19 +65,12 @@ class Record(Strict):
     first_line: int = Field(default=1, ge=1)
     last_line: int = Field(default=1, ge=1)
     headings: list[str] = Field(default_factory=list)
-    sha256: str = Field(default='', pattern=r'^$|^[0-9a-f]{64}$')
     text: str = Field(min_length=1)
     locked: bool = False
-    generated_hash: str = ''
-
-    def editable_hash(self):
-        values = self.model_dump(exclude={'generated_hash', 'locked'})
-        return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 class Records(Strict):
     version: Literal[1] = 1
-    documents: dict[str, str]
     records: list[Record]
     glossary: list[GlossaryEntry] = Field(default_factory=list)
 
@@ -276,15 +269,15 @@ class Workspace:
         return Records.model_validate_json(self.record_path.read_text(encoding='utf-8'))
 
     def originals_in_sync(self, records: Records, originals=None) -> bool:
-        """Return True when all records still match `documents/` hashes and line excerpts."""
+        """Return True when all linked records still match `documents/` line excerpts."""
         try:
             originals = self.originals() if originals is None else originals
         except (ValueError, OSError):
             return False
-        if records.documents != {k: d.sha256 for k, d in originals.items()}:
-            return False
         for r in records.records:
-            if not r.path or r.path not in originals:
+            if not r.path:
+                continue
+            if r.path not in originals:
                 return False
             doc = originals[r.path]
             try:
@@ -298,14 +291,18 @@ class Workspace:
         config = self.config() if config is None else config
         if strict_originals:
             originals = self.originals() if originals is None else originals
-            if records.documents != {k: d.sha256 for k, d in originals.items()}:
-                raise ValueError('原本が変更されました。資料を再準備してください。')
             for r in records.records:
-                if r.path not in originals or records.documents.get(r.path) != r.sha256:
-                    raise ValueError(f'資料レコードを確認してください: {r.id}')
+                if not r.path:
+                    continue
+                if r.path not in originals:
+                    raise ValueError(f'原本が見つかりません: {r.path} ({r.id})')
                 doc = originals[r.path]
-                if r.text != doc.excerpt(r.first_line, r.last_line) or r.headings != doc.headings(r.first_line):
-                    raise ValueError(f'引用が原本と一致しません: {r.id}')
+                try:
+                    excerpt = doc.excerpt(r.first_line, r.last_line)
+                except ValueError as exc:
+                    raise ValueError(f'原本が変更されました。引用が原本と一致しません: {r.id}') from exc
+                if r.text != excerpt or r.headings != doc.headings(r.first_line):
+                    raise ValueError(f'原本が変更されました。引用が原本と一致しません: {r.id}')
         return records.index(
             config.target_id,
             fixed_cues=self.fixed_cues(),

@@ -63,7 +63,7 @@ def test_bad_reprepare_keeps_previous_and_stale_original_is_rejected(ws):
 
 def test_hand_edit_preserved_on_reprepare(ws):
     records = asyncio.run(prepare_workspace(ws, Fake([row('基本.md'), row('実績.md')])))
-    changed = records.records[1].model_copy(update={'title': '手修正'})
+    changed = records.records[1].model_copy(update={'title': '手修正', 'locked': True})
     atomic_json(ws.record_path, records.model_copy(update={'records': [records.records[0], changed]}))
     backend = Fake([row('基本.md')])
     result = asyncio.run(prepare_workspace(ws, backend))

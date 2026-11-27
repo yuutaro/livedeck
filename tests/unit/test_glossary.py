@@ -125,7 +125,7 @@ def test_standalone_glossary_json_and_manual_reverse_question_record(tmp_path):
         mode='fixed',
         text='配属後3か月で新人に最初に期待される成果やOJTの進め方を教えてください。',
     )
-    ws.save_records(Records(documents={}, records=[manual]))
+    ws.save_records(Records(records=[manual]))
     index = ws.load_index()
     assert any('アクメ株式会社（あくめかぶしきがいしゃ）' == h for h in index.glossary_hints())
 

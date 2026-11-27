@@ -1481,10 +1481,9 @@ class WorkspacePage(QWidget):
             locked=True,
         )
         updated_records = [*self._all_records, new_rec]
-        docs_map = self._records_obj.documents if self._records_obj is not None else {}
         glossary_list = self._records_obj.glossary if self._records_obj is not None else []
         try:
-            ws.save_records(Records(documents=docs_map, records=updated_records, glossary=glossary_list))
+            ws.save_records(Records(records=updated_records, glossary=glossary_list))
             self._selected_record_id = new_id
             # Clear filters so the newly added record is immediately visible
             self.kind_filter.setCurrentIndex(0)
@@ -1531,10 +1530,9 @@ class WorkspacePage(QWidget):
             else:
                 updated_list.append(rec)
 
-        docs_map = self._records_obj.documents if self._records_obj is not None else {}
         glossary_list = self._records_obj.glossary if self._records_obj is not None else []
         try:
-            rec_obj = Records(documents=docs_map, records=updated_list, glossary=glossary_list)
+            rec_obj = Records(records=updated_list, glossary=glossary_list)
             ws.validate(rec_obj, config=self._config)
             ws.save_records(rec_obj)
             self._set_record_editing(False)
@@ -1558,10 +1556,9 @@ class WorkspacePage(QWidget):
         if reply != QMessageBox.StandardButton.Yes:
             return
         updated_list = [r for r in self._all_records if r.id != self._selected_record_id]
-        docs_map = self._records_obj.documents if self._records_obj is not None else {}
         glossary_list = self._records_obj.glossary if self._records_obj is not None else []
         try:
-            ws.save_records(Records(documents=docs_map, records=updated_list, glossary=glossary_list))
+            ws.save_records(Records(records=updated_list, glossary=glossary_list))
             self._selected_record_id = ''
             self._set_record_editing(False)
             self.reload_workspace()

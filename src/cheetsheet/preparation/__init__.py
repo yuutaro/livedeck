@@ -75,8 +75,8 @@ def _materialize(row, doc, config):
                         cautions=_clean_cautions(span.cautions),
                         mode=mode, target_id=target,
                         path=doc.path, first_line=span.first_line, last_line=span.last_line,
-                        headings=doc.headings(span.first_line), sha256=doc.sha256, text=text)
-        records.append(record.model_copy(update={'generated_hash': record.editable_hash()}))
+                        headings=doc.headings(span.first_line), text=text)
+        records.append(record)
     missing = [i for i, line in enumerate(doc.lines, 1) if line.strip() and i not in covered | ignored]
     if missing:
         raise ValueError(f'やり直し: 未処理行があります: {missing[:20]}')
@@ -88,8 +88,13 @@ async def prepare(originals, config, backend: Backend, *, protected=(), attempts
     kept = tuple(protected)
     for r in kept:
         doc = originals.get(r.path)
-        if (doc is None or doc.sha256 != r.sha256 or doc.excerpt(r.first_line, r.last_line) != r.text
-                or doc.headings(r.first_line) != r.headings
+        if doc is None:
+            raise ValueError(f'手修正したレコードを原本・設定に合わせて確認してください: {r.id}')
+        try:
+            excerpt = doc.excerpt(r.first_line, r.last_line)
+        except ValueError as exc:
+            raise ValueError(f'手修正したレコードを原本・設定に合わせて確認してください: {r.id}') from exc
+        if (excerpt != r.text or doc.headings(r.first_line) != r.headings
                 or (r.kind in TARGET_KINDS and r.target_id != config.target_id)):
             raise ValueError(f'手修正したレコードを原本・設定に合わせて確認してください: {r.id}')
     kept_paths = {r.path for r in kept}
@@ -135,8 +140,7 @@ async def prepare(originals, config, backend: Backend, *, protected=(), attempts
     if not proposed_glossary:
         texts = [config.name, config.situation] + ['\n'.join(d.lines) for d in originals.values()]
         proposed_glossary = [GlossaryEntry(**row) for row in extract_glossary_candidates(texts)]
-    return Records(documents={p: d.sha256 for p, d in originals.items()},
-                   records=sorted(records, key=lambda r: (r.path, r.first_line, r.id)),
+    return Records(records=sorted(records, key=lambda r: (r.path, r.first_line, r.id)),
                    glossary=proposed_glossary)
 
 
@@ -144,8 +148,7 @@ async def prepare_workspace(ws, backend: Backend):
     config, originals = ws.config(), ws.originals()
     previous = ws.record_path.read_bytes() if ws.record_path.exists() else None
     records = Records.model_validate_json(previous) if previous is not None else None
-    protected_paths = {r.path for r in records.records
-                       if r.locked or r.generated_hash != r.editable_hash()} if records else set()
+    protected_paths = {r.path for r in records.records if r.locked and r.path} if records else set()
     protected = [r for r in records.records if r.path in protected_paths] if records else []
     prepared = await prepare(originals, config, backend, protected=protected)
     ws.publish(prepared, originals, config, previous)

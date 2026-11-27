@@ -56,15 +56,13 @@ def test_skill_script_builds_workspace_compatible_records_and_rejects_missing_li
     assert "未処理の非空行" in bad_res.stderr
     assert not ws.record_path.exists()
 
-    # Fixing ignored_lines=[1, 3] succeeds and passes Workspace.load_index() + editable_hash()
+    # Fixing ignored_lines=[1, 3] succeeds and passes Workspace.load_index()
     bad_spec["files"][0]["ignored_lines"] = [1, 3]
     ok_res = run_script("build", str(ws.root), "--spec", "-", input_text=json.dumps(bad_spec))
     assert ok_res.returncode == 0, ok_res.stderr
     index = ws.load_index()
     assert len(index.sources) == 2
     loaded_records = ws.records().records
-    for r in loaded_records:
-        assert r.generated_hash == r.editable_hash()
     assert loaded_records[0].kind == "profile" and loaded_records[0].target_id == ""
     assert loaded_records[1].kind == "motivation" and loaded_records[1].target_id == "niihama"
 
