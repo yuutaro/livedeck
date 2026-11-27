@@ -173,6 +173,10 @@ def evaluate_cue_card(
             )
             caution_present = bool(caution_text)
             structure_ok = bool(conclusion) and (step_count >= 1)
+            if not conclusion:
+                warnings.append('「結論:」スロットが欠落しています')
+            if step_count == 0:
+                warnings.append('図解・要点（流れ:/比較:/要点:）が不足しています')
             if expected_shape == 'flow':
                 shape_match = len(flow) >= 3
                 if not shape_match:

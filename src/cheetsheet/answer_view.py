@@ -178,6 +178,8 @@ def _render_knowledge_card_html(payload: dict, accent: str = '#c9a7ff') -> str:
     compare_header = payload.get('compare_header') or []
     compare_rows = payload.get('compare_rows') or []
     if compare_header:
+        col_count = max(len(compare_header), max((len(r) for r in compare_rows), default=0))
+        padded_header = list(compare_header) + [''] * max(0, col_count - len(compare_header))
         blocks.append(
             f'<div style="font-size:11px;color:{col};font-weight:bold;margin-top:10px;margin-bottom:5px;">'
             '比較テーブル</div>'
@@ -185,13 +187,14 @@ def _render_knowledge_card_html(payload: dict, accent: str = '#c9a7ff') -> str:
         th_cells = ''.join(
             f'<th align="left" style="padding:7px 9px;color:{col};font-size:13px;'
             f'border-bottom:1px solid #3b4658;background:#242d3b;">{escape(h)}</th>'
-            for h in compare_header
+            for h in padded_header
         )
         body_rows: list[str] = []
         for r_idx, row in enumerate(compare_rows):
             bg = '#19202a' if r_idx % 2 == 0 else '#1e2632'
+            padded_row = list(row)[:col_count] + [''] * max(0, col_count - len(row))
             tds = []
-            for c_idx, cell in enumerate(row):
+            for c_idx, cell in enumerate(padded_row):
                 style = (
                     'padding:6px 9px;font-size:14px;font-weight:bold;color:#ffffff;border-bottom:1px solid #2b3545;'
                     if c_idx == 0 else

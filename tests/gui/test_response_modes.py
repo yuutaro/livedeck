@@ -1,13 +1,19 @@
 """Tests for Step B responders (knowledge_card, choice_cards) and AnswerViewHost 6-mode rendering."""
 
+import asyncio
+from time import monotonic_ns
+
 from PySide6.QtCore import QCoreApplication, QEvent
 
 from cheetsheet.answer_view import AnswerViewHost
-from cheetsheet.core import Cutoff, Proposal
+from cheetsheet.core import AnswerDelta, Cutoff, Interview, InterviewSettings, Proposal
 from cheetsheet.cue_card_eval import evaluate_cue_card
+from cheetsheet.generation import _StaticPlanner, generate_answer
+from cheetsheet.intent import IntentPlanner
 from cheetsheet.responders import get_responder
 from cheetsheet.responders.choice_cards import parse_choice_cards
 from cheetsheet.responders.knowledge_card import parse_knowledge_card
+from cheetsheet.search import DocumentIndex
 
 
 def test_parse_knowledge_card_flow_and_compare():
@@ -106,3 +112,60 @@ def test_answer_view_host_renders_all_six_modes_with_tag_accents(qt_app):
     host.close()
     host.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_knowledge_card_strips_step_numbers_and_normalizes_compare_header():
+    text = (
+        '結論: リクエストから応答までの流れ\n'
+        '流れ: 1. URL解析(ドメイン抽出) -> ②DNS解決(IP取得) -> 3）TCP接続(3ウェイ)\n'
+        '比較: SOAP | REST\n'
+        '比較: データ形式 | XML | JSON\n'
+        '比較: 呼び出し | 独自規約 | HTTP標準\n'
+    )
+    parsed = parse_knowledge_card(text)
+    assert parsed is not None
+    assert [s['title'] for s in parsed['flow']] == ['URL解析', 'DNS解決', 'TCP接続']
+    assert parsed['compare_header'] == ['観点', 'SOAP', 'REST']
+    assert parsed['compare_rows'] == [
+        ['データ形式', 'XML', 'JSON'],
+        ['呼び出し', '独自規約', 'HTTP標準'],
+    ]
+
+
+def test_streaming_propose_propagates_format_id_and_payload():
+    class _FakeStreamModel:
+        def __init__(self, text: str):
+            self._text = text
+
+        async def stream(self, request):
+            del request
+            yield AnswerDelta(self._text)
+
+    async def _run(tag: str, question: str, reply: str) -> Proposal:
+        planner = IntentPlanner(None, lambda prompt: _FakeStreamModel(reply))
+        cutoff = Cutoff(1, (), question)
+        routed, intents = planner._route_parts(cutoff, ((tag, question),), InterviewSettings(), DocumentIndex())
+        plan = planner.build_plan(routed, intents)
+        static_model = _StaticPlanner(plan, planner.responder)
+        seen: list[Proposal] = []
+        _, err = await generate_answer(
+            Interview(), cutoff, InterviewSettings(), DocumentIndex(), static_model, monotonic_ns(), monotonic_ns(), seen.append,
+        )
+        assert err == ''
+        return seen[-1]
+
+    know = asyncio.run(_run(
+        'knowledge',
+        'TCPとUDPの違いは？',
+        '結論: TCPは信頼性重視、UDPは速度重視\n比較: 観点 | TCP | UDP\n比較: 信頼性 | 高い | 低い\n比較: 速度 | 普通 | 高速',
+    ))
+    assert know.format_id == 'knowledge_card'
+    assert know.payload is not None and know.payload['compare_header'] == ['観点', 'TCP', 'UDP']
+
+    choice = asyncio.run(_run(
+        'reverse_question',
+        '最後に質問はありますか？',
+        '候補1: 入社後の育成体制を教えてください。 | 成長環境の確認',
+    ))
+    assert choice.format_id == 'choice_cards'
+    assert choice.payload is not None and len(choice.payload['choices']) == 1

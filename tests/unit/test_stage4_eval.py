@@ -52,6 +52,13 @@ def test_stage_answer_isolated_and_results_leaderboard(tmp_path):
                 if getattr(src, 'cautions', ()):
                     caution_line = src.cautions[0][:30]
                     break
+            q = request.cutoff.question
+            if any(k in q for k in ('聞いておきたい', '聞きたいこと', '質問はありますか', '確認しておきたい', '他に何か')):
+                yield AnswerDelta(
+                    f'候補1: 配属初期のOJTや現場同行の進め方を教えてください。 | 初期育成と実務イメージの確認\n'
+                    f'注意: {caution_line}'
+                )
+                return
             yield AnswerDelta(
                 f'一言: 結論から簡潔にお伝えします。\n'
                 f'順1: 資料の具体例を順序立てて話す\n'

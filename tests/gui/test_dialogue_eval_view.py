@@ -85,9 +85,10 @@ def test_dialogue_eval_page_two_tabs_and_matplotlib_report(qt_app, tmp_path):
         repo_root=tmp_path,
         results_dir=results_dir,
     )
-    assert page.main_tabs.count() == 2
+    assert page.main_tabs.count() == 3
     assert page.main_tabs.tabText(0) == '会話比較'
-    assert page.main_tabs.tabText(1) == 'レポート'
+    assert page.main_tabs.tabText(1) == '単発テスト'
+    assert page.main_tabs.tabText(2) == 'レポート'
 
     report = _sample_dialogue_report('llm_stateful_v1', leak=True)
     page.apply_report(report)

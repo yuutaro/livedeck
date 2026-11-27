@@ -171,6 +171,7 @@ class Interview:
                 )
                 yield proposal
                 continue
+            next_fmt = job.format_id or proposal.format_id
             stream = job.model.stream(job.request)
             try:
                 async for delta in stream:
@@ -180,7 +181,12 @@ class Interview:
                     text = prefix + delta.text if delta.text else ""
                     if text:
                         prefix = ""
-                    updated = replace(proposal, text=proposal.text + text, citations=tuple(citations.values()))
+                    updated = replace(
+                        proposal,
+                        text=proposal.text + text,
+                        citations=tuple(citations.values()),
+                        format_id=next_fmt,
+                    )
                     if updated != proposal:
                         proposal = updated
                         if proposal.text.strip():

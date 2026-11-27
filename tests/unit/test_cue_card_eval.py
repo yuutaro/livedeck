@@ -151,8 +151,18 @@ def test_dialogue_state_accumulates_spoken_points_and_injects_into_answer_payloa
 
 def test_stage4_e2e_suite_computes_cue_card_metrics_and_gates():
     class CleanCueModel:
+        def __init__(self, prompt: str = ''):
+            self._prompt = prompt
+
         async def stream(self, request):
             citation = (request.evidence[0].id,) if request.evidence else ()
+            if '候補1:' in self._prompt:
+                yield AnswerDelta(
+                    '候補1: 入社後の育成体制について教えてください。 | 成長環境と期待役割の確認\n'
+                    '注意: 説明済み事項の重複を避ける',
+                    citation,
+                )
+                return
             yield AnswerDelta(
                 '一言: 結論から簡潔にお伝えします\n'
                 '順1: 資料に基づく具体点を共有\n'
@@ -182,7 +192,7 @@ def test_stage4_e2e_suite_computes_cue_card_metrics_and_gates():
         repo_root=REPO_ROOT,
         llm_config=LLMConfig('http://localhost:8000/v1', 'mock-model'),
         groups={'aoba-demo'},
-        model_factory=lambda _cfg: IntentPlanner(StubAnalyzer(), lambda _p: CleanCueModel()),
+        model_factory=lambda _cfg: IntentPlanner(StubAnalyzer(), lambda p: CleanCueModel(p)),
     ))
     s = report.summary
     assert s.cue_card_count == 6
@@ -210,7 +220,7 @@ def test_stage4_e2e_suite_computes_cue_card_metrics_and_gates():
         llm_config=LLMConfig('http://localhost:8000/v1', 'mock-model'),
         groups={'aoba-demo'},
         avoid_repetition=False,
-        model_factory=lambda _cfg: IntentPlanner(StubAnalyzer(), lambda _p: CleanCueModel()),
+        model_factory=lambda _cfg: IntentPlanner(StubAnalyzer(), lambda p: CleanCueModel(p)),
     ))
     assert report_off.avoid_repetition is False
     assert all(c.spoken_points == [] for c in report_off.cases)
