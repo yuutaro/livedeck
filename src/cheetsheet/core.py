@@ -51,6 +51,7 @@ class Source:
     title: str = ""
     summary: str = ""
     mode: str = "auto"
+    cautions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

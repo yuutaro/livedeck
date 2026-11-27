@@ -90,23 +90,83 @@ def read_wav_as_16k_pcm(path: Path) -> bytes:
 
 
 def load_workspace_glossary(workspace_dir: Path | None) -> tuple[str, ...]:
-    """Extract domain proper nouns/terms from workspace pronunciation map & records for term recall."""
+    """Extract domain proper nouns/terms from workspace records glossary (with deterministic fallback)."""
     if workspace_dir is None or not workspace_dir.is_dir():
         return ()
+    from .glossary import deduplicate_glossary, extract_glossary_candidates
+
     terms: list[str] = []
-    pmap_path = workspace_dir / 'tts_pronunciation.json'
-    if pmap_path.is_file():
+    rec_path = workspace_dir / 'records' / 'index.json'
+    if rec_path.is_file():
         try:
-            doc = json.loads(pmap_path.read_text(encoding='utf-8'))
-            replacements = doc.get('replacements') if isinstance(doc, dict) else None
-            if isinstance(replacements, dict):
-                for key in replacements:
-                    val = str(key).strip()
-                    if len(val) >= 2:
-                        terms.append(val)
+            doc = json.loads(rec_path.read_text(encoding='utf-8'))
+            if isinstance(doc, dict):
+                raw_glossary = doc.get('glossary')
+                if isinstance(raw_glossary, list) and raw_glossary:
+                    for term, _, _ in deduplicate_glossary(raw_glossary):
+                        if len(term) >= 2:
+                            terms.append(term)
+                else:
+                    rec_texts = [
+                        str(r.get('text', '')) for r in (doc.get('records') or [])
+                        if isinstance(r, dict) and r.get('text')
+                    ]
+                    for entry in extract_glossary_candidates(rec_texts):
+                        term = str(entry.get('term', '')).strip()
+                        if len(term) >= 2:
+                            terms.append(term)
         except (ValueError, OSError):
             pass
+
+    if not terms:
+        pmap_path = workspace_dir / 'tts_pronunciation.json'
+        if pmap_path.is_file():
+            try:
+                doc = json.loads(pmap_path.read_text(encoding='utf-8'))
+                replacements = doc.get('replacements') if isinstance(doc, dict) else None
+                if isinstance(replacements, dict):
+                    for key in replacements:
+                        val = str(key).strip()
+                        if len(val) >= 2:
+                            terms.append(val)
+            except (ValueError, OSError):
+                pass
     return tuple(dict.fromkeys(terms))
+
+
+def load_workspace_initial_prompt(
+    workspace_dir: Path | None,
+    *,
+    max_terms: int = 32,
+    max_chars: int = 220,
+) -> str:
+    """Build a deterministic Whisper initial_prompt from workspace records glossary."""
+    if workspace_dir is None or not workspace_dir.is_dir():
+        return ''
+    from .glossary import build_stt_initial_prompt, extract_glossary_candidates
+
+    rec_path = workspace_dir / 'records' / 'index.json'
+    if rec_path.is_file():
+        try:
+            doc = json.loads(rec_path.read_text(encoding='utf-8'))
+            if isinstance(doc, dict):
+                raw_glossary = doc.get('glossary')
+                if isinstance(raw_glossary, list) and raw_glossary:
+                    return build_stt_initial_prompt(raw_glossary, max_terms=max_terms, max_chars=max_chars)
+                rec_texts = [
+                    str(r.get('text', '')) for r in (doc.get('records') or [])
+                    if isinstance(r, dict) and r.get('text')
+                ]
+                if rec_texts:
+                    return build_stt_initial_prompt(
+                        extract_glossary_candidates(rec_texts),
+                        max_terms=max_terms,
+                        max_chars=max_chars,
+                    )
+        except (ValueError, OSError):
+            pass
+    terms = load_workspace_glossary(workspace_dir)
+    return build_stt_initial_prompt(terms, max_terms=max_terms, max_chars=max_chars)
 
 
 def load_expected_trigger_turns(

@@ -169,6 +169,7 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
         actionable=True,
         instruction='企業の具体点・本人の関心・接点を分ける。根拠のない企業情報や本人の動機を作らない。',
         fixed=('company', 'job', 'motivation'),
+        searchable=('company', 'job', 'motivation'),
     ),
     IntentTagSpec(
         id='knowledge',
@@ -202,6 +203,7 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
         actionable=True,
         instruction='企業への具体的な質問候補を1〜3件。既に会話で説明された内容は避ける。',
         fixed=('company', 'job'),
+        searchable=('company', 'job'),
     ),
     IntentTagSpec(
         id='logistics',
@@ -213,6 +215,7 @@ _DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
         actionable=True,
         instruction='確認できる条件だけ答える。資料にない条件は、本人の実際の予定を答えるよう促す。',
         fixed=('constraints',),
+        searchable=('job',),
     ),
     IntentTagSpec(
         id='no_action',

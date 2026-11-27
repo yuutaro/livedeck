@@ -321,8 +321,16 @@ def _cutoff_from_case(case: EvalCase) -> Cutoff:
     return cutoff_at(utterances, len(utterances))
 
 
-def _score_retrieval(gold_ids: list[str] | None, ranked_ids: list[str] | None
-                     ) -> tuple[float | None, float | None, bool | None]:
+def _intents_allow_search(intents: list[Intent]) -> bool:
+    return any((route := ROUTES.get(item)) is not None and bool(route.searchable) for item in intents)
+
+
+def _score_retrieval(
+    gold_ids: list[str] | None,
+    ranked_ids: list[str] | None,
+    *,
+    expects_no_search: bool = True,
+) -> tuple[float | None, float | None, bool | None]:
     if gold_ids is None:
         return None, None, None
     top_k = None if ranked_ids is None else list(dict.fromkeys(ranked_ids))[:K]
@@ -330,6 +338,8 @@ def _score_retrieval(gold_ids: list[str] | None, ranked_ids: list[str] | None
     if expected:
         hits = len(expected.intersection(top_k or ()))
         return hits / len(expected), hits / K, None
+    if not expects_no_search:
+        return None, None, None
     return None, None, (bool(top_k) if top_k is not None else None)
 
 
@@ -349,7 +359,11 @@ def _eval_retrieval_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
         ranked_ids.extend(s.document_id for s in ranked if s.document_id)
     fixed_unique = list(dict.fromkeys(fixed_ids))
     ranked_unique = list(dict.fromkeys(ranked_ids))[:K]
-    recall, precision, unexpected = _score_retrieval(case.relevant_record_ids, ranked_unique)
+    recall, precision, unexpected = _score_retrieval(
+        case.relevant_record_ids,
+        ranked_unique,
+        expects_no_search=not _intents_allow_search(case.gold_intents),
+    )
     used_ids = set(case.relevant_record_ids or ()) | set(fixed_unique) | set(ranked_unique)
     elapsed_ms = (monotonic_ns() - started) // 1_000_000
     return CaseResult(
@@ -457,7 +471,11 @@ async def _eval_e2e_case(case: EvalCase, ws: Workspace, index: DocumentIndex, ti
     fixed_unique = list(dict.fromkeys(fixed_ids))
     gold = [i.value for i in case.gold_intents]
     exact = set(predicted) == set(gold)
-    recall, precision, unexpected = _score_retrieval(case.relevant_record_ids, ranked_top)
+    recall, precision, unexpected = _score_retrieval(
+        case.relevant_record_ids,
+        ranked_top,
+        expects_no_search=not _intents_allow_search(case.gold_intents),
+    )
     used_ids = set(case.relevant_record_ids or ()) | set(fixed_unique) | set(ranked_top or ()) | set(cited)
 
     answer_text = proposal.text if proposal else ''

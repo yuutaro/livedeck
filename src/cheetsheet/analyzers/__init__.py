@@ -36,6 +36,7 @@ class DialogueAnalyzer(Protocol):
         settings: InterviewSettings,
         *,
         catalog: Sequence[str] = (),
+        glossary: Sequence[str] = (),
     ) -> TurnAnalysis: ...
 
 
@@ -92,6 +93,7 @@ async def run_analyzers_parallel(
     config: LLMConfig | None = None,
     *,
     catalog: Sequence[str] = (),
+    glossary: Sequence[str] = (),
     tags: TagRegistry | None = None,
 ) -> dict[str, TurnAnalysis]:
     """Run multiple interchangeable analyzers concurrently against independent clones of `state`."""
@@ -99,10 +101,29 @@ async def run_analyzers_parallel(
 
     async def _one(aid: str) -> tuple[str, TurnAnalysis]:
         analyzer = build_analyzer(aid, config, tags=tags)
-        return aid, await analyzer.analyze(state.clone(), settings, catalog=catalog)
+        return aid, await invoke_analyzer(analyzer, state.clone(), settings, catalog=catalog, glossary=glossary)
 
     pairs = await asyncio.gather(*(_one(aid) for aid in unique_ids))
     return dict(pairs)
+
+
+async def invoke_analyzer(
+    analyzer: DialogueAnalyzer,
+    state: DialogueState,
+    settings: InterviewSettings,
+    *,
+    catalog: Sequence[str] = (),
+    glossary: Sequence[str] = (),
+) -> TurnAnalysis:
+    """Invoke `analyzer.analyze`, passing `glossary` only if accepted (backward compatible with custom fakes)."""
+    import inspect
+
+    sig = inspect.signature(analyzer.analyze)
+    if 'glossary' in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    ):
+        return await analyzer.analyze(state, settings, catalog=catalog, glossary=glossary)
+    return await analyzer.analyze(state, settings, catalog=catalog)
 
 
 # Register built-in mid-stage analyzers on import.

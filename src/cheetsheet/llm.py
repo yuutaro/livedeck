@@ -73,13 +73,23 @@ class _Citations:
         return self.pending if not self.pending.startswith("[[S") else ""
 
 
+def _format_evidence(source) -> dict:
+    item: dict = {"ID": source.id}
+    if source.title:
+        item["見出し"] = source.title
+    if getattr(source, "cautions", ()):
+        item["注意・事実境界"] = list(source.cautions)
+    item["抜粋"] = source.text
+    return item
+
+
 def _payload(request: AnswerRequest) -> str:
     body = {
         "面接設定": request.settings.situation,
         "回答方針": request.settings.answer_policy,
         "実会話": [{"話者": turn.speaker, "発言": turn.text} for turn in request.cutoff.history],
         "最新の質問": request.cutoff.question,
-        "参照資料": [{"ID": source.id, "抜粋": source.text} for source in request.evidence],
+        "参照資料": [_format_evidence(source) for source in request.evidence],
     }
     if request.spoken_points:
         body["この話題で応募者が既に話した要点"] = list(request.spoken_points)

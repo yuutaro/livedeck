@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .core import InterviewSettings, Source
+from .glossary import GlossaryCategory, build_stt_initial_prompt, extract_glossary_candidates
 from .search import DocumentIndex
 
 Kind = Literal['profile', 'self_intro', 'experience', 'research', 'es', 'motivation',
@@ -36,12 +37,19 @@ class WorkspaceConfig(Strict):
         return InterviewSettings(self.situation, self.answer_policy, self.target_id)
 
 
+class GlossaryEntry(Strict):
+    term: str = Field(min_length=1)
+    reading: str = ''
+    category: GlossaryCategory = 'term'
+
+
 class Record(Strict):
     id: str = Field(pattern=ID)
     kind: Kind
     target_id: str = ''
     title: str = Field(min_length=1)
     summary: str = ''
+    cautions: list[str] = Field(default_factory=list)
     mode: Literal['fixed', 'searchable']
     path: str
     first_line: int = Field(ge=1)
@@ -61,6 +69,16 @@ class Records(Strict):
     version: Literal[1] = 1
     documents: dict[str, str]
     records: list[Record]
+    glossary: list[GlossaryEntry] = Field(default_factory=list)
+
+    def effective_glossary(self) -> tuple[GlossaryEntry, ...]:
+        if self.glossary:
+            return tuple(self.glossary)
+        candidates = extract_glossary_candidates(r.text for r in self.records)
+        return tuple(GlossaryEntry(**row) for row in candidates)
+
+    def stt_initial_prompt(self, *, max_terms: int = 32, max_chars: int = 220) -> str:
+        return build_stt_initial_prompt(self.effective_glossary(), max_terms=max_terms, max_chars=max_chars)
 
     def index(self, target_id):
         ids = set()
@@ -71,9 +89,17 @@ class Records(Strict):
                     or (r.kind not in TARGET_KINDS and r.target_id)):
                 raise ValueError(f'資料レコードを確認してください: {r.id}')
             ids.add(r.id)
-        return DocumentIndex(Source(f'S{i}', r.path, r.first_line, r.last_line, r.text,
-                                    r.id, r.kind, r.target_id, tuple(r.headings), r.title, r.summary, r.mode)
-                             for i, r in enumerate(self.records, 1))
+        return DocumentIndex(
+            (
+                Source(
+                    f'S{i}', r.path, r.first_line, r.last_line, r.text,
+                    r.id, r.kind, r.target_id, tuple(r.headings), r.title, r.summary, r.mode,
+                    tuple(r.cautions),
+                )
+                for i, r in enumerate(self.records, 1)
+            ),
+            glossary=self.effective_glossary(),
+        )
 
 
 @dataclass(frozen=True, slots=True)

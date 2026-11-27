@@ -39,8 +39,9 @@ class HeuristicDialogueAnalyzer:
         settings: InterviewSettings,
         *,
         catalog: Sequence[str] = (),
+        glossary: Sequence[str] = (),
     ) -> TurnAnalysis:
-        del settings, catalog
+        del settings, catalog, glossary
         pending = state.pending_interviewer_utterances()
         if not pending:
             return TurnAnalysis(action=TurnAction.WAIT)

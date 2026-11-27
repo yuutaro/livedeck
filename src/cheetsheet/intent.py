@@ -145,14 +145,18 @@ class IntentPlanner:
     async def plan_routes(self, cutoff, settings, search) -> tuple[tuple[RoutedPart, ...], tuple[str, ...]]:
         question = cutoff.question
         if hasattr(self.classify, 'analyze') and hasattr(self.classify, 'spec'):
+            from .analyzers import invoke_analyzer
             from .dialogue import DialogueState, TurnAction
 
             timeout_s = getattr(self.classify.spec, 'timeout_s', 12.0)
             state = DialogueState.from_cutoff(cutoff)
             catalog = search.catalog() if hasattr(search, 'catalog') else ()
+            glossary = search.glossary_hints() if hasattr(search, 'glossary_hints') else ()
             try:
                 async with asyncio.timeout(timeout_s):
-                    analysis = await self.classify.analyze(state, settings, catalog=catalog)
+                    analysis = await invoke_analyzer(
+                        self.classify, state, settings, catalog=catalog, glossary=glossary,
+                    )
             except (LLMError, ValueError, TimeoutError):
                 return self._route_parts(cutoff, ((Intent.UNKNOWN, question),), settings, search)
             if analysis.action == TurnAction.WAIT or not analysis.parts:

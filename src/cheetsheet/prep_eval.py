@@ -172,9 +172,12 @@ def evaluate_workspace_output(
 
     validation_error = ""
     records_list: list[Record] = []
+    glossary_count = 0
     try:
         ws.load_index()
-        records_list = ws.records().records
+        rec_obj = ws.records()
+        records_list = rec_obj.records
+        glossary_count = len(rec_obj.glossary)
         workspace_valid = True
     except Exception as exc:
         workspace_valid = False
@@ -297,6 +300,9 @@ def evaluate_workspace_output(
             "predicted_active_records": len(active_preds),
             "predicted_total_records": len(records_list),
             "matched_iou_spans": len(matched_pairs),
+            "caution_records": sum(1 for r in records_list if r.cautions),
+            "glossary_terms": glossary_count,
+            "fixed_chars": sum(len(r.text) for r in records_list if r.mode == "fixed"),
             "tool_calls": audit.tool_calls if audit is not None else None,
         },
         "metrics": {

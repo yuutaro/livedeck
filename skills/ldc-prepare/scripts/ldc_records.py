@@ -2,6 +2,7 @@
 """Self-contained deterministic compiler and linter for LDC workspace records."""
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -9,16 +10,96 @@ import re
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+import unicodedata
 
 KINDS = frozenset((
     "profile", "self_intro", "experience", "research", "es",
     "motivation", "company", "job", "values", "constraints", "knowledge",
 ))
 TARGET_KINDS = frozenset(("motivation", "company", "job"))
-FIXED_KINDS = frozenset(("profile", "self_intro", "company", "job", "motivation", "values", "constraints"))
+FIXED_KINDS = frozenset(("profile", "self_intro", "values", "constraints"))
+GLOSSARY_CATEGORIES = ("company", "person", "organization", "product", "place", "term", "other")
+_GLOSSARY_CAT_RANK = {c: i for i, c in enumerate(GLOSSARY_CATEGORIES)}
 ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
 HEAD_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 SUFFIXES = {".md", ".txt"}
+
+_READING_RE = re.compile(
+    r"([\u4e00-\u9fff々\u30a1-\u30fc]{1,8}(?:\s[\u4e00-\u9fff々]{1,6})?)"
+    r"[（(]([\u3041-\u3096ー\s]{2,20})[）)]"
+)
+_DOUBLE_QUOTE_RE = re.compile(r"『([^』\n]{2,24})』")
+_COMPANY_RE = re.compile(
+    r"([\u4e00-\u9fff々\u30a1-\u30fa\u30fcA-Za-z0-9]{2,14}"
+    r"(?:株式会社|有限会社|合同会社|ビバレッジ|ベンディングサービス|ホールディングス|コーポレーション))"
+)
+_ORG_RE = re.compile(
+    r"([\u4e00-\u9fff々\u30a1-\u30fa\u30fc]{2,12}(?:国立大学|県立大学|市立大学|大学|学部|支社|営業所|駅前店))"
+)
+_PLACE_RE = re.compile(r"([\u4e00-\u9fff々]{2,6}(?:県|市|区))")
+_ACRONYM_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:[\u30a1-\u30fa\u30fc]{2,8}[A-Z]{2,5}|[A-Z]{2,8}(?:[0-9]{0,2})?)(?![A-Za-z0-9])"
+)
+_STOP_TERMS = frozenset({
+    "OK", "NG", "ID", "URL", "HTTP", "HTTPS", "JSON", "HTML", "CSS", "PDF", "TXT",
+    "A4", "A5", "B1", "B2", "B3", "B4", "QR", "PC", "HP", "UI", "UX", "AI", "IT",
+    "LINE", "SNS", "CSV", "API", "WAV", "PCM", "STT", "TTS", "LLM", "LDC",
+    "全国", "国内", "県内", "地域", "市内", "本社", "支社", "営業所", "大学", "学部",
+    "国立大学", "県立大学", "市立大学", "年制大学", "経営学部", "中央区",
+})
+_STRIP_LEAD_RE = re.compile(r"^(?:の|に|を|は|が|と|で|へ|や|から|まで|より|及び|および|または)+")
+
+
+def extract_glossary_candidates(texts, max_items: int = 40) -> list[dict[str, str]]:
+    counts: Counter[str] = Counter()
+    best: dict[str, dict[str, str]] = {}
+
+    def _rec(raw_term: str, cat: str, reading: str = "") -> None:
+        t = unicodedata.normalize("NFKC", raw_term).strip()
+        t = re.sub(r"\s+", " ", t)
+        t = re.sub(r"[（(][\u3041-\u3096ー\s]+[）)]", "", t).strip()
+        t = _STRIP_LEAD_RE.sub("", t).strip()
+        if not t or len(t) < 2 or len(t) > 28 or t.upper() in _STOP_TERMS or t in _STOP_TERMS or t.isdigit():
+            return
+        if any(ch in t for ch in "。、！？?!\n"):
+            return
+        if " " in t and all("\u4e00" <= c <= "\u9fff" or c == " " for c in t):
+            t = t.replace(" ", "")
+        key = re.sub(r"\s+", "", t).casefold()
+        counts[key] += 1
+        r = re.sub(r"\s+", "", unicodedata.normalize("NFKC", reading)).strip()
+        cur = best.get(key)
+        if cur is None:
+            best[key] = {"term": t, "reading": r, "category": cat}
+        else:
+            if not cur["reading"] and r:
+                cur["reading"] = r
+            if _GLOSSARY_CAT_RANK[cat] < _GLOSSARY_CAT_RANK[cur["category"]]:
+                cur["category"] = cat
+
+    for blob in texts:
+        if not blob:
+            continue
+        for m in _READING_RE.finditer(blob):
+            _rec(m.group(1), "person" if " " in m.group(1).strip() else "term", m.group(2))
+        for m in _DOUBLE_QUOTE_RE.finditer(blob):
+            rm = _READING_RE.search(m.group(1))
+            _rec(m.group(1), "product", rm.group(2) if rm else "")
+        for m in _COMPANY_RE.finditer(blob):
+            _rec(m.group(1), "company")
+        for m in _ORG_RE.finditer(blob):
+            _rec(m.group(1), "place" if m.group(1).endswith("駅前店") else "organization")
+        for m in _PLACE_RE.finditer(blob):
+            if len(m.group(1)) >= 3:
+                _rec(m.group(1), "place")
+        for m in _ACRONYM_RE.finditer(blob):
+            _rec(m.group(0), "term")
+
+    ranked = sorted(
+        best.items(),
+        key=lambda kv: (_GLOSSARY_CAT_RANK[kv[1]["category"]], -counts[kv[0]], len(kv[1]["term"]), kv[1]["term"]),
+    )
+    return [entry for _, entry in ranked[:max_items]]
 
 
 def editable_hash(record: dict) -> str:
@@ -139,6 +220,9 @@ def validate_records_payload(payload: dict, originals: dict, config: dict) -> li
             raise ValueError(f"title が空です: {rid}")
         if not isinstance(r.get("summary"), str):
             raise ValueError(f"summary は文字列である必要があります: {rid}")
+        cautions = r.get("cautions", [])
+        if not isinstance(cautions, list) or not all(isinstance(c, str) for c in cautions):
+            raise ValueError(f"cautions は文字列配列である必要があります: {rid}")
 
         char_len = len(expected_text)
         if char_len > 1200:
@@ -146,8 +230,18 @@ def validate_records_payload(payload: dict, originals: dict, config: dict) -> li
         if mode == "fixed":
             fixed_chars += char_len
 
-    if fixed_chars > 6500:
-        warnings.append(f"固定注入(fixed)の合計文字数が多めです ({fixed_chars}字): 低遅延表示のため不要な長文化に注意してください。")
+    glossary = payload.get("glossary", [])
+    if not isinstance(glossary, list):
+        raise ValueError("glossary は配列である必要があります。")
+    for entry in glossary:
+        if not isinstance(entry, dict) or not str(entry.get("term", "")).strip():
+            raise ValueError(f"glossary 要素に term が必要です: {entry!r}")
+        cat = entry.get("category", "term")
+        if cat not in GLOSSARY_CATEGORIES:
+            raise ValueError(f"不正な glossary category です: {cat!r}")
+
+    if fixed_chars > 3500:
+        warnings.append(f"固定注入(fixed)の合計文字数が多めです ({fixed_chars}字): 骨格レコードのみ fixed に絞ることを推奨します。")
     return warnings
 
 
@@ -196,9 +290,13 @@ def cmd_inspect(ws_root: Path) -> int:
             "numbered_lines": numbered,
         })
 
+    candidates = extract_glossary_candidates(
+        [config["name"], config["situation"]] + ["\n".join(d["lines"]) for d in originals.values()]
+    )
     print(json.dumps({
         "config": config,
         "existing_records": existing_info,
+        "glossary_candidates": candidates,
         "documents": docs_out,
     }, ensure_ascii=False, indent=2))
     return 0
@@ -229,6 +327,10 @@ def materialize_file(row: dict, doc: dict, config: dict, used_ids: set[str]) -> 
         kind = span.get("kind")
         title = str(span.get("title", "")).strip()
         summary = str(span.get("summary", "")).strip()
+        raw_cautions = span.get("cautions", [])
+        if not isinstance(raw_cautions, list):
+            raise ValueError(f"{path}:{first_line}..{last_line}: cautions は文字列配列にしてください。")
+        cautions = list(dict.fromkeys(str(c).strip() for c in raw_cautions if str(c).strip()))
         if type(first_line) is not int or type(last_line) is not int:
             raise ValueError(f"{path}: first_line / last_line は整数にしてください。")
         if kind not in KINDS:
@@ -268,6 +370,7 @@ def materialize_file(row: dict, doc: dict, config: dict, used_ids: set[str]) -> 
             "target_id": target,
             "title": title,
             "summary": summary,
+            "cautions": cautions,
             "mode": mode,
             "path": path,
             "first_line": first_line,
@@ -336,10 +439,39 @@ def cmd_build(ws_root: Path, spec_arg: str, keep_unchanged: bool) -> int:
             all_records.extend(materialize_file(by_path[path], originals[path], config, used_ids))
 
     all_records.sort(key=lambda r: (r["path"], r["first_line"], r["id"]))
+    raw_glossary = spec.get("glossary")
+    if isinstance(raw_glossary, list) and raw_glossary:
+        glossary_out = []
+        seen_terms: set[str] = set()
+        for entry in raw_glossary:
+            if not isinstance(entry, dict):
+                continue
+            term = str(entry.get("term", "")).strip()
+            if not term:
+                continue
+            key = re.sub(r"\s+", "", unicodedata.normalize("NFKC", term)).casefold()
+            if key in seen_terms:
+                continue
+            seen_terms.add(key)
+            cat = str(entry.get("category", "term")).strip() or "term"
+            if cat not in GLOSSARY_CATEGORIES:
+                cat = "term"
+            glossary_out.append({
+                "term": term,
+                "reading": str(entry.get("reading", "")).strip(),
+                "category": cat,
+            })
+    elif previous is not None and keep_unchanged and isinstance(previous.get("glossary"), list) and previous["glossary"]:
+        glossary_out = previous["glossary"]
+    else:
+        glossary_out = extract_glossary_candidates(
+            [config["name"], config["situation"]] + ["\n".join(d["lines"]) for d in originals.values()]
+        )
     payload = {
         "version": 1,
         "documents": {p: d["sha256"] for p, d in originals.items()},
         "records": all_records,
+        "glossary": glossary_out,
     }
     warnings = validate_records_payload(payload, originals, config)
 
@@ -368,6 +500,8 @@ def _summary_report(payload: dict, originals: dict, warnings: list[str]) -> dict
         "status": "ok",
         "document_count": len(originals),
         "record_count": len(records),
+        "caution_record_count": sum(1 for r in records if r.get("cautions")),
+        "glossary_count": len(payload.get("glossary") or ()),
         "deduplicated_or_empty_documents": sorted(set(originals) - covered_paths),
         "fixed": {"count": len(fixed_records), "chars": sum(len(r["text"]) for r in fixed_records)},
         "searchable": {"count": len(searchable_records), "chars": sum(len(r["text"]) for r in searchable_records)},

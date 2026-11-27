@@ -140,7 +140,7 @@
       "first_line": 10,
       "last_line": 12,
       "kind": "motivation",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "新浜飲料の商品への印象"
     },
     {
@@ -148,7 +148,7 @@
       "first_line": 14,
       "last_line": 16,
       "kind": "motivation",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "営業現場の地道さ・体力面への理解"
     },
     {
@@ -180,7 +180,7 @@
       "first_line": 6,
       "last_line": 7,
       "kind": "company",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "主要ブランドと商品カテゴリー"
     },
     {
@@ -188,7 +188,7 @@
       "first_line": 9,
       "last_line": 10,
       "kind": "company",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "販売チャネルの特徴と強み"
     },
     {
@@ -196,7 +196,7 @@
       "first_line": 12,
       "last_line": 13,
       "kind": "company",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "中期経営計画「Niihama Value Up 2028」"
     },
     {
@@ -204,7 +204,7 @@
       "first_line": 3,
       "last_line": 4,
       "kind": "job",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "募集コースと初期配属・キャリアパス"
     },
     {
@@ -212,7 +212,7 @@
       "first_line": 6,
       "last_line": 7,
       "kind": "job",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "営業・販促職の業務内容"
     },
     {
@@ -220,7 +220,7 @@
       "first_line": 9,
       "last_line": 10,
       "kind": "job",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "応募資格・勤務条件・処遇"
     },
     {
@@ -228,7 +228,7 @@
       "first_line": 12,
       "last_line": 13,
       "kind": "job",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "社宅制度・教育研修体制"
     },
     {
@@ -236,7 +236,7 @@
       "first_line": 3,
       "last_line": 4,
       "kind": "company",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "オンライン説明会・若手社員座談会で聞いた話"
     },
     {
@@ -244,7 +244,7 @@
       "first_line": 6,
       "last_line": 7,
       "kind": "motivation",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "説明会の話とアルバイト現場が結びついた点"
     },
     {
@@ -252,7 +252,7 @@
       "first_line": 9,
       "last_line": 10,
       "kind": "company",
-      "mode": "fixed",
+      "mode": "searchable",
       "label": "競合他社との比較メモ"
     },
     {

@@ -61,7 +61,14 @@ class Attempt(Strict):
     error: str = ''
 
     def sources(self):
-        sources = tuple(core.Source(**{**s, 'headings': tuple(s.get('headings', ()))}) for s in self.citations)
+        sources = tuple(
+            core.Source(**{
+                **s,
+                'headings': tuple(s.get('headings', ())),
+                'cautions': tuple(s.get('cautions', ())),
+            })
+            for s in self.citations
+        )
         if [s.document_id for s in sources] != self.cited_record_ids:
             raise ValueError('出典とレコード ID が一致しません。')
         return sources

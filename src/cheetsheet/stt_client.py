@@ -18,11 +18,23 @@ class LocalSTT(QObject):
     flushed = Signal(object)     # request id and cutoff frame
     failed = Signal(str)
 
-    def __init__(self, root: Path, parent=None, *, command: tuple[str, ...] | None = None):
+    def __init__(
+        self,
+        root: Path,
+        parent=None,
+        *,
+        command: tuple[str, ...] | None = None,
+        initial_prompt: str = "",
+    ):
         super().__init__(parent)
         self.root = root
-        self.command = command or (str(root / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
-                                   "--model-dir", str(root / "models/kotoba-whisper-v2.0"))
+        default_cmd: list[str] = [
+            str(root / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
+            "--model-dir", str(root / "models/kotoba-whisper-v2.0"),
+        ]
+        if initial_prompt.strip():
+            default_cmd.extend(["--initial-prompt", initial_prompt.strip()])
+        self.command = command or tuple(default_cmd)
         self.process = QProcess(self)
         self.process.setWorkingDirectory(str(root))
         env = QProcessEnvironment.systemEnvironment()

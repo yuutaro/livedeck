@@ -9,7 +9,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,
-    QSplitter, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
+    QSizePolicy, QSplitter, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from .conversation_view import ConversationView
@@ -393,6 +393,7 @@ class WorkspacePage(QWidget):
         self.subtabs.addTab(self._build_records_tab(), '引用レコード')
         self.subtabs.addTab(self._build_coverage_tab(), '原本とカバレッジ')
         self.subtabs.addTab(self._build_settings_tab(), '面接設定・保存済み会話')
+        self.subtabs.addTab(self._build_glossary_tab(), '固有名詞辞書')
         root.addWidget(self.subtabs, 1)
 
         configured = path if path is not None else settings.storage.value('interview/workspace', '')
@@ -488,6 +489,29 @@ class WorkspacePage(QWidget):
         self.detail_summary.setStyleSheet('color: #e6ebf2; font-size: 13px;')
         sum_layout.addWidget(self.detail_summary)
         d_layout.addWidget(sum_card)
+
+        self.caution_card = QFrame()
+        self.caution_card.setObjectName('wsInnerCard')
+        self.caution_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.caution_card.setStyleSheet(
+            'QFrame#wsInnerCard { background: #261f16; border: 1px solid #8a6427; border-radius: 7px; }'
+        )
+        caut_layout = QVBoxLayout(self.caution_card)
+        caut_layout.setContentsMargins(10, 8, 10, 8)
+        caut_layout.setSpacing(4)
+        caut_hdr = QLabel('注意・事実境界 (cautions)')
+        caut_hdr.setStyleSheet('color: #ffcf70; font-size: 12px; font-weight: bold;')
+        caut_layout.addWidget(caut_hdr)
+        self.detail_cautions = QLabel('')
+        self.detail_cautions.setTextFormat(Qt.TextFormat.PlainText)
+        self.detail_cautions.setWordWrap(True)
+        self.detail_cautions.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.detail_cautions.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.detail_cautions.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.detail_cautions.setStyleSheet('color: #ffe8b8; font-size: 13px;')
+        caut_layout.addWidget(self.detail_cautions)
+        self.caution_card.hide()
+        d_layout.addWidget(self.caution_card)
 
         exc_hdr = QLabel('原文抜粋 (text)')
         exc_hdr.setObjectName('wsSectionLabel')
@@ -596,6 +620,42 @@ class WorkspacePage(QWidget):
         splitter.addWidget(conv_card)
         splitter.setSizes([280, 360])
         layout.addWidget(splitter, 1)
+        return page
+
+    def _build_glossary_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(10)
+
+        prompt_card = QFrame()
+        prompt_card.setObjectName('wsCard')
+        p_layout = QVBoxLayout(prompt_card)
+        p_layout.setContentsMargins(14, 12, 14, 12)
+        p_layout.setSpacing(6)
+        p_hdr = QLabel('STT 自動生成 initial_prompt（ルールベース）')
+        p_hdr.setObjectName('wsSectionLabel')
+        p_layout.addWidget(p_hdr)
+        self.glossary_prompt_view = QPlainTextEdit()
+        self.glossary_prompt_view.setObjectName('wsExcerpt')
+        self.glossary_prompt_view.setReadOnly(True)
+        self.glossary_prompt_view.setMaximumHeight(82)
+        p_layout.addWidget(self.glossary_prompt_view)
+        layout.addWidget(prompt_card)
+
+        list_card = QFrame()
+        list_card.setObjectName('wsCard')
+        l_layout = QVBoxLayout(list_card)
+        l_layout.setContentsMargins(14, 12, 14, 12)
+        l_layout.setSpacing(6)
+        self.glossary_meta = QLabel('固有名詞・重要語辞書 (glossary)')
+        self.glossary_meta.setObjectName('wsSectionLabel')
+        l_layout.addWidget(self.glossary_meta)
+        self.glossary_browser = QTextBrowser()
+        self.glossary_browser.setObjectName('wsCoverage')
+        self.glossary_browser.setOpenExternalLinks(False)
+        l_layout.addWidget(self.glossary_browser, 1)
+        layout.addWidget(list_card, 1)
         return page
 
     # --- Workspace loading & refreshing ---
@@ -727,6 +787,7 @@ class WorkspacePage(QWidget):
         self._apply_record_filters()
         self._populate_coverage_list()
         self._populate_settings_view()
+        self._populate_glossary_view()
 
     def _apply_record_filters(self):
         kind_val = self.kind_filter.currentData() or ''
@@ -784,6 +845,8 @@ class WorkspacePage(QWidget):
             self.detail_title.setText('表示するレコードがありません')
             self.detail_meta.setText('')
             self.detail_summary.setText('—')
+            self.detail_cautions.setText('')
+            self.caution_card.hide()
             self.detail_excerpt.setPlainText('')
             return
 
@@ -795,6 +858,8 @@ class WorkspacePage(QWidget):
             _make_pill(f'{k_label} ({rec.kind})', k_color),
             _make_pill(f'{m_label} ({rec.mode})', m_color),
         ]
+        if rec.cautions:
+            pills.append(_make_pill(f'注意 {len(rec.cautions)}件', '#ffcf70'))
         if rec.target_id:
             pills.append(_make_pill(f'target: {rec.target_id}', '#f5a97f'))
         if rec.locked:
@@ -815,6 +880,15 @@ class WorkspacePage(QWidget):
             f'ID: {rec.id}'
         )
         self.detail_summary.setText(rec.summary if rec.summary.strip() else '（要約なし）')
+        if rec.cautions:
+            self.detail_cautions.setText('\n'.join(f'• {c}' for c in rec.cautions))
+            est_lines = sum(max(1, (len(c) + 34) // 35) for c in rec.cautions)
+            self.detail_cautions.setMinimumHeight(est_lines * 22 + 6)
+            self.caution_card.show()
+        else:
+            self.detail_cautions.setText('')
+            self.detail_cautions.setMinimumHeight(0)
+            self.caution_card.hide()
         self.detail_excerpt.setPlainText(rec.text)
 
     def _populate_coverage_list(self):
@@ -882,6 +956,49 @@ class WorkspacePage(QWidget):
         self.cfg_target.setText(f'応募先 ID (target_id): {self._config.target_id or "（未設定）"}')
         self.cfg_situation.setPlainText(self._config.situation)
         self.cfg_policy.setPlainText(self._config.answer_policy)
+
+    def _populate_glossary_view(self):
+        if self._records_obj is None:
+            self.subtabs.setTabText(3, '固有名詞辞書 (0)')
+            self.glossary_prompt_view.setPlainText('')
+            self.glossary_meta.setText('固有名詞・重要語辞書 (glossary)')
+            self.glossary_browser.setHtml(
+                '<div style="color:#8f9baa;padding:12px;">records/index.json が準備されると表示されます。</div>'
+            )
+            return
+
+        entries = self._records_obj.effective_glossary()
+        is_explicit = bool(self._records_obj.glossary)
+        self.subtabs.setTabText(3, f'固有名詞辞書 ({len(entries)})')
+        source_note = '準備時に確定済み' if is_explicit else 'ルールベース自動抽出（フォールバック）'
+        self.glossary_meta.setText(f'固有名詞・重要語辞書 · {len(entries)}語（{source_note}）')
+        self.glossary_prompt_view.setPlainText(self._records_obj.stt_initial_prompt())
+
+        cat_style = {
+            'company': ('企業', '#f5a97f'),
+            'person': ('人物', '#81d4fa'),
+            'organization': ('組織', '#a9baff'),
+            'product': ('商品・計画', '#71ddc1'),
+            'place': ('地名・店舗', '#c2db89'),
+            'term': ('専門語・略語', '#f5df83'),
+            'other': ('その他', '#aab3bf'),
+        }
+        rows = [
+            '<table width="100%" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-size:13px;">',
+            '<tr style="color:#9ba8b8;border-bottom:1px solid #343f50;text-align:left;">'
+            '<th>カテゴリ</th><th>用語</th><th>読み</th></tr>',
+        ]
+        for entry in entries:
+            c_label, c_color = cat_style.get(entry.category, (entry.category, '#aab3bf'))
+            rows.append(
+                f'<tr style="border-bottom:1px solid #232c38;">'
+                f'<td style="color:{c_color};font-weight:bold;white-space:nowrap;">{escape(c_label)}</td>'
+                f'<td style="color:#ffffff;font-weight:bold;">{escape(entry.term)}</td>'
+                f'<td style="color:#aab3bf;">{escape(entry.reading or "—")}</td>'
+                f'</tr>'
+            )
+        rows.append('</table>')
+        self.glossary_browser.setHtml(''.join(rows))
 
     # --- Actions ---
 

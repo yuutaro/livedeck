@@ -9,6 +9,12 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from .core import Cutoff, Source
+from .glossary import (
+    build_stt_initial_prompt,
+    deduplicate_glossary,
+    extract_glossary_candidates,
+    format_glossary_hints,
+)
 
 
 _KINDS = frozenset('profile self_intro experience research es motivation company job values constraints knowledge'.split())
@@ -126,7 +132,7 @@ def _document_parts(path, text):
 
 
 class DocumentIndex:
-    def __init__(self, sources: Iterable[Source] = ()) -> None:
+    def __init__(self, sources: Iterable[Source] = (), *, glossary: Iterable = ()) -> None:
         self._entries = tuple(
             (
                 source,
@@ -135,6 +141,7 @@ class DocumentIndex:
             )
             for source in sources
         )
+        self._glossary = tuple(glossary)
         counts = Counter(term for _, terms, _ in self._entries for term in terms)
         self._idf = {term: 1 + math.log1p((len(self._entries) - n) / n)
                      for term, n in counts.items()}
@@ -143,7 +150,27 @@ class DocumentIndex:
     def sources(self) -> tuple[Source, ...]:
         return tuple(source for source, _, _ in self._entries)
 
-    def catalog(self, *, max_items: int = 24) -> tuple[str, ...]:
+    def _effective_glossary(self) -> tuple:
+        if self._glossary:
+            return self._glossary
+        if not self._entries:
+            return ()
+        return tuple(extract_glossary_candidates(source.text for source, _, _ in self._entries))
+
+    def glossary_terms(self, *, max_items: int = 40) -> tuple[str, ...]:
+        """Return deduplicated domain proper nouns / terms for STT evaluation & hints."""
+        ordered = deduplicate_glossary(self._effective_glossary())[:max_items]
+        return tuple(term for term, _, _ in ordered)
+
+    def glossary_hints(self, *, max_items: int = 32) -> tuple[str, ...]:
+        """Return compact term (reading) hints for mid-stage analyzer ASR repair."""
+        return format_glossary_hints(self._effective_glossary(), max_items=max_items)
+
+    def stt_initial_prompt(self, *, max_terms: int = 32, max_chars: int = 220) -> str:
+        """Return a deterministic Whisper/Kotoba-Whisper initial_prompt string."""
+        return build_stt_initial_prompt(self._effective_glossary(), max_terms=max_terms, max_chars=max_chars)
+
+    def catalog(self, *, max_items: int = 48) -> tuple[str, ...]:
         """Lightweight title catalog for mid-stage topic naming and ASR proper-noun repair."""
         items: list[str] = []
         seen: set[str] = set()

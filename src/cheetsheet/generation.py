@@ -7,7 +7,7 @@ import re
 from time import monotonic_ns
 from typing import NamedTuple
 
-from .analyzers import DEFAULT_ANALYZER, DialogueAnalyzer, build_analyzer
+from .analyzers import DEFAULT_ANALYZER, DialogueAnalyzer, build_analyzer, invoke_analyzer
 from .core import AnswerPlan, Cutoff, Interview
 from .dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
 from .intent import IntentPlanner
@@ -100,10 +100,11 @@ async def analyze_and_generate(
     """
     working = state.clone()
     catalog = search.catalog() if hasattr(search, 'catalog') else ()
+    glossary = search.glossary_hints() if hasattr(search, 'glossary_hints') else ()
     try:
         timeout_s = getattr(getattr(analyzer, 'spec', None), 'timeout_s', 12.0)
         async with asyncio.timeout(timeout_s):
-            analysis = await analyzer.analyze(working, settings, catalog=catalog)
+            analysis = await invoke_analyzer(analyzer, working, settings, catalog=catalog, glossary=glossary)
     except TimeoutError:
         return None, None, '対話状態の解析がタイムアウトしました。'
     except LLMError as exc:

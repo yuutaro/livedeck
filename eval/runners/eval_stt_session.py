@@ -106,6 +106,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.audio_dir is None:
         parser.error('--audio-dir is required unless --list-backends / --list-segmenters / --import-report / --leaderboard is passed')
+    initial_prompt = args.initial_prompt
+    if not initial_prompt and args.prompt_strategy == 'workspace_glossary' and args.workspace is not None:
+        from cheetsheet.stt_eval import load_workspace_initial_prompt
+
+        initial_prompt = load_workspace_initial_prompt(args.workspace)
     report = run_stt_session_eval(
         args.audio_dir,
         repo_root=repo_root,
@@ -121,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         silence_ms=args.silence_ms,
         interviewer_silence_ms=args.interviewer_silence_ms,
         cap_sec=args.cap_sec,
-        initial_prompt=args.initial_prompt,
+        initial_prompt=initial_prompt,
         python_exe=args.python_exe,
         on_progress=lambda done, total, msg: print(f'[STT] {msg}', file=sys.stderr),
     )

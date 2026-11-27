@@ -2,11 +2,12 @@
 
 import hashlib
 from collections.abc import Mapping, Sequence
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import Field
 
-from ..workspace import Kind, Original, Record, Records, Strict, TARGET_KINDS, WorkspaceConfig
+from ..glossary import extract_glossary_candidates
+from ..workspace import GlossaryEntry, Kind, Original, Record, Records, Strict, TARGET_KINDS, WorkspaceConfig
 
 
 class Span(Strict):
@@ -15,6 +16,8 @@ class Span(Strict):
     kind: Kind
     title: str = Field(min_length=1)
     summary: str
+    cautions: list[str] = Field(default_factory=list)
+    mode: Literal['fixed', 'searchable'] | None = None
 
 
 class PreparedFile(Strict):
@@ -26,6 +29,7 @@ class PreparedFile(Strict):
 
 class Batch(Strict):
     files: list[PreparedFile]
+    glossary: list[GlossaryEntry] = Field(default_factory=list)
 
 
 class Backend(Protocol):
@@ -33,7 +37,20 @@ class Backend(Protocol):
                       pending: Sequence[str], feedback: Mapping[str, str]) -> dict: ...
 
 
-_FIXED = {'profile', 'self_intro', 'company', 'job', 'motivation', 'values', 'constraints'}
+# Core kinds injected as fixed by default; company/job/motivation default to searchable
+# (only 1-2 backbone records should explicitly set mode='fixed').
+_FIXED = {'profile', 'self_intro', 'values', 'constraints'}
+
+
+def _clean_cautions(items: Sequence[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in items:
+        text = str(raw).strip()
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
 
 
 def _materialize(row, doc, config):
@@ -51,10 +68,12 @@ def _materialize(row, doc, config):
         target = config.target_id if span.kind in TARGET_KINDS else ''
         if span.kind in TARGET_KINDS and not target.strip():
             raise ValueError('企業・求人・志望動機の資料を準備するには応募先 ID が必要です。')
+        mode = span.mode or ('fixed' if span.kind in _FIXED else 'searchable')
         seed = f'{doc.path}:{span.first_line}:{span.last_line}'.encode()
         record = Record(id='r-' + hashlib.sha256(seed).hexdigest()[:20],
                         kind=span.kind, title=span.title, summary=span.summary,
-                        mode='fixed' if span.kind in _FIXED else 'searchable', target_id=target,
+                        cautions=_clean_cautions(span.cautions),
+                        mode=mode, target_id=target,
                         path=doc.path, first_line=span.first_line, last_line=span.last_line,
                         headings=doc.headings(span.first_line), sha256=doc.sha256, text=text)
         records.append(record.model_copy(update={'generated_hash': record.editable_hash()}))
@@ -76,11 +95,21 @@ async def prepare(originals, config, backend: Backend, *, protected=(), attempts
     kept_paths = {r.path for r in kept}
     pending = [path for path in originals if path not in kept_paths]
     output, feedback = {}, {}
+    proposed_glossary: list[GlossaryEntry] = []
     for _ in range(attempts):
         if not pending:
             break
         payload = await backend.propose(originals, config, pending=tuple(pending), feedback=feedback)
         items = payload.get('files') if isinstance(payload, dict) else None
+        if isinstance(payload, dict) and isinstance(payload.get('glossary'), list):
+            parsed_glossary: list[GlossaryEntry] = []
+            for entry in payload['glossary']:
+                try:
+                    parsed_glossary.append(GlossaryEntry.model_validate(entry))
+                except ValueError:
+                    continue
+            if parsed_glossary:
+                proposed_glossary = parsed_glossary
         if not isinstance(items, list):
             feedback = {path: 'files 配列を返してください。' for path in pending}
             continue
@@ -103,8 +132,12 @@ async def prepare(originals, config, backend: Backend, *, protected=(), attempts
         raise ValueError('資料の準備に失敗しました: ' + ' ／ '.join(f'{p}: {feedback.get(p, "未処理")}' for p in pending))
     records = [r for path in originals for r in output.get(path, ())]
     records.extend(kept)
+    if not proposed_glossary:
+        texts = [config.name, config.situation] + ['\n'.join(d.lines) for d in originals.values()]
+        proposed_glossary = [GlossaryEntry(**row) for row in extract_glossary_candidates(texts)]
     return Records(documents={p: d.sha256 for p, d in originals.items()},
-                   records=sorted(records, key=lambda r: (r.path, r.first_line, r.id)))
+                   records=sorted(records, key=lambda r: (r.path, r.first_line, r.id)),
+                   glossary=proposed_glossary)
 
 
 async def prepare_workspace(ws, backend: Backend):

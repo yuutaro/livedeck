@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from .analyzers import invoke_analyzer
 from .conversations import ConversationStore
 from .core import Speaker, Utterance
 from .dialogue import (
@@ -387,6 +388,7 @@ async def evaluate_dialogue_session(
     settings = config.settings()
     index = ws.validate(ws.records(), config=config)
     catalog = index.catalog() if hasattr(index, 'catalog') else ()
+    glossary = index.glossary_hints() if hasattr(index, 'glossary_hints') else ()
 
     cp_doc = json.loads(checkpoints_path.read_text(encoding='utf-8'))
     session_id = cp_doc['session_id']
@@ -409,7 +411,7 @@ async def evaluate_dialogue_session(
             continue
 
         started = monotonic_ns()
-        analysis = await analyzer.analyze(state, settings, catalog=catalog)
+        analysis = await invoke_analyzer(analyzer, state, settings, catalog=catalog, glossary=glossary)
         elapsed_ms = (monotonic_ns() - started) // 1_000_000
         latencies_ms.append(elapsed_ms)
         topic = state.apply_analysis(analysis)

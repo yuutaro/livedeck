@@ -101,6 +101,7 @@ class LLMDialogueAnalyzer:
         settings: InterviewSettings,
         *,
         catalog: Sequence[str] = (),
+        glossary: Sequence[str] = (),
     ) -> TurnAnalysis:
         del settings
         pending = state.pending_interviewer_utterances()
@@ -130,7 +131,9 @@ class LLMDialogueAnalyzer:
             '未確定の面接官発話': pending_payload,
         }
         if catalog:
-            payload['応募者資料の話題カタログ'] = list(catalog[:24])
+            payload['応募者資料の話題カタログ'] = list(catalog[:48])
+        if glossary:
+            payload['固有名詞・重要語辞書'] = list(glossary[:32])
         try:
             async with AsyncOpenAI(
                 base_url=self.config.base_url,
