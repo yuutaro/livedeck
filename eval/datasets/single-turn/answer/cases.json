@@ -75,22 +75,6 @@
       "expected_concepts": ["重複|冗長", "整合性|更新異常", "JOIN|結合|パフォーマンス"]
     },
     {
-      "id": "rv-general-1",
-      "tag": "reverse_question",
-      "title": "逆質問（全般・入社後の活躍）",
-      "question": "最後に、何か聞いておきたいことはありますか？",
-      "expected_shape": "",
-      "expected_concepts": []
-    },
-    {
-      "id": "rv-general-2",
-      "tag": "reverse_question",
-      "title": "逆質問（追加促し）",
-      "question": "ほかに気になっていることや確認しておきたい点はありますか？",
-      "expected_shape": "",
-      "expected_concepts": []
-    },
-    {
       "id": "fp-opening",
       "tag": "opening",
       "title": "オープニング挨拶（0ms定型）",

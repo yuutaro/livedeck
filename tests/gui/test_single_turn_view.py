@@ -65,7 +65,7 @@ def test_single_turn_test_page_loads_samples_and_writes_single_snapshot(tmp_path
         repo_root=REPO_ROOT,
         snapshot_path=snap,
     )
-    assert len(page.samples) == 14
+    assert len(page.samples) == 12
     # Select 0ms opening sample and run (writes single overwritten snapshot JSON)
     opening_idx = next(i for i, s in enumerate(page.samples) if s.id == 'fp-opening')
     page.sample_list.setCurrentRow(opening_idx)
