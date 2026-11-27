@@ -161,8 +161,8 @@ QPushButton#wsDangerBtn {
     background: rgba(255, 98, 125, 0.14);
     color: #ff7a92;
     border: 1px solid rgba(255, 98, 125, 0.50);
-    border-radius: 6px;
-    padding: 5px 12px;
+    border-radius: 7px;
+    padding: 7px 13px;
     font-weight: bold;
 }
 QPushButton#wsDangerBtn:hover {
@@ -174,6 +174,15 @@ QPushButton#wsDangerBtn:disabled {
     background: transparent;
     color: #5b6676;
     border-color: #2f3846;
+}
+QPushButton#wsToggleBtn:checked {
+    background: #31316b;
+    color: #ffffff;
+    border: 1px solid #8f8dff;
+    font-weight: bold;
+}
+QPushButton#wsToggleBtn:checked:hover {
+    background: #3c3c82;
 }
 QTextBrowser#wsCoverage {
     background: #151a21;
@@ -563,6 +572,7 @@ class WorkspacePage(QWidget):
         self._doc_editing: bool = False
         self._doc_view_submode: int = 0  # 0: Coverage links (default), 1: Markdown/Text preview
         self._rec_editing: bool = False
+        self._cue_editing: bool = False
         self._cue_specs: tuple[FixedCueSpec, ...] = ()
 
         root = QVBoxLayout(self)
@@ -706,6 +716,7 @@ class WorkspacePage(QWidget):
         self.doc_del_btn.setObjectName('wsDangerBtn')
         self.doc_del_btn.clicked.connect(self._delete_document)
         self.doc_mode_preview_btn = QPushButton('プレビュー')
+        self.doc_mode_preview_btn.setObjectName('wsToggleBtn')
         self.doc_mode_preview_btn.setCheckable(True)
         self.doc_mode_preview_btn.toggled.connect(lambda checked: self._set_doc_view_submode(1 if checked else 0))
         self.doc_open_btn = QPushButton('外部で開く')
@@ -1023,12 +1034,15 @@ class WorkspacePage(QWidget):
         self.cue_open_btn.clicked.connect(self._open_selected_cue_external)
         self.cue_template_btn = QPushButton('ひな形を挿入')
         self.cue_template_btn.clicked.connect(self._insert_cue_template)
+        self.cue_edit_btn = QPushButton('編集')
+        self.cue_edit_btn.clicked.connect(lambda: self._set_cue_editing(True))
+        self.cue_cancel_btn = QPushButton('キャンセル')
+        self.cue_cancel_btn.clicked.connect(self._cancel_cue_edit)
         self.cue_save_btn = QPushButton('保存')
         self.cue_save_btn.setProperty('primary', True)
         self.cue_save_btn.clicked.connect(self._save_selected_cue)
-        top.addWidget(self.cue_open_btn)
-        top.addWidget(self.cue_template_btn)
-        top.addWidget(self.cue_save_btn)
+        for b in (self.cue_open_btn, self.cue_template_btn, self.cue_edit_btn, self.cue_cancel_btn, self.cue_save_btn):
+            top.addWidget(b)
         r_layout.addLayout(top)
 
         self.cue_meta = QLabel('')
@@ -1037,15 +1051,46 @@ class WorkspacePage(QWidget):
         self.cue_meta.setWordWrap(True)
         r_layout.addWidget(self.cue_meta)
 
+        self.cue_stack = QStackedWidget()
+        self.cue_preview = QTextBrowser()
+        self.cue_preview.setObjectName('wsCoverage')
+        self.cue_preview.setOpenExternalLinks(False)
+        self.cue_preview.document().setDefaultStyleSheet(
+            'body { color: #e6ebf2; font-size: 14px; line-height: 1.65; }'
+            'h1, h2, h3 { color: #ffffff; margin-top: 8px; margin-bottom: 6px; }'
+            'p { margin: 8px 0; } li { margin: 4px 0; }'
+        )
         self.cue_editor = LineNumberPlainTextEdit()
         self.cue_editor.setObjectName('wsExcerpt')
         self.cue_editor.setPlaceholderText('そのまま読み上げる固定台本を入力し、「保存」を押してください…')
-        r_layout.addWidget(self.cue_editor, 1)
+        self.cue_stack.addWidget(self.cue_preview)   # 0: Markdown preview
+        self.cue_stack.addWidget(self.cue_editor)    # 1: Line-numbered editor
+        r_layout.addWidget(self.cue_stack, 1)
 
         splitter.addWidget(right)
         splitter.setSizes([340, 820])
         layout.addWidget(splitter, 1)
+        self._set_cue_editing(False)
         return page
+
+    def _set_cue_editing(self, editing: bool):
+        spec = self._selected_cue_spec()
+        self._cue_editing = editing and spec is not None and self.workspace is not None
+        self.cue_edit_btn.setVisible(not self._cue_editing)
+        self.cue_template_btn.setVisible(self._cue_editing)
+        self.cue_cancel_btn.setVisible(self._cue_editing)
+        self.cue_save_btn.setVisible(self._cue_editing)
+        if self._cue_editing:
+            self.cue_stack.setCurrentIndex(1)
+            self.cue_editor.setFocus()
+        else:
+            self.cue_stack.setCurrentIndex(0)
+
+    def _cancel_cue_edit(self):
+        row = self.cue_list.currentRow()
+        self._set_cue_editing(False)
+        if row >= 0:
+            self._show_selected_cue(row)
 
     # --- Tab 4: 面接設定 (<ws>/workspace.json) ---
 
@@ -1887,14 +1932,17 @@ class WorkspacePage(QWidget):
         if spec is None or ws is None:
             self.cue_header.setText('固定台本を選択してください')
             self.cue_meta.setText('')
+            self.cue_preview.setHtml('')
             self.cue_editor.setPlainText('')
-            for b in (self.cue_template_btn, self.cue_save_btn, self.cue_open_btn):
+            for b in (self.cue_edit_btn, self.cue_template_btn, self.cue_save_btn, self.cue_open_btn):
                 b.setEnabled(False)
+            self._set_cue_editing(False)
             return
 
         path = ws.cues_dir / f'{spec.id}.md'
         exists = path.is_file() and not path.is_symlink()
         self.cue_header.setText(f'固定台本：{spec.label}')
+        self.cue_edit_btn.setEnabled(True)
         self.cue_template_btn.setEnabled(True)
         self.cue_save_btn.setEnabled(True)
         self.cue_open_btn.setEnabled(exists)
@@ -1903,13 +1951,24 @@ class WorkspacePage(QWidget):
                 content = path.read_text(encoding='utf-8-sig')
             except OSError as exc:
                 self.cue_meta.setText(f'読込エラー: {exc}')
+                self.cue_preview.setPlainText('')
                 self.cue_editor.setPlainText('')
+                self._set_cue_editing(False)
                 return
             self.cue_meta.setText(f'ファイル: {spec.rel_path} · 対象タグ: {spec.intent} · {len(content.strip()):,}字（0ms即反映）')
+            self.cue_preview.setMarkdown(content)
             self.cue_editor.setPlainText(content)
         else:
             self.cue_meta.setText(f'ファイル: {spec.rel_path}（未作成） · {spec.description}')
+            self.cue_preview.setHtml(
+                '<div style="padding:14px;color:#9ba8b8;font-size:13px;line-height:1.7;">'
+                f'<p style="color:#d0d8e2;font-weight:bold;">{escape(spec.rel_path)} はまだ作成されていません。</p>'
+                f'<p>{escape(spec.description)}</p>'
+                '<p>右上の「編集」を押して内容を入力し保存してください（編集中に「ひな形を挿入」も使えます）。</p>'
+                '</div>'
+            )
             self.cue_editor.setPlainText('')
+        self._set_cue_editing(False)
 
     def _insert_cue_template(self):
         spec = self._selected_cue_spec()
@@ -1926,6 +1985,7 @@ class WorkspacePage(QWidget):
         try:
             ws.cues_dir.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding='utf-8')
+            self._set_cue_editing(False)
             self._populate_fixed_cues_list()
             self.changed.emit()
         except OSError as exc:

@@ -184,10 +184,14 @@ def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_gl
         ws_page._delete_selected_record()
         assert len(ws.records().records) == 1
 
-        # 3. Edit & save fixed cue
+        # 3. Fixed cue defaults to preview mode; edit mode saves and returns to preview
+        assert ws_page.cue_stack.currentWidget() is ws_page.cue_preview
+        ws_page._set_cue_editing(True)
+        assert ws_page.cue_stack.currentWidget() is ws_page.cue_editor
         ws_page.cue_editor.setPlainText('# 自己紹介\nテスト太郎と申します。')
         ws_page._save_selected_cue()
         assert (ws.cues_dir / 'self_intro.md').is_file()
+        assert ws_page.cue_stack.currentWidget() is ws_page.cue_preview
 
         # 4. Edit & save workspace settings
         ws_page.cfg_name_edit.setText('更新後WS')
