@@ -70,27 +70,26 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
         window.tabs.setCurrentWidget(ws_page)
         qt_app.processEvents()
 
+        # 6 tabs in user workflow order: ドキュメント -> 引用レコード -> タグ設定 -> 固定台本 -> 面接設定 -> 固有名詞辞書
+        assert ws_page.subtabs.count() == 6
+        assert ws_page.subtabs.tabText(0).startswith('ドキュメント')
+        assert ws_page.subtabs.tabText(1).startswith('引用レコード')
+        assert ws_page.subtabs.tabText(2).startswith('タグ設定')
+        assert ws_page.subtabs.tabText(3).startswith('固定台本')
+        assert ws_page.subtabs.tabText(4) == '面接設定'
+        assert ws_page.subtabs.tabText(5).startswith('固有名詞辞書')
+        assert not hasattr(ws_page, 'conversations')
+
         # Loaded all 35 records and 9 documents, without the old in-app prepare button.
         assert '準備済み' in ws_page.status_badge.text()
         assert ws_page.record_list.count() == 35
         assert ws_page.doc_list.count() == 9
-        assert ws_page.detail_summary.text().strip() != '—'
+        assert ws_page.detail_title_edit.text().strip() != ''
         assert ws_page.detail_excerpt.toPlainText().strip() != ''
         assert not hasattr(ws_page, 'prepare')
 
-        # Kind filter narrows to experience (9 records)
-        idx_exp = ws_page.kind_filter.findData('experience')
-        assert idx_exp > 0
-        ws_page.kind_filter.setCurrentIndex(idx_exp)
-        assert ws_page.record_list.count() == 9
-
-        # Search filter narrows further to POP record
-        ws_page.search_input.setText('案内POP')
-        assert ws_page.record_list.count() >= 1
-        assert '案内POP' in ws_page.detail_title.text() or '案内POP' in ws_page.detail_excerpt.toPlainText()
-
-        # Coverage tab shows ES.md as 0 records (excluded) and experience file with records
-        ws_page.subtabs.setCurrentIndex(1)
+        # Documents tab (index 0) shows ES.md and coverage view
+        ws_page.subtabs.setCurrentIndex(0)
         qt_app.processEvents()
         es_row = next(
             i for i in range(ws_page.doc_list.count())
@@ -100,11 +99,88 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
         assert 'レコード 0件' in ws_page.cov_meta.text()
         assert '除外' in ws_page.cov_viewer.toPlainText()
 
-        # Settings tab shows target_id and situation
-        ws_page.subtabs.setCurrentIndex(2)
+        # Records tab (index 1): kind filter narrows to experience (9 records)
+        ws_page.subtabs.setCurrentIndex(1)
+        idx_exp = ws_page.kind_filter.findData('experience')
+        assert idx_exp > 0
+        ws_page.kind_filter.setCurrentIndex(idx_exp)
+        assert ws_page.record_list.count() == 9
+
+        # Search filter narrows further to POP record
+        ws_page.search_input.setText('案内POP')
+        assert ws_page.record_list.count() >= 1
+        assert '案内POP' in ws_page.detail_title_edit.text() or '案内POP' in ws_page.detail_excerpt.toPlainText()
+
+        # Settings tab (index 4) shows target_id and situation
+        ws_page.subtabs.setCurrentIndex(4)
         qt_app.processEvents()
-        assert 'niihama-beverage' in ws_page.cfg_target.text()
+        assert ws_page.cfg_target_edit.text() == 'niihama-beverage'
         assert '新浜飲料' in ws_page.cfg_situation.toPlainText()
+    finally:
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_glossary(qt_app, tmp_path):
+    from cheetsheet.workspace import WorkspaceConfig
+
+    ws = Workspace.create(
+        tmp_path / 'editable-ws',
+        WorkspaceConfig(name='編集テストWS', target_id='acme', situation='一次面接', answer_policy='簡潔に'),
+    )
+    (ws.documents / 'メモ.md').write_text('# メモ\n初期本文', encoding='utf-8')
+
+    session = Session(_DummySTT(), _DummyCapture())
+    storage = QSettings(str(tmp_path / 'ws-edit.ini'), QSettings.Format.IniFormat)
+    window = MainWindow(
+        session,
+        storage=storage,
+        sources=lambda: [],
+        playback_streams=lambda: [],
+        workspace_path=ws.root,
+    )
+    window.show()
+    try:
+        ws_page = window.workspace_page
+        # 1. Edit & save document
+        ws_page.doc_editor.setPlainText('# メモ\n更新後の本文')
+        ws_page._save_selected_doc()
+        assert (ws.documents / 'メモ.md').read_text(encoding='utf-8') == '# メモ\n更新後の本文'
+
+        # 2. Add & edit & save manual reverse_question record
+        ws_page._add_record()
+        ws_page.detail_title_edit.setText('逆質問：配属後OJT')
+        ws_page.detail_excerpt.setPlainText('配属後のOJT体制を教えてください。')
+        ws_page._save_selected_record()
+        saved_recs = ws.records().records
+        assert len(saved_recs) == 1
+        assert saved_recs[0].kind == 'reverse_question'
+        assert saved_recs[0].mode == 'fixed'
+        assert saved_recs[0].title == '逆質問：配属後OJT'
+
+        # 3. Edit & save fixed cue
+        ws_page.cue_editor.setPlainText('# 自己紹介\nテスト太郎と申します。')
+        ws_page._save_selected_cue()
+        assert (ws.cues_dir / 'self_intro.md').is_file()
+
+        # 4. Edit & save workspace settings
+        ws_page.cfg_name_edit.setText('更新後WS')
+        ws_page.cfg_situation.setPlainText('最終面接')
+        ws_page._save_settings()
+        assert ws.config().name == '更新後WS'
+        assert ws.config().situation == '最終面接'
+
+        # 5. Add & save standalone glossary.json
+        ws_page._add_glossary_row()
+        last = ws_page.glossary_table.rowCount() - 1
+        ws_page.glossary_table.item(last, 0).setText('アクメ株式会社')
+        ws_page.glossary_table.item(last, 1).setText('あくめかぶしきがいしゃ')
+        ws_page._save_glossary()
+        assert ws.glossary_path.is_file()
+        assert any(e.term == 'アクメ株式会社' for e in ws.glossary())
+        assert 'アクメ株式会社' in ws_page.glossary_prompt_view.toPlainText()
+        assert 'アクメ株式会社' in ws_page.glossary_hints_view.toPlainText()
     finally:
         window.close()
         window.deleteLater()

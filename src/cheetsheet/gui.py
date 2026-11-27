@@ -19,6 +19,7 @@ from .analyzers import DEFAULT_ANALYZER, list_analyzers
 from .answer_report_view import AnswerReportWidget
 from .answer_view import AnswerViewHost
 from .audio import PlaybackStream, list_playback_streams, list_sources
+from .conversations import ConversationStore
 from .core import Cutoff, Interview, InterviewSettings, Proposal, Speaker
 from .dialogue import DialogueState, TurnAction, extract_spoken_points_local
 from .dialogue_eval_view import DialogueEvalPage
@@ -1086,7 +1087,7 @@ class MainWindow(QMainWindow):
         choices = self.replay_sessions
         selected = choices.currentData() if current and workspace and current.root == workspace.root else None
         choices.clear()
-        store = self.workspace_page.conversations.store
+        store = ConversationStore(workspace.root) if workspace is not None else None
         if store is not None:
             try:
                 for session_id in store.list_ids():
@@ -1120,11 +1121,12 @@ class MainWindow(QMainWindow):
         if not self.settings.developer_mode.isChecked():
             return
         session_id = self.replay_sessions.currentData()
-        store = self.workspace_page.conversations.store
+        ws = self.workspace_page.workspace
+        store = ConversationStore(ws.root) if ws is not None else None
         if not session_id or store is None:
             return
         try:
-            self.replay.load_conversation(self.workspace_page.workspace, store.load(session_id))
+            self.replay.load_conversation(ws, store.load(session_id))
         except (ValueError, OSError) as exc:
             self.replay.status.setText(str(exc))
 
