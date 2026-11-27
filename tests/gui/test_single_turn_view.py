@@ -96,3 +96,40 @@ def test_single_turn_test_page_loads_samples_and_writes_single_snapshot(tmp_path
     page.close()
     page.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_single_turn_intent_test_page_runs_offline_and_writes_snapshot(tmp_path, qt_app):
+    import json
+    from cheetsheet.single_turn_intent_view import SingleTurnIntentTestPage
+
+    snap = tmp_path / 'single-turn-intent-latest.json'
+    page = SingleTurnIntentTestPage(
+        lambda: LLMConfig('http://localhost:8000/v1', 'mock-model'),
+        lambda: 'heuristic_offline',
+        repo_root=REPO_ROOT,
+        snapshot_path=snap,
+    )
+    assert len(page.samples) == 26
+    # Run 'si01' ("まずは1分程度で自己紹介をお願いできますでしょうか。") with heuristic_offline
+    si_idx = next(i for i, s in enumerate(page.samples) if s.id == 'si01')
+    page.sample_list.setCurrentRow(si_idx)
+    page.run_custom()
+    if page.worker is not None:
+        loop = QEventLoop()
+        page.worker.finished.connect(loop.quit)
+        QTimer.singleShot(3000, loop.quit)
+        loop.exec()
+    qt_app.processEvents()
+    assert page.worker is None
+    assert 'si01' in page._results
+    assert page._results['si01'].exact_match is True
+    assert snap.is_file()
+    doc = json.loads(snap.read_text(encoding='utf-8'))
+    assert doc['generated_by'] == 'src/cheetsheet/single_turn_intent_view.py'
+    assert doc['analyzer'] == 'heuristic_offline'
+    assert doc['summary']['exact_match_rate'] == 1.0
+    assert doc['cases'][0]['predicted_intents'] == ['self_intro']
+
+    page.close()
+    page.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

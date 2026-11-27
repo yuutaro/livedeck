@@ -46,6 +46,7 @@ from .dialogue_results import (
     upsert_dialogue_score,
 )
 from .replay import replay_turns
+from .single_turn_intent_view import SingleTurnIntentTestPage
 from .title_similarity import (
     DEFAULT_TITLE_SIMILARITY_EVALUATORS,
     primary_title_similarity_score,
@@ -335,6 +336,14 @@ class DialogueEvalPage(QWidget):
         rep_splitter.setSizes([520, 200])
         rep_root.addWidget(rep_splitter, 1)
 
+        self.single_turn_intent_page = SingleTurnIntentTestPage(
+            self.llm_config_getter,
+            lambda: self.analyzer_combo.currentData() or DEFAULT_ANALYZER,
+            repo_root=self.repo_root,
+            parent=self,
+        )
+        self.single_turn_intent_page.busy_changed.connect(self.busy_changed.emit)
+        self.main_tabs.addTab(self.single_turn_intent_page, '単発テスト')
         self.main_tabs.addTab(report_tab, 'レポート')
         root.addWidget(self.main_tabs, 1)
 
@@ -372,13 +381,14 @@ class DialogueEvalPage(QWidget):
             self.analyzer_changed.emit(name)
 
     def _on_tab_changed(self, index: int) -> None:
-        if index == 1:
+        if index == 2:
             self.refresh_report_dashboard()
 
     def set_workspace(self, workspace) -> None:
         if self.worker is not None:
             return
         self.workspace = workspace
+        self.single_turn_intent_page.set_workspace(workspace)
         self.checkpoints_path = None
         self.conversation = None
         self.report = None
@@ -484,6 +494,7 @@ class DialogueEvalPage(QWidget):
         self.worker.start()
 
     def stop_worker(self) -> None:
+        self.single_turn_intent_page.stop_worker()
         if self.worker is not None:
             self.worker.cancel()
             self.worker.wait()

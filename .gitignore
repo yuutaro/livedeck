@@ -17,3 +17,4 @@ __pycache__/
 /.ralph/stt-long-chunk-followup.md
 /META-REQUIREMENTS.md
 /eval/results/single-turn-latest.json
+/eval/results/single-turn-intent-latest.json
