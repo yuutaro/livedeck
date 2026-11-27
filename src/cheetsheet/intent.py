@@ -139,7 +139,11 @@ class IntentPlanner:
             if spec.response_mode == 'no_action':
                 continue
             if spec.response_mode == 'fixed_phrase':
-                routed.append(RoutedPart(empty, fixed_text=spec.fixed_response or 'よろしくお願いいたします。'))
+                routed.append(RoutedPart(
+                    empty,
+                    fixed_text=spec.fixed_response or 'よろしくお願いいたします。',
+                    fixed_format_id='fixed_phrase',
+                ))
                 if spec.id in ('opening', 'closing'):
                     break
                 continue
@@ -266,8 +270,17 @@ class IntentPlanner:
                     fixed_citations=item.fixed_citations,
                 ))
                 continue
-            prompt = active.build_prompt(item.route.instruction, effort=item.route.effort)
-            jobs.append(AnswerJob(item.request, self.model_for_prompt(prompt), ranked=item.ranked))
+            try:
+                job_responder = get_responder(item.route.response_mode) if responder is None else active
+            except ValueError:
+                job_responder = active
+            prompt = job_responder.build_prompt(item.route.instruction, effort=item.route.effort)
+            jobs.append(AnswerJob(
+                item.request,
+                self.model_for_prompt(prompt),
+                ranked=item.ranked,
+                format_id=job_responder.spec.format_id,
+            ))
         return AnswerPlan(tuple(jobs), intents)
 
     async def prepare(self, cutoff, settings, search):

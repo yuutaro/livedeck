@@ -57,4 +57,6 @@ def get_responder(name: str = DEFAULT_RESPONDER) -> Responder:
 
 
 # Register built-in responders on import.
+from . import choice_cards as _choice_cards  # noqa: E402, F401
 from . import cue_card as _cue_card  # noqa: E402, F401
+from . import knowledge_card as _knowledge_card  # noqa: E402, F401

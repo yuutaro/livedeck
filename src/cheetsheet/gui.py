@@ -432,6 +432,7 @@ class InterviewPage(QWidget):
     def set_tags(self, tags: TagRegistry):
         self.intent_badges.set_tags(tags)
         self.history.set_tags(tags)
+        self.answer.set_tags(tags)
 
     def clear_answer_selection(self):
         self.select_answer(None)

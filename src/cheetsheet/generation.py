@@ -46,10 +46,15 @@ def routed_model(
 
 
 def _enrich_proposal(proposal, responder):
-    if proposal.format_id and proposal.format_id != 'plain':
-        if responder is not None and proposal.format_id == responder.spec.format_id:
+    fmt = proposal.format_id
+    if fmt and fmt != 'plain':
+        if responder is not None and fmt == responder.spec.format_id:
             return replace(proposal, payload=responder.parse(proposal.text))
-        return proposal
+        try:
+            matched = get_responder(fmt)
+            return replace(proposal, payload=matched.parse(proposal.text))
+        except ValueError:
+            return proposal
     if responder is None:
         return proposal
     return replace(proposal, format_id=responder.spec.format_id, payload=responder.parse(proposal.text))

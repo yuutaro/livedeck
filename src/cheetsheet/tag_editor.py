@@ -546,7 +546,7 @@ class TagSettingsWidget(QWidget):
         mode = self.mode_combo.currentData()
         self.phrase_box.setVisible(mode == 'fixed_phrase')
         self.script_box.setVisible(mode == 'fixed_script')
-        self.llm_box.setVisible(mode in ('fixed_script', 'cue_card', 'knowledge_card'))
+        self.llm_box.setVisible(mode in ('fixed_script', 'cue_card', 'knowledge_card', 'choice_cards'))
 
     def _sync_rag_checkboxes(self):
         active = self.workspace is not None and self.rag_enabled_check.isChecked()
@@ -564,9 +564,10 @@ class TagSettingsWidget(QWidget):
         prev = self.registry.get(self._current_tag_id)
         mode: ResponseMode = self.mode_combo.currentData() or 'cue_card'
 
+        llm_modes = ('fixed_script', 'cue_card', 'knowledge_card', 'choice_cards')
         fixed_kinds: list[str] = []
         searchable_kinds: list[str] = []
-        if mode in ('fixed_script', 'cue_card', 'knowledge_card') and self.rag_enabled_check.isChecked():
+        if mode in llm_modes and self.rag_enabled_check.isChecked():
             prev_fixed = set(prev.fixed)
             for kind_id, cb in self.kind_checks.items():
                 if not cb.isChecked():
@@ -586,12 +587,12 @@ class TagSettingsWidget(QWidget):
                 color=self.color_edit.text().strip() or prev.color,
                 enabled=True if prev.id in NON_DISABLEABLE_TAG_IDS else self.enabled_check.isChecked(),
                 response_mode=mode,
-                instruction=self.instruction_edit.toPlainText().strip() if mode in ('fixed_script', 'cue_card', 'knowledge_card') else '',
+                instruction=self.instruction_edit.toPlainText().strip() if mode in llm_modes else '',
                 fixed=tuple(fixed_kinds),
                 searchable=tuple(searchable_kinds),
                 effort='detailed' if mode == 'knowledge_card' else prev.effort,
                 web_policy=prev.web_policy,
-                isolate_context=self.isolate_check.isChecked() if mode in ('fixed_script', 'cue_card', 'knowledge_card') else False,
+                isolate_context=self.isolate_check.isChecked() if mode in llm_modes else False,
                 fixed_response=self.phrase_edit.text().strip() if mode == 'fixed_phrase' else '',
             )
             self.registry.replace(updated)

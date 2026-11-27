@@ -12,15 +12,15 @@ from cheetsheet.responders.cue_card import parse_cue_card
 from eval.runners.run_eval import main as run_eval_cli
 
 
-def test_cue_card_is_the_only_active_default_responder(capsys):
-    ids = [spec.id for spec in list_responders()]
-    assert ids == ['cue_card']
+def test_builtin_responders_and_default(capsys):
+    ids = {spec.id for spec in list_responders()}
+    assert ids == {'cue_card', 'knowledge_card', 'choice_cards'}
     assert DEFAULT_RESPONDER == 'cue_card'
     with pytest.raises(ValueError, match='未知の回答戦略'):
         get_responder('nonexistent-responder')
     assert run_eval_cli(['--list-responders']) == 0
     out = capsys.readouterr().out
-    assert 'cue_card' in out
+    assert 'cue_card' in out and 'knowledge_card' in out and 'choice_cards' in out
 
 
 def test_cue_card_streaming_parser_and_custom_responder_registration():

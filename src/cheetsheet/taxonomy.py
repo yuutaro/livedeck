@@ -30,6 +30,7 @@ ResponseMode = Literal[
     'fixed_script',
     'cue_card',
     'knowledge_card',
+    'choice_cards',
 ]
 
 RESPONSE_MODE_LABELS: dict[ResponseMode, str] = {
@@ -37,7 +38,8 @@ RESPONSE_MODE_LABELS: dict[ResponseMode, str] = {
     'fixed_phrase': '定型文（0ms 固定フレーズ）',
     'fixed_script': '固定台本（0ms Markdown）',
     'cue_card': 'カンペ生成（LLM）',
-    'knowledge_card': '専門解説（LLM · 知識向け）',
+    'knowledge_card': '専門解説（LLM · 図解/比較）',
+    'choice_cards': '選択候補カード（LLM · 逆質問向け）',
 }
 
 TAG_ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,39}$')
@@ -100,11 +102,11 @@ class IntentTagSpec:
 
     @property
     def actionable(self) -> bool:
-        return self.response_mode in ('fixed_script', 'cue_card', 'knowledge_card')
+        return self.response_mode in ('fixed_script', 'cue_card', 'knowledge_card', 'choice_cards')
 
     @property
     def uses_llm(self) -> bool:
-        return self.response_mode in ('fixed_script', 'cue_card', 'knowledge_card')
+        return self.response_mode in ('fixed_script', 'cue_card', 'knowledge_card', 'choice_cards')
 
     @property
     def is_builtin(self) -> bool:
@@ -319,7 +321,7 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '「他に質問はありますか？」と促す場合も reverse_question のみ。'
         ),
         color='#c2db89',
-        response_mode='cue_card',
+        response_mode='choice_cards',
         instruction='企業への具体的な質問候補を1〜3件。既に会話で説明された内容は避ける。',
         fixed=('company', 'job'),
         searchable=('company', 'job'),

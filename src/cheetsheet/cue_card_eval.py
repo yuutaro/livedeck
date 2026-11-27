@@ -8,7 +8,9 @@ import unicodedata
 
 from pydantic import Field
 
+from .responders.choice_cards import parse_choice_cards
 from .responders.cue_card import parse_cue_card
+from .responders.knowledge_card import parse_knowledge_card
 from .workspace import Strict
 
 HOOK_CHAR_LIMIT = 35
@@ -91,52 +93,95 @@ def evaluate_cue_card(
     format_id: str = 'cue_card',
     error: str = '',
 ) -> CueCardQuality:
-    """Deterministically evaluate Stage 4 cue_card quality on structure, glanceability, cautions, citations, and grounding."""
-    if error or not answer_text.strip() or format_id == 'fixed_script':
+    """Deterministically evaluate Stage 4 structured answer quality across cue_card / knowledge_card / choice_cards."""
+    if error or not answer_text.strip() or format_id in ('fixed_script', 'fixed_phrase', 'no_action'):
         return CueCardQuality(applicable=False)
 
-    # Pure greeting / no_action / unknown turns use short fixed fallback text rather than cue_card slots.
+    # Pure opening / closing / no_action / unknown turns use short fixed fallback text rather than LLM cards.
     if intents and all(i in _NON_CUE_INTENTS for i in intents):
         return CueCardQuality(applicable=False)
 
-    parsed = parse_cue_card(answer_text)
     total_chars = len(answer_text.strip())
     warnings: list[str] = []
     caution_text = ''
 
-    if parsed is None:
-        structure_ok = False
-        hook_chars = 0
-        step_count = 0
-        max_step_chars = 0
-        caution_present = False
-        glanceable_ok = False
-        warnings.append('カンペカード形式（一言/順1〜3）で出力されていません')
+    if format_id == 'knowledge_card':
+        parsed = parse_knowledge_card(answer_text)
+        if parsed is None:
+            structure_ok = False
+            hook_chars = step_count = max_step_chars = 0
+            caution_present = False
+            glanceable_ok = False
+            warnings.append('専門解説カード形式（結論/流れ・比較）で出力されていません')
+        else:
+            conclusion = parsed.get('conclusion') or ''
+            flow = parsed.get('flow') or []
+            compare_rows = parsed.get('compare_rows') or []
+            points = parsed.get('points') or []
+            caution_text = parsed.get('caution') or ''
+            hook_chars = len(conclusion)
+            step_count = len(flow) or len(compare_rows) or len(points)
+            max_step_chars = max(
+                [len(s.get('title', '')) for s in flow]
+                + [max((len(c) for c in r), default=0) for r in compare_rows]
+                + [len(p) for p in points],
+                default=0,
+            )
+            caution_present = bool(caution_text)
+            structure_ok = bool(conclusion) and (step_count >= 1)
+            glanceable_ok = structure_ok and total_chars <= 360
+    elif format_id == 'choice_cards':
+        parsed = parse_choice_cards(answer_text)
+        if parsed is None:
+            structure_ok = False
+            hook_chars = step_count = max_step_chars = 0
+            caution_present = False
+            glanceable_ok = False
+            warnings.append('選択候補カード形式（候補1〜3）で出力されていません')
+        else:
+            choices = parsed.get('choices') or []
+            caution_text = parsed.get('caution') or ''
+            hook_chars = len(choices[0]['question']) if choices else 0
+            step_count = len(choices)
+            max_step_chars = max((len(c['question']) for c in choices), default=0)
+            caution_present = bool(caution_text)
+            structure_ok = 1 <= step_count <= 3
+            glanceable_ok = structure_ok and total_chars <= 320
     else:
-        hook = parsed.get('hook') or ''
-        steps = parsed.get('steps') or []
-        caution_text = parsed.get('caution') or ''
-        hook_chars = len(hook)
-        step_count = len(steps)
-        max_step_chars = max((len(s) for s in steps), default=0)
-        caution_present = bool(caution_text)
-        structure_ok = bool(hook) and (1 <= step_count <= 3)
-        if not hook:
-            warnings.append('「一言」スロットが欠落しています')
-        if step_count == 0 or step_count > 3:
-            warnings.append(f'「話す順」が {step_count} 件（推奨 1〜3 件）')
-        glanceable_ok = (
-            structure_ok
-            and hook_chars <= HOOK_CHAR_LIMIT
-            and max_step_chars <= STEP_CHAR_LIMIT
-            and total_chars <= TOTAL_CHAR_LIMIT
-        )
-        if hook_chars > HOOK_CHAR_LIMIT:
-            warnings.append(f'一言目が長すぎます（{hook_chars}文字 > {HOOK_CHAR_LIMIT}文字）')
-        if max_step_chars > STEP_CHAR_LIMIT:
-            warnings.append(f'話す順の1項目が長すぎます（{max_step_chars}文字 > {STEP_CHAR_LIMIT}文字）')
-        if total_chars > TOTAL_CHAR_LIMIT:
-            warnings.append(f'全体文字数が超過しています（{total_chars}文字 > {TOTAL_CHAR_LIMIT}文字）')
+        parsed = parse_cue_card(answer_text)
+        if parsed is None:
+            structure_ok = False
+            hook_chars = 0
+            step_count = 0
+            max_step_chars = 0
+            caution_present = False
+            glanceable_ok = False
+            warnings.append('カンペカード形式（一言/順1〜3）で出力されていません')
+        else:
+            hook = parsed.get('hook') or ''
+            steps = parsed.get('steps') or []
+            caution_text = parsed.get('caution') or ''
+            hook_chars = len(hook)
+            step_count = len(steps)
+            max_step_chars = max((len(s) for s in steps), default=0)
+            caution_present = bool(caution_text)
+            structure_ok = bool(hook) and (1 <= step_count <= 3)
+            if not hook:
+                warnings.append('「一言」スロットが欠落しています')
+            if step_count == 0 or step_count > 3:
+                warnings.append(f'「話す順」が {step_count} 件（推奨 1〜3 件）')
+            glanceable_ok = (
+                structure_ok
+                and hook_chars <= HOOK_CHAR_LIMIT
+                and max_step_chars <= STEP_CHAR_LIMIT
+                and total_chars <= TOTAL_CHAR_LIMIT
+            )
+            if hook_chars > HOOK_CHAR_LIMIT:
+                warnings.append(f'一言目が長すぎます（{hook_chars}文字 > {HOOK_CHAR_LIMIT}文字）')
+            if max_step_chars > STEP_CHAR_LIMIT:
+                warnings.append(f'話す順の1項目が長すぎます（{max_step_chars}文字 > {STEP_CHAR_LIMIT}文字）')
+            if total_chars > TOTAL_CHAR_LIMIT:
+                warnings.append(f'全体文字数が超過しています（{total_chars}文字 > {TOTAL_CHAR_LIMIT}文字）')
 
     cleaned_cautions = [str(c).strip() for c in expected_cautions if str(c).strip()]
     caution_required = bool(cleaned_cautions)
