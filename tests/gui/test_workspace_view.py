@@ -122,8 +122,11 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_glossary(qt_app, tmp_path):
+def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_glossary(qt_app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox, QPlainTextEdit
+
     from cheetsheet.workspace import WorkspaceConfig
+    from cheetsheet.workspace_view import LineNumberPlainTextEdit
 
     ws = Workspace.create(
         tmp_path / 'editable-ws',
@@ -143,21 +146,39 @@ def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_gl
     window.show()
     try:
         ws_page = window.workspace_page
-        # 1. Edit & save document
+        # 1. Documents default to view mode (Markdown preview); edit button switches to wrapped line-number editor
+        assert ws_page.doc_stack.currentWidget() is ws_page.doc_preview
+        assert not ws_page.doc_save_btn.isVisible()
+        assert isinstance(ws_page.doc_editor, LineNumberPlainTextEdit)
+        assert ws_page.doc_editor.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
+        ws_page._set_doc_editing(True)
+        assert ws_page.doc_stack.currentWidget() is ws_page.doc_editor
         ws_page.doc_editor.setPlainText('# メモ\n更新後の本文')
         ws_page._save_selected_doc()
         assert (ws.documents / 'メモ.md').read_text(encoding='utf-8') == '# メモ\n更新後の本文'
+        assert ws_page.doc_stack.currentWidget() is ws_page.doc_preview
 
-        # 2. Add & edit & save manual reverse_question record
+        # 2. Add & edit & save manual reverse_question record (returns to read-only view mode after save)
+        assert isinstance(ws_page.detail_excerpt, LineNumberPlainTextEdit)
+        assert ws_page.detail_excerpt.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
+        assert ws_page.rec_del_btn.objectName() == 'wsDangerBtn'
         ws_page._add_record()
+        assert not ws_page.detail_excerpt.isReadOnly()
         ws_page.detail_title_edit.setText('逆質問：配属後OJT')
         ws_page.detail_excerpt.setPlainText('配属後のOJT体制を教えてください。')
         ws_page._save_selected_record()
+        assert ws_page.detail_excerpt.isReadOnly()
+        assert not ws_page.rec_kind_combo.isEnabled()
         saved_recs = ws.records().records
         assert len(saved_recs) == 1
         assert saved_recs[0].kind == 'reverse_question'
         assert saved_recs[0].mode == 'fixed'
         assert saved_recs[0].title == '逆質問：配属後OJT'
+
+        # Record delete requires confirmation modal (No cancels, Yes deletes)
+        monkeypatch.setattr(QMessageBox, 'question', lambda *a, **kw: QMessageBox.StandardButton.No)
+        ws_page._delete_selected_record()
+        assert len(ws.records().records) == 1
 
         # 3. Edit & save fixed cue
         ws_page.cue_editor.setPlainText('# 自己紹介\nテスト太郎と申します。')

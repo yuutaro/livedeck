@@ -6,8 +6,8 @@ from html import escape
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -143,12 +143,35 @@ QListWidget#wsList::item:hover:!selected {
     background: #222a36;
 }
 QPlainTextEdit#wsExcerpt, QLineEdit#wsField {
-    background: #151a21;
-    border: 1px solid #343f50;
+    background: #11161d;
+    border: 1px solid #3c4a5e;
     border-radius: 6px;
     padding: 6px 8px;
     font-size: 13px;
     color: #e6ebf2;
+}
+QPlainTextEdit#wsExcerpt[readOnly="true"], QLineEdit#wsField[readOnly="true"] {
+    background: #151a21;
+    border: 1px solid #2a3342;
+    color: #d4dce8;
+}
+QPushButton#wsDangerBtn {
+    background: rgba(255, 98, 125, 0.14);
+    color: #ff7a92;
+    border: 1px solid rgba(255, 98, 125, 0.50);
+    border-radius: 6px;
+    padding: 5px 12px;
+    font-weight: bold;
+}
+QPushButton#wsDangerBtn:hover {
+    background: rgba(255, 98, 125, 0.26);
+    color: #ffd6de;
+    border-color: #ff627d;
+}
+QPushButton#wsDangerBtn:disabled {
+    background: transparent;
+    color: #5b6676;
+    border-color: #2f3846;
 }
 QTextBrowser#wsCoverage {
     background: #151a21;
@@ -174,6 +197,77 @@ QTableWidget#wsTable QHeaderView::section {
     font-weight: bold;
 }
 """
+
+
+class _LineNumberArea(QWidget):
+    def __init__(self, editor: LineNumberPlainTextEdit):
+        super().__init__(editor)
+        self._editor = editor
+
+    def sizeHint(self) -> QSize:
+        return QSize(self._editor.line_number_area_width(), 0)
+
+    def paintEvent(self, event):
+        self._editor.paint_line_numbers(event)
+
+
+class LineNumberPlainTextEdit(QPlainTextEdit):
+    """VSCode-style wrapped plain-text editor with a left line-number gutter."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self._gutter = _LineNumberArea(self)
+        self.blockCountChanged.connect(self._update_gutter_width)
+        self.updateRequest.connect(self._update_gutter_rect)
+        self.cursorPositionChanged.connect(self._gutter.update)
+        self._update_gutter_width(0)
+
+    def line_number_area_width(self) -> int:
+        digits = max(2, len(str(max(1, self.blockCount()))))
+        return 14 + self.fontMetrics().horizontalAdvance('9') * digits
+
+    def _update_gutter_width(self, _count: int):
+        self.setViewportMargins(self.line_number_area_width(), 0, 0, 0)
+
+    def _update_gutter_rect(self, rect: QRect, dy: int):
+        if dy:
+            self._gutter.scroll(0, dy)
+        else:
+            self._gutter.update(0, rect.y(), self._gutter.width(), rect.height())
+        if rect.contains(self.viewport().rect()):
+            self._update_gutter_width(0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        cr = self.contentsRect()
+        self._gutter.setGeometry(QRect(cr.left(), cr.top(), self.line_number_area_width(), cr.height()))
+
+    def paint_line_numbers(self, event):
+        painter = QPainter(self._gutter)
+        painter.fillRect(event.rect(), QColor('#12171e'))
+        painter.setPen(QColor('#283242'))
+        painter.drawLine(self._gutter.width() - 1, event.rect().top(), self._gutter.width() - 1, event.rect().bottom())
+
+        block = self.firstVisibleBlock()
+        block_num = block.blockNumber()
+        top = round(self.blockBoundingGeometry(block).translated(self.contentOffset()).top())
+        bottom = top + round(self.blockBoundingRect(block).height())
+        cur_block = self.textCursor().blockNumber()
+        line_h = self.fontMetrics().height()
+
+        while block.isValid() and top <= event.rect().bottom():
+            if block.isVisible() and bottom >= event.rect().top():
+                painter.setPen(QColor('#d0d8e2') if block_num == cur_block and not self.isReadOnly() else QColor('#667488'))
+                painter.drawText(
+                    0, top, self._gutter.width() - 6, line_h,
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    str(block_num + 1),
+                )
+            block = block.next()
+            top = bottom
+            bottom = top + round(self.blockBoundingRect(block).height())
+            block_num += 1
 
 
 def _hex_to_rgba(color: str, alpha: float) -> str:
@@ -405,6 +499,9 @@ class WorkspacePage(QWidget):
         self._filtered_records: list[Record] = []
         self._selected_record_id: str = ''
         self._selected_doc_path: str = ''
+        self._doc_editing: bool = False
+        self._doc_view_submode: int = 0  # 0: Markdown/Text preview, 1: Coverage links
+        self._rec_editing: bool = False
         self._cue_specs: tuple[FixedCueSpec, ...] = ()
 
         root = QVBoxLayout(self)
@@ -522,10 +619,7 @@ class WorkspacePage(QWidget):
         doc_btns.setSpacing(6)
         self.doc_add_btn = QPushButton('+ 新規ドキュメント')
         self.doc_add_btn.clicked.connect(self._create_document)
-        self.doc_del_btn = QPushButton('削除')
-        self.doc_del_btn.clicked.connect(self._delete_document)
         doc_btns.addWidget(self.doc_add_btn, 1)
-        doc_btns.addWidget(self.doc_del_btn)
         l_layout.addLayout(doc_btns)
 
         self.doc_list = QListWidget()
@@ -547,20 +641,31 @@ class WorkspacePage(QWidget):
         self.cov_header.setTextFormat(Qt.TextFormat.PlainText)
         hdr_row.addWidget(self.cov_header, 1)
 
-        self.doc_mode_edit_btn = QPushButton('本文編集')
-        self.doc_mode_edit_btn.setCheckable(True)
-        self.doc_mode_edit_btn.setChecked(True)
-        self.doc_mode_edit_btn.clicked.connect(lambda: self._set_doc_view_mode(0))
-        self.doc_mode_cov_btn = QPushButton('引用リンク確認')
+        self.doc_del_btn = QPushButton('削除')
+        self.doc_del_btn.setObjectName('wsDangerBtn')
+        self.doc_del_btn.clicked.connect(self._delete_document)
+        self.doc_mode_cov_btn = QPushButton('引用リンク')
         self.doc_mode_cov_btn.setCheckable(True)
-        self.doc_mode_cov_btn.clicked.connect(lambda: self._set_doc_view_mode(1))
+        self.doc_mode_cov_btn.toggled.connect(lambda checked: self._set_doc_view_submode(1 if checked else 0))
+        self.doc_open_btn = QPushButton('外部で開く')
+        self.doc_open_btn.clicked.connect(self._open_selected_doc_external)
+        self.doc_edit_btn = QPushButton('編集')
+        self.doc_edit_btn.clicked.connect(lambda: self._set_doc_editing(True))
+        self.doc_cancel_btn = QPushButton('キャンセル')
+        self.doc_cancel_btn.clicked.connect(self._cancel_doc_edit)
         self.doc_save_btn = QPushButton('保存')
         self.doc_save_btn.setProperty('primary', True)
         self.doc_save_btn.clicked.connect(self._save_selected_doc)
 
-        hdr_row.addWidget(self.doc_mode_edit_btn)
-        hdr_row.addWidget(self.doc_mode_cov_btn)
-        hdr_row.addWidget(self.doc_save_btn)
+        for b in (
+            self.doc_del_btn,
+            self.doc_mode_cov_btn,
+            self.doc_open_btn,
+            self.doc_edit_btn,
+            self.doc_cancel_btn,
+            self.doc_save_btn,
+        ):
+            hdr_row.addWidget(b)
         r_layout.addLayout(hdr_row)
 
         self.cov_meta = QLabel('')
@@ -570,25 +675,60 @@ class WorkspacePage(QWidget):
         r_layout.addWidget(self.cov_meta)
 
         self.doc_stack = QStackedWidget()
-        self.doc_editor = QPlainTextEdit()
-        self.doc_editor.setObjectName('wsExcerpt')
-        self.doc_editor.setPlaceholderText('Markdown またはテキスト形式で資料を編集できます…')
+        self.doc_preview = QTextBrowser()
+        self.doc_preview.setObjectName('wsCoverage')
+        self.doc_preview.setOpenExternalLinks(False)
+        self.doc_preview.document().setDefaultStyleSheet(
+            'body { color: #e6ebf2; font-size: 13px; line-height: 1.65; }'
+            'h1, h2, h3, h4 { color: #ffffff; margin-top: 10px; margin-bottom: 6px; }'
+            'code { background: #232c38; color: #a9baff; padding: 1px 4px; }'
+            'pre { background: #12171e; padding: 8px; border-radius: 6px; }'
+            'p { margin: 6px 0; } li { margin: 3px 0; }'
+        )
         self.cov_viewer = QTextBrowser()
         self.cov_viewer.setObjectName('wsCoverage')
         self.cov_viewer.setOpenExternalLinks(False)
-        self.doc_stack.addWidget(self.doc_editor)
-        self.doc_stack.addWidget(self.cov_viewer)
+        self.doc_editor = LineNumberPlainTextEdit()
+        self.doc_editor.setObjectName('wsExcerpt')
+        self.doc_editor.setPlaceholderText('Markdown またはテキスト形式で資料を編集できます…')
+        self.doc_stack.addWidget(self.doc_preview)   # 0: rendered preview
+        self.doc_stack.addWidget(self.cov_viewer)    # 1: coverage link view
+        self.doc_stack.addWidget(self.doc_editor)    # 2: VSCode-style line-numbered editor
         r_layout.addWidget(self.doc_stack, 1)
 
         splitter.addWidget(right)
         splitter.setSizes([340, 820])
         layout.addWidget(splitter, 1)
+        self._set_doc_editing(False)
         return page
 
-    def _set_doc_view_mode(self, idx: int):
-        self.doc_stack.setCurrentIndex(idx)
-        self.doc_mode_edit_btn.setChecked(idx == 0)
-        self.doc_mode_cov_btn.setChecked(idx == 1)
+    def _set_doc_view_submode(self, submode: int):
+        self._doc_view_submode = submode
+        self.doc_mode_cov_btn.blockSignals(True)
+        self.doc_mode_cov_btn.setChecked(submode == 1)
+        self.doc_mode_cov_btn.blockSignals(False)
+        if not self._doc_editing:
+            self.doc_stack.setCurrentIndex(submode)
+
+    def _set_doc_editing(self, editing: bool):
+        self._doc_editing = editing and bool(self._selected_doc_path)
+        self.doc_mode_cov_btn.setVisible(not self._doc_editing)
+        self.doc_edit_btn.setVisible(not self._doc_editing)
+        self.doc_cancel_btn.setVisible(self._doc_editing)
+        self.doc_save_btn.setVisible(self._doc_editing)
+        if self._doc_editing:
+            self.doc_stack.setCurrentIndex(2)
+            self.doc_editor.setFocus()
+        else:
+            self.doc_stack.setCurrentIndex(self._doc_view_submode)
+            self.doc_mode_cov_btn.blockSignals(True)
+            self.doc_mode_cov_btn.setChecked(self._doc_view_submode == 1)
+            self.doc_mode_cov_btn.blockSignals(False)
+
+    def _cancel_doc_edit(self):
+        if self._selected_doc_path in self._originals:
+            self.doc_editor.setPlainText('\n'.join(self._originals[self._selected_doc_path].lines))
+        self._set_doc_editing(False)
 
     # --- Tab 1: 引用レコード (<ws>/records/index.json) ---
 
@@ -623,6 +763,8 @@ class WorkspacePage(QWidget):
         self.records_stats.setObjectName('wsMeta')
         self.records_stats.setTextFormat(Qt.TextFormat.PlainText)
 
+        self.rec_open_btn = QPushButton('外部で開く')
+        self.rec_open_btn.clicked.connect(self.open_records)
         self.rec_add_btn = QPushButton('+ レコード追加')
         self.rec_add_btn.clicked.connect(self._add_record)
 
@@ -631,6 +773,7 @@ class WorkspacePage(QWidget):
         filters.addWidget(self.doc_filter)
         filters.addWidget(self.search_input, 1)
         filters.addWidget(self.records_stats)
+        filters.addWidget(self.rec_open_btn)
         filters.addWidget(self.rec_add_btn)
         layout.addLayout(filters)
 
@@ -656,12 +799,17 @@ class WorkspacePage(QWidget):
         self.detail_meta.setWordWrap(True)
         top_bar.addWidget(self.detail_meta, 1)
         self.rec_del_btn = QPushButton('削除')
+        self.rec_del_btn.setObjectName('wsDangerBtn')
         self.rec_del_btn.clicked.connect(self._delete_selected_record)
+        self.rec_edit_btn = QPushButton('編集')
+        self.rec_edit_btn.clicked.connect(lambda: self._set_record_editing(True))
+        self.rec_cancel_btn = QPushButton('キャンセル')
+        self.rec_cancel_btn.clicked.connect(self._cancel_record_edit)
         self.rec_save_btn = QPushButton('保存')
         self.rec_save_btn.setProperty('primary', True)
         self.rec_save_btn.clicked.connect(self._save_selected_record)
-        top_bar.addWidget(self.rec_del_btn)
-        top_bar.addWidget(self.rec_save_btn)
+        for b in (self.rec_del_btn, self.rec_edit_btn, self.rec_cancel_btn, self.rec_save_btn):
+            top_bar.addWidget(b)
         d_layout.addLayout(top_bar)
 
         title_lbl = QLabel('タイトル (title)')
@@ -711,14 +859,36 @@ class WorkspacePage(QWidget):
         exc_hdr = QLabel('本文 (text · RAG に注入される内容)')
         exc_hdr.setObjectName('wsSectionLabel')
         d_layout.addWidget(exc_hdr)
-        self.detail_excerpt = QPlainTextEdit()
+        self.detail_excerpt = LineNumberPlainTextEdit()
         self.detail_excerpt.setObjectName('wsExcerpt')
         d_layout.addWidget(self.detail_excerpt, 1)
 
         splitter.addWidget(detail)
         splitter.setSizes([430, 730])
         layout.addWidget(splitter, 1)
+        self._set_record_editing(False)
         return page
+
+    def _set_record_editing(self, editing: bool):
+        self._rec_editing = editing and bool(self._selected_record_id)
+        for w in (self.detail_title_edit, self.detail_summary_edit, self.detail_cautions_edit, self.detail_excerpt):
+            w.setReadOnly(not self._rec_editing)
+            w.style().unpolish(w)
+            w.style().polish(w)
+        self.rec_kind_combo.setEnabled(self._rec_editing)
+        self.rec_mode_combo.setEnabled(self._rec_editing)
+        self.rec_locked_check.setEnabled(self._rec_editing)
+        self.rec_edit_btn.setVisible(not self._rec_editing)
+        self.rec_cancel_btn.setVisible(self._rec_editing)
+        self.rec_save_btn.setVisible(self._rec_editing)
+        if self._rec_editing:
+            self.detail_excerpt.setFocus()
+
+    def _cancel_record_edit(self):
+        row = self.record_list.currentRow()
+        self._set_record_editing(False)
+        if row >= 0:
+            self._show_selected_record(row)
 
     # --- Tab 3: 固定台本 (<ws>/cues/*.md) ---
 
@@ -748,16 +918,16 @@ class WorkspacePage(QWidget):
         self.cue_header.setObjectName('wsDetailTitle')
         self.cue_header.setTextFormat(Qt.TextFormat.PlainText)
         top.addWidget(self.cue_header, 1)
+        self.cue_open_btn = QPushButton('外部で開く')
+        self.cue_open_btn.clicked.connect(self._open_selected_cue_external)
         self.cue_template_btn = QPushButton('ひな形を挿入')
         self.cue_template_btn.clicked.connect(self._insert_cue_template)
         self.cue_save_btn = QPushButton('保存')
         self.cue_save_btn.setProperty('primary', True)
         self.cue_save_btn.clicked.connect(self._save_selected_cue)
-        self.cue_open_btn = QPushButton('外部で開く')
-        self.cue_open_btn.clicked.connect(self._open_selected_cue_external)
+        top.addWidget(self.cue_open_btn)
         top.addWidget(self.cue_template_btn)
         top.addWidget(self.cue_save_btn)
-        top.addWidget(self.cue_open_btn)
         r_layout.addLayout(top)
 
         self.cue_meta = QLabel('')
@@ -766,7 +936,7 @@ class WorkspacePage(QWidget):
         self.cue_meta.setWordWrap(True)
         r_layout.addWidget(self.cue_meta)
 
-        self.cue_editor = QPlainTextEdit()
+        self.cue_editor = LineNumberPlainTextEdit()
         self.cue_editor.setObjectName('wsExcerpt')
         self.cue_editor.setPlaceholderText('そのまま読み上げる固定台本を入力し、「保存」を押してください…')
         r_layout.addWidget(self.cue_editor, 1)
@@ -791,12 +961,16 @@ class WorkspacePage(QWidget):
         c_layout.setSpacing(10)
 
         hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(8)
         c_hdr = QLabel('ワークスペース・面接設定 (workspace.json)')
         c_hdr.setObjectName('wsDetailTitle')
         hdr_row.addWidget(c_hdr, 1)
+        self.cfg_open_btn = QPushButton('外部で開く')
+        self.cfg_open_btn.clicked.connect(self.open_config)
         self.cfg_save_btn = QPushButton('設定を保存')
         self.cfg_save_btn.setProperty('primary', True)
         self.cfg_save_btn.clicked.connect(self._save_settings)
+        hdr_row.addWidget(self.cfg_open_btn)
         hdr_row.addWidget(self.cfg_save_btn)
         c_layout.addLayout(hdr_row)
 
@@ -899,13 +1073,22 @@ class WorkspacePage(QWidget):
         self.glossary_add_btn = QPushButton('+ 行を追加')
         self.glossary_add_btn.clicked.connect(self._add_glossary_row)
         self.glossary_del_btn = QPushButton('選択行を削除')
+        self.glossary_del_btn.setObjectName('wsDangerBtn')
         self.glossary_del_btn.clicked.connect(self._delete_glossary_row)
         self.glossary_reset_btn = QPushButton('自動抽出に戻す')
         self.glossary_reset_btn.clicked.connect(self._reset_glossary)
+        self.glossary_open_btn = QPushButton('外部で開く')
+        self.glossary_open_btn.clicked.connect(self._open_glossary_external)
         self.glossary_save_btn = QPushButton('辞書を保存')
         self.glossary_save_btn.setProperty('primary', True)
         self.glossary_save_btn.clicked.connect(self._save_glossary)
-        for b in (self.glossary_add_btn, self.glossary_del_btn, self.glossary_reset_btn, self.glossary_save_btn):
+        for b in (
+            self.glossary_add_btn,
+            self.glossary_del_btn,
+            self.glossary_reset_btn,
+            self.glossary_open_btn,
+            self.glossary_save_btn,
+        ):
             bar.addWidget(b)
         l_layout.addLayout(bar)
 
@@ -945,13 +1128,14 @@ class WorkspacePage(QWidget):
         has_ws = ws is not None
         for b in (
             self.reload_btn, self.clear_btn, self.open_docs_btn, self.open_cfg_btn,
-            self.doc_add_btn, self.doc_del_btn, self.doc_save_btn,
-            self.rec_add_btn, self.rec_save_btn, self.rec_del_btn,
-            self.cfg_save_btn,
-            self.glossary_add_btn, self.glossary_del_btn, self.glossary_reset_btn, self.glossary_save_btn,
+            self.doc_add_btn, self.doc_del_btn, self.doc_open_btn, self.doc_edit_btn, self.doc_save_btn,
+            self.rec_add_btn, self.rec_open_btn, self.rec_edit_btn, self.rec_save_btn, self.rec_del_btn,
+            self.cfg_open_btn, self.cfg_save_btn,
+            self.glossary_add_btn, self.glossary_del_btn, self.glossary_reset_btn, self.glossary_open_btn, self.glossary_save_btn,
         ):
             b.setEnabled(has_ws)
         self.open_json_btn.setEnabled(bool(ws and ws.record_path.is_file()))
+        self.rec_open_btn.setEnabled(bool(ws and ws.record_path.is_file()))
 
         if ws is None:
             self.name.setText('ワークスペース未選択')
@@ -1096,11 +1280,19 @@ class WorkspacePage(QWidget):
             self._selected_doc_path = ''
             self.cov_header.setText('ドキュメントがありません')
             self.cov_meta.setText('')
+            self.doc_preview.setPlainText('')
             self.doc_editor.setPlainText('')
             self.cov_viewer.setHtml('')
+            self.doc_open_btn.setEnabled(False)
+            self.doc_edit_btn.setEnabled(False)
+            self.doc_del_btn.setEnabled(False)
+            self._set_doc_editing(False)
             return
 
         self._selected_doc_path = path
+        self.doc_open_btn.setEnabled(True)
+        self.doc_edit_btn.setEnabled(True)
+        self.doc_del_btn.setEnabled(True)
         doc = self._originals[path]
         recs = [r for r in self._all_records if r.path == path]
         has_index = self._records_obj is not None
@@ -1117,8 +1309,22 @@ class WorkspacePage(QWidget):
             self.cov_meta.setText(f'レコード {len(recs)}件 · 引用紐づけ {covered}/{non_empty}行')
         else:
             self.cov_meta.setText(f'レコード 0件 · 全{len(doc.lines)}行')
-        self.doc_editor.setPlainText('\n'.join(doc.lines))
+        raw_text = '\n'.join(doc.lines)
+        if path.lower().endswith('.md'):
+            self.doc_preview.setMarkdown(raw_text)
+        else:
+            self.doc_preview.setPlainText(raw_text)
+        self.doc_editor.setPlainText(raw_text)
         self.cov_viewer.setHtml(_render_coverage_html(doc, recs, has_index))
+        self._set_doc_editing(False)
+
+    def _open_selected_doc_external(self):
+        ws = self.workspace
+        if ws is None or not self._selected_doc_path:
+            return
+        target = ws.documents / self._selected_doc_path
+        if target.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def _create_document(self):
         ws = self.workspace
@@ -1142,7 +1348,7 @@ class WorkspacePage(QWidget):
             target.write_text(f'# {Path(name).stem}\n\n', encoding='utf-8')
             self._selected_doc_path = name
             self.reload_workspace()
-            self._set_doc_view_mode(0)
+            self._set_doc_editing(True)
         except OSError as exc:
             self._show_notice(f'ドキュメントを作成できませんでした: {exc}')
 
@@ -1153,6 +1359,7 @@ class WorkspacePage(QWidget):
         target = ws.documents / self._selected_doc_path
         try:
             target.write_text(self.doc_editor.toPlainText(), encoding='utf-8')
+            self._set_doc_editing(False)
             self.reload_workspace()
         except OSError as exc:
             self._show_notice(f'ドキュメントを保存できませんでした: {exc}')
@@ -1234,14 +1441,18 @@ class WorkspacePage(QWidget):
             self.detail_cautions_edit.setPlainText('')
             self.detail_excerpt.setPlainText('')
             self.rec_locked_check.setChecked(False)
+            self.rec_edit_btn.setEnabled(False)
             self.rec_save_btn.setEnabled(False)
             self.rec_del_btn.setEnabled(False)
+            self._set_record_editing(False)
             return
 
         rec = self._filtered_records[row]
         self._selected_record_id = rec.id
-        self.rec_save_btn.setEnabled(self.workspace is not None)
-        self.rec_del_btn.setEnabled(self.workspace is not None)
+        has_ws = self.workspace is not None
+        self.rec_edit_btn.setEnabled(has_ws)
+        self.rec_save_btn.setEnabled(has_ws)
+        self.rec_del_btn.setEnabled(has_ws)
 
         origin = f'{rec.path} (L{rec.first_line}–{rec.last_line})' if rec.path else '手動作成'
         self.detail_meta.setText(f'ID: {rec.id}  ·  出典: {origin}  ·  {len(rec.text):,}字')
@@ -1252,6 +1463,7 @@ class WorkspacePage(QWidget):
         self.detail_summary_edit.setText(rec.summary)
         self.detail_cautions_edit.setPlainText('\n'.join(rec.cautions))
         self.detail_excerpt.setPlainText(rec.text)
+        self._set_record_editing(False)
 
     def _add_record(self):
         ws = self.workspace
@@ -1280,6 +1492,7 @@ class WorkspacePage(QWidget):
             self.doc_filter.setCurrentIndex(0)
             self.search_input.clear()
             self.reload_workspace()
+            self._set_record_editing(True)
         except (ValueError, OSError) as exc:
             self._show_notice(f'レコードを追加できませんでした: {exc}')
 
@@ -1324,6 +1537,7 @@ class WorkspacePage(QWidget):
             rec_obj = Records(documents=docs_map, records=updated_list, glossary=glossary_list)
             ws.validate(rec_obj, config=self._config)
             ws.save_records(rec_obj)
+            self._set_record_editing(False)
             self.reload_workspace()
         except (ValueError, OSError) as exc:
             self._show_notice(f'レコードを保存できませんでした: {exc}')
@@ -1332,12 +1546,24 @@ class WorkspacePage(QWidget):
         ws = self.workspace
         if ws is None or not self._selected_record_id:
             return
+        target_rec = next((r for r in self._all_records if r.id == self._selected_record_id), None)
+        label = target_rec.title if target_rec is not None else self._selected_record_id
+        reply = QMessageBox.question(
+            self,
+            '引用レコードの削除',
+            f'引用レコード「{label}」を削除しますか？\nこの操作は取り消せません。',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
         updated_list = [r for r in self._all_records if r.id != self._selected_record_id]
         docs_map = self._records_obj.documents if self._records_obj is not None else {}
         glossary_list = self._records_obj.glossary if self._records_obj is not None else []
         try:
             ws.save_records(Records(documents=docs_map, records=updated_list, glossary=glossary_list))
             self._selected_record_id = ''
+            self._set_record_editing(False)
             self.reload_workspace()
         except (ValueError, OSError) as exc:
             self._show_notice(f'レコードを削除できませんでした: {exc}')
@@ -1584,6 +1810,15 @@ class WorkspacePage(QWidget):
             self.changed.emit()
         except (ValueError, OSError) as exc:
             self._show_notice(f'固有名詞辞書をリセットできませんでした: {exc}')
+
+    def _open_glossary_external(self):
+        ws = self.workspace
+        if ws is None:
+            return
+        if ws.glossary_path.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(ws.glossary_path)))
+        elif ws.record_path.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(ws.record_path)))
 
     # --- Workspace Actions ---
 
