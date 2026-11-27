@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "record_id": "b349a283",
+  "suite": "default",
+  "groups": [
+    "niihama-beverage"
+  ],
+  "updated_at": "2026-11-27T10:16:15+00:00",
+  "git_sha": "a7e57c6",
+  "logic_sha256": "41e3124958adcca1e12f513ba78283e6952952051661d499dc572311f3a987cf",
+  "host": "R7-7700-DESKTOP-CachyOS",
+  "runner": "gui",
+  "system": {
+    "stage": "answer",
+    "responder": "cue_card",
+    "classifier": "gold",
+    "model": "nvidia/Qwen3.6-35B-A3B-NVFP4",
+    "temperature": null,
+    "qwen_thinking_disabled": true,
+    "avoid_repetition": true
+  },
+  "metrics": {
+    "total_cases": 14,
+    "failed": 0,
+    "cue_card_count": 13,
+    "cue_card_structure_rate": 0.9230769230769231,
+    "cue_card_glanceable_rate": 0.8461538461538461,
+    "caution_required_count": 13,
+    "caution_coverage_rate": 0.8461538461538461,
+    "citation_clean_rate": 1.0,
+    "ungrounded_number_rate": 0.07692307692307693,
+    "avg_spoken_overlap_ratio": 0.075,
+    "warning_case_count": 5,
+    "first_sentence_p50_ms": 3334.0,
+    "first_sentence_p95_ms": 3902.0,
+    "latency_p50_ms": 7861.0,
+    "latency_p95_ms": 11707.0,
+    "intent_exact_match": null,
+    "recall_at_3": 1.0
+  }
+}
