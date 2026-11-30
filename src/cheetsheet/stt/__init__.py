@@ -9,7 +9,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from ..stt_engine import AUTO_PAUSE_FRAMES, Event, SAMPLE_RATE
 
-DEFAULT_SEGMENTER = 'fixed_cap_v1'
+DEFAULT_SEGMENTER = 'soft_pause_6s_cap18_relax_v1'
 DEFAULT_ASR_BACKEND = 'kotoba'
 
 

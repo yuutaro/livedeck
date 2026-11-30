@@ -123,8 +123,8 @@ class OverlapCapSegmenter(Segmenter):
 register_segmenter(
     SegmenterSpec(
         id='fixed_cap_v1',
-        label='固定上限 v1 (現行ベースライン)',
-        description='無音しきい値（面接官 900ms / 応募者 550ms）と固定秒数キャップで切断する現行セグメンタ。',
+        label='固定上限 v1 (旧ベースライン)',
+        description='無音しきい値（面接官 900ms / 応募者 550ms）と固定秒数キャップで切断する旧セグメンタ。',
     ),
     lambda decode, emit, cfg: Segmenter(
         decode,
@@ -192,8 +192,8 @@ register_segmenter(
 register_segmenter(
     SegmenterSpec(
         id='soft_pause_6s_cap18_relax_v1',
-        label='息継ぎソフト分割 v1 (長尺時のみ短い間を許容)',
-        description='6秒・18秒上限版を基に、バッファ16秒以降だけ192msの短い無音を区切り候補にする。',
+        label='息継ぎソフト分割 v1 (長尺時のみ短い間を許容・既定)',
+        description='6秒・18秒上限版を基に、バッファ16秒以降だけ192msの短い無音を区切り候補にする既定セグメンタ。',
     ),
     lambda decode, emit, cfg: _build_soft_pause(
         decode, emit, replace(cfg, soft_cap_frames=6 * SAMPLE_RATE), minimum_cap_sec=18,
