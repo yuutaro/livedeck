@@ -657,3 +657,23 @@ def test_normalize_kanji_numerals_and_term_aliases(tmp_path):
     assert s.numeric_total == 2 and s.numeric_hits == 2 and s.numeric_recall == 1.0
     assert s.term_recall == 1.0
     assert report.turns[0].missed_terms == []
+
+
+def test_filter_prompt_echo_drops_glossary_leaks_but_preserves_real_speech():
+    from cheetsheet.stt_worker import _filter_prompt_echo
+
+    prompt = (
+        '新浜飲料、新浜飲料株式会社、峰川ビバレッジ、水野遥、新浜国立大学、'
+        '澄み茶、浜むぎ茶、健茶プラス、PB、NB、POP、POS'
+    )
+    # 1. Exact prompt echo
+    assert _filter_prompt_echo(prompt, prompt) == ''
+    # 2. Partial contiguous copy of prompt (>= 12 chars)
+    assert _filter_prompt_echo('新浜飲料、新浜飲料株式会社、峰川ビバレッジ、水野遥', prompt) == ''
+    # 3. Shuffled/reordered glossary enumeration (>= 4 terms, mostly glossary + separators)
+    assert _filter_prompt_echo('澄み茶、健茶プラス、PB、POP、新浜飲料。', prompt) == ''
+    # 4. Real interview speech mentioning multiple glossary terms MUST be preserved
+    real = '新浜国立大学の水野遥と申します。新浜飲料の澄み茶とPB商品のPOP提案に関心があります。'
+    assert _filter_prompt_echo(real, prompt) == real
+    # 5. Short normal utterance mentioning a single glossary term MUST be preserved
+    assert _filter_prompt_echo('新浜飲料です。', prompt) == '新浜飲料です。'

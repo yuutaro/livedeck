@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import traceback
 from typing import TextIO
@@ -56,6 +57,38 @@ def _pcm_to_wav_bytes(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
 
 
 _KOTOBA_MAX_PROMPT_TOKENS = 48
+_ECHO_STRIP_RE = re.compile(r'[\s、,。．.・/]+')
+
+
+def _filter_prompt_echo(text: str, prompt_text: str) -> str:
+    """Drop ASR hallucination where the model echoes the glossary/context prompt verbatim on short/silent audio."""
+    cleaned = text.strip()
+    prompt = prompt_text.strip()
+    if not cleaned or not prompt:
+        return cleaned
+    norm_text = _ECHO_STRIP_RE.sub('', cleaned).casefold()
+    norm_prompt = _ECHO_STRIP_RE.sub('', prompt).casefold()
+    if not norm_text or not norm_prompt:
+        return cleaned
+    # 1. Exact match or substantial contiguous copy of the prompt
+    if norm_text == norm_prompt:
+        return ""
+    if len(norm_text) >= 12 and norm_text in norm_prompt:
+        return ""
+    if len(norm_prompt) >= 16 and norm_prompt in norm_text:
+        return ""
+    # 2. Comma/touten-separated glossary enumeration (>= 4 glossary terms making up >= 80% of output)
+    terms = [t.strip() for t in re.split(r'[、,\n]+', prompt) if len(t.strip()) >= 2]
+    if len(terms) >= 4:
+        hit_terms = [t for t in dict.fromkeys(terms) if t.casefold() in cleaned.casefold()]
+        if len(hit_terms) >= 4:
+            remainder = cleaned.casefold()
+            for t in sorted(hit_terms, key=len, reverse=True):
+                remainder = remainder.replace(t.casefold(), '')
+            remainder = _ECHO_STRIP_RE.sub('', remainder)
+            if len(remainder) / max(1, len(norm_text)) < 0.20:
+                return ""
+    return cleaned
 
 
 def _trim_kotoba_prompt(processor, prompt_text: str, *, max_tokens: int = _KOTOBA_MAX_PROMPT_TOKENS):
@@ -113,8 +146,9 @@ def load_kotoba(model_path: Path, *, device: str = "auto", initial_prompt: str =
 
     def decode(pcm: bytes) -> str:
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-        return asr({"raw": samples, "sampling_rate": SAMPLE_RATE},
-                   generate_kwargs=generate_kwargs)["text"]
+        raw = asr({"raw": samples, "sampling_rate": SAMPLE_RATE},
+                  generate_kwargs=generate_kwargs)["text"]
+        return _filter_prompt_echo(raw, prompt_text)
 
     return decode
 
@@ -211,7 +245,8 @@ def load_qwen3_asr(
             context=context_text,
             language=qwen_lang,
         )
-        return (results[0].text if results else "").strip()
+        raw = (results[0].text if results else "").strip()
+        return _filter_prompt_echo(raw, context_text)
 
     return decode
 
