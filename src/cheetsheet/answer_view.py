@@ -77,11 +77,11 @@ def _render_fixed_script_html(text: str, label: str, accent: str) -> str:
 
 def _render_caution_box(caution: str, title: str = '注意') -> str:
     return (
-        '<table width="100%" cellspacing="0" cellpadding="8" '
-        'style="background:#2d2616;border:1px solid #8a6d1d;margin-top:8px;">'
-        '<tr><td>'
-        f'<span style="color:#fcb700;font-weight:bold;font-size:12px;">{escape(title)}&nbsp;&nbsp;</span>'
-        f'<span style="color:#ffe299;font-size:14px;">{escape(caution)}</span>'
+        '<table width="100%" cellspacing="0" cellpadding="7" '
+        'style="background:#1a2028;border:1px solid #262e3b;border-left:3px solid #8a7340;margin-top:10px;">'
+        '<tr><td style="line-height:1.45;">'
+        f'<span style="color:#c9a85c;font-weight:bold;font-size:11px;letter-spacing:0.3px;">{escape(title)}&nbsp;&nbsp;</span>'
+        f'<span style="color:#c4cbd6;font-size:13px;">{escape(caution)}</span>'
         '</td></tr></table>'
     )
 
@@ -92,30 +92,31 @@ def _render_cue_card_html(payload: dict, accent: str = _DEFAULT_ACCENT) -> str:
     hook = payload.get('hook', '')
     if hook:
         blocks.append(
-            '<table width="100%" cellspacing="0" cellpadding="10" '
-            f'style="background:#222a36;border-left:4px solid {col};margin-bottom:10px;">'
+            '<table width="100%" cellspacing="0" cellpadding="13" '
+            f'style="background:#212936;border:1px solid #2c3647;border-left:4px solid {col};margin-bottom:12px;">'
             '<tr><td>'
-            f'<div style="font-size:11px;color:{col};font-weight:bold;">一言目（話し出し）</div>'
-            f'<div style="font-size:20px;font-weight:bold;color:#ffffff;margin-top:4px;">{escape(hook)}</div>'
+            f'<div style="font-size:11px;color:{col};font-weight:bold;letter-spacing:0.4px;">一言目（話し出し）</div>'
+            f'<div style="font-size:21px;font-weight:bold;line-height:1.45;color:#ffffff;margin-top:6px;">{escape(hook)}</div>'
             '</td></tr></table>'
         )
     steps = payload.get('steps') or []
     if steps:
         rows = []
         for idx, step in enumerate(steps, 1):
+            border_bottom = 'border-bottom:1px solid #242d3a;' if idx < len(steps) else ''
             rows.append(
                 '<tr>'
-                '<td width="30" valign="top" style="padding:6px 4px 6px 8px;">'
-                f'<span style="background:#252d39;color:{col};border:1px solid {col};'
+                f'<td width="30" valign="top" style="padding:9px 4px 9px 10px;{border_bottom}">'
+                f'<span style="background:#232c39;color:{col};border:1px solid #344154;'
                 f'font-weight:bold;font-size:12px;">&nbsp;{idx}&nbsp;</span>'
                 '</td>'
-                f'<td valign="top" style="padding:6px 10px 6px 4px;font-size:16px;color:#f1f3f6;">{escape(step)}</td>'
+                f'<td valign="top" style="padding:8px 12px 9px 6px;font-size:16px;line-height:1.5;color:#edf1f7;{border_bottom}">{escape(step)}</td>'
                 '</tr>'
             )
         blocks.append(
-            '<div style="font-size:11px;color:#aab3bf;font-weight:bold;margin-top:4px;margin-bottom:4px;">話す順</div>'
+            '<div style="font-size:11px;color:#8b97a8;font-weight:bold;margin-top:2px;margin-bottom:5px;letter-spacing:0.3px;">話す順</div>'
             '<table width="100%" cellspacing="0" cellpadding="0" '
-            'style="background:#19202a;border:1px solid #323e50;margin-bottom:8px;">'
+            'style="background:#1a2029;border:1px solid #293241;border-collapse:collapse;margin-bottom:6px;">'
             + ''.join(rows)
             + '</table>'
         )
@@ -255,11 +256,11 @@ def _render_choice_cards_html(payload: dict, accent: str = '#c2db89') -> str:
                 if aim else ''
             )
             blocks.append(
-                '<table width="100%" cellspacing="0" cellpadding="10" '
-                f'style="background:#1a222d;border:1px solid #323e50;border-left:4px solid {col};margin-bottom:8px;">'
+                '<table width="100%" cellspacing="0" cellpadding="11" '
+                f'style="background:#1c232e;border:1px solid #293241;border-left:4px solid {col};margin-bottom:9px;">'
                 '<tr><td>'
-                f'<div style="font-size:11px;color:{col};font-weight:bold;margin-bottom:4px;">候補 {idx}</div>'
-                f'<div style="font-size:16px;font-weight:bold;color:#ffffff;line-height:1.45;">{question}</div>'
+                f'<div style="font-size:11px;color:{col};font-weight:bold;margin-bottom:5px;letter-spacing:0.3px;">候補 {idx}</div>'
+                f'<div style="font-size:16px;font-weight:bold;color:#ffffff;line-height:1.5;">{question}</div>'
                 f'{aim_html}'
                 '</td></tr></table>'
             )

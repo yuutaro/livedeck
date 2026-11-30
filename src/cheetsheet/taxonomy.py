@@ -273,7 +273,10 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
         ),
         color='#71ddc1',
         response_mode='cue_card',
-        instruction='本人の実話から使える事例と、話す順序・具体点を短く。深掘りでは直前の本人発言を優先。',
+        instruction=(
+            '聞かれた観点（状況・工夫・相談・数値根拠・失敗など）に直接答える口語の第一声から入り、'
+            '本人の実話に基づく具体点だけを時系列で2〜3点示す。深掘りでは直前の本人発言と重複させない。'
+        ),
         searchable=_EXPERIENCE_KINDS,
     ),
     IntentTagSpec(
@@ -285,7 +288,10 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
         ),
         color='#ffc477',
         response_mode='cue_card',
-        instruction='企業の具体点・本人の関心・接点を分ける。根拠のない企業情報や本人の動機を作らない。',
+        instruction=(
+            '聞かれた軸（業界・自社・職種実務・他社比較）に直接答える口語の結論を第一声にし、'
+            '本人の原体験と企業・職種の具体点を2〜3点でつなぐ。根拠のない企業情報や動機は作らない。'
+        ),
         fixed=('company', 'job', 'motivation'),
         searchable=('company', 'job', 'motivation'),
     ),
@@ -342,9 +348,11 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
         ),
         color='#f5df83',
         response_mode='cue_card',
-        instruction='確認できる条件だけ答える。資料にない条件は、本人の実際の予定を答えるよう促す。',
-        fixed=('constraints',),
-        searchable=('job',),
+        instruction=(
+            'Yes/Noや事実確認には「はい、〜です」など質問への直接の即答を第一声にし、'
+            'この質問に関係する条件・事実だけを1〜2点簡潔に示す。資料にない条件は本人の予定を答えるよう促す。'
+        ),
+        searchable=('constraints', 'job'),
     ),
     IntentTagSpec(
         id='no_action',

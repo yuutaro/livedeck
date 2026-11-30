@@ -196,13 +196,21 @@ async def analyze_and_generate(
         tags.has(intent_id) and tags.get(intent_id).include_full_history
         for intent_id in analysis.intents
     )
-    cutoff = working.cutoff_for_active_topic(include_full_history=use_full_history) or cutoff_fallback
+    if use_full_history and working.closed_topic_summaries():
+        # Compress prior closed topics into compact summaries and keep full dialogue only for the active topic.
+        cutoff = working.cutoff_for_active_topic(include_full_history=False) or cutoff_fallback
+        spoken_points = tuple(dict.fromkeys((
+            *working.closed_topic_summaries(),
+            *(working.active_spoken_points() if avoid_repetition else ()),
+        )))
+    else:
+        cutoff = working.cutoff_for_active_topic(include_full_history=use_full_history) or cutoff_fallback
+        spoken_points = working.active_spoken_points() if avoid_repetition else ()
     if cutoff is None:
         return analysis, None, '新しい質問が聞き取れませんでした。音声入力を確認してください。'
     if on_question is not None:
         on_question(cutoff.question)
 
-    spoken_points = working.active_spoken_points() if avoid_repetition else ()
     plan = planner.plan_from_analysis(cutoff, analysis, settings, search, spoken_points=spoken_points)
     static_model = _StaticPlanner(plan, getattr(planner, 'responder', None))
     timing, error = await generate_answer(

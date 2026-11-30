@@ -232,11 +232,20 @@ class DocumentIndex:
                          if source.kind in fixed and source.mode != 'searchable' and self._in_scope(source, target_id))
         if not searchable:
             return selected, ()
-        return selected, self.search(cutoff, 3, kinds=searchable, target_id=target_id,
-                                      use_history='knowledge' not in searchable, searchable_only=True)
+        exclude_ids = {s.document_id or s.id for s in selected}
+        # Only restrict to `mode != 'fixed'` for kinds already injected via `fixed`;
+        # kinds listed solely in `searchable` (e.g. logistics -> constraints) can match fixed records by relevance.
+        searchable_only_kinds = set(fixed) & set(searchable)
+        ranked = self.search(
+            cutoff, 3, kinds=searchable, target_id=target_id,
+            use_history='knowledge' not in searchable,
+            searchable_only=bool(searchable_only_kinds) and set(searchable) <= searchable_only_kinds,
+            exclude_ids=exclude_ids,
+        )
+        return selected, ranked
 
     def search(self, cutoff: Cutoff, limit: int = 4, *, kinds=None, target_id='',
-               use_history=True, searchable_only=False) -> tuple[Source, ...]:
+               use_history=True, searchable_only=False, exclude_ids: set[str] | None = None) -> tuple[Source, ...]:
         if limit <= 0:
             return ()
         weights = _query_weights(cutoff.question, cutoff.history, use_history=use_history)
@@ -244,8 +253,10 @@ class DocumentIndex:
             return ()
         scored = []
         for source, terms, title_terms in self._entries:
+            key = source.document_id or source.id
             if (not self._in_scope(source, target_id) or (kinds is not None and source.kind not in kinds)
-                    or (searchable_only and source.mode == 'fixed')):
+                    or (searchable_only and source.mode == 'fixed')
+                    or (exclude_ids and key in exclude_ids)):
                 continue
             score = sum(
                 weights[term] * terms[term] * self._idf[term] * (1.25 if term in title_terms else 1.0)

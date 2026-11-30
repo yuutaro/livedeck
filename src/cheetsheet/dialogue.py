@@ -492,6 +492,21 @@ class DialogueState:
         topic = self.active_topic
         return topic.spoken_points if topic is not None else ()
 
+    def closed_topic_summaries(self, *, max_topics: int = 8) -> tuple[str, ...]:
+        """Return compact summaries of closed topics (label + key spoken points) for reverse-question context."""
+        summaries: list[str] = []
+        for topic in self._topics:
+            if topic.status != TopicStatus.CLOSED:
+                continue
+            if topic.intents and all(i in ('opening', 'closing', 'no_action') for i in topic.intents):
+                continue
+            if topic.spoken_points:
+                pts = ' / '.join(topic.spoken_points[:2])
+                summaries.append(f'{topic.label}: {pts}')
+            elif topic.label:
+                summaries.append(topic.label)
+        return tuple(summaries[-max_topics:])
+
     def _has_substantive_user_utterance(self, topic: TopicSegment) -> bool:
         return any(
             uid in self._units_by_id

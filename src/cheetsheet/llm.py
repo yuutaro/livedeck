@@ -84,13 +84,24 @@ def _format_evidence(source) -> dict:
 
 
 def _payload(request: AnswerRequest) -> str:
-    body = {
-        "面接設定": request.settings.situation,
-        "回答方針": request.settings.answer_policy,
-        "実会話": [{"話者": turn.speaker, "発言": turn.text} for turn in request.cutoff.history],
-        "最新の質問": request.cutoff.question,
-        "参照資料": [_format_evidence(source) for source in request.evidence],
-    }
+    history = request.cutoff.history
+    # On a fresh topic SHIFT with no applicant reply yet, omit redundant single-turn interviewer history
+    # that merely repeats `最新の質問` so the LLM focuses cleanly on the question and evidence.
+    has_user_turn = any(getattr(turn, 'speaker', None) == 'u' or str(getattr(turn, 'speaker', '')) == 'u' for turn in history)
+    slim_history = (
+        [{"話者": turn.speaker, "発言": turn.text} for turn in history]
+        if (has_user_turn or len(history) > 1)
+        else []
+    )
+    body: dict = {}
+    if request.settings.situation.strip():
+        body["面接設定"] = request.settings.situation
+    if request.settings.answer_policy.strip():
+        body["回答方針"] = request.settings.answer_policy
+    if slim_history:
+        body["実会話"] = slim_history
+    body["最新の質問"] = request.cutoff.question
+    body["参照資料"] = [_format_evidence(source) for source in request.evidence]
     if request.spoken_points:
         body["この話題で応募者が既に話した要点"] = list(request.spoken_points)
     return json.dumps(body, ensure_ascii=False)

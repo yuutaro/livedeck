@@ -71,12 +71,14 @@ def test_niihama_workspace_hybrid_routing_and_full_catalog():
     assert sum(len(s.text) for s in fixed) < 1200
     assert any('競合他社' in s.title for s in ranked)
 
-    # Logistics route now searches job records (e.g., 社宅制度) in addition to fixed constraints
+    # Logistics route searches constraints & job records by relevance (avoiding unrelated constraint noise)
     log_spec = DEFAULT_TAG_REGISTRY.get('logistics')
-    log_cutoff = Cutoff(2, (), '地方配属になった場合の社宅制度はご存じですか？')
+    log_cutoff = Cutoff(2, (), '地方配属になった場合の社宅制度や転勤についてはどう考えていますか？')
     log_fixed, log_ranked = index.route_sources(log_cutoff, log_spec.fixed, log_spec.searchable, config.target_id)
-    assert len(log_fixed) == 3
+    assert len(log_fixed) == 0
     assert any('社宅制度' in s.title for s in log_ranked)
+    assert any('転勤' in s.title or '地方' in s.title for s in log_ranked)
+    assert not any('他社選考' in s.title for s in log_ranked)
 
     # STT eval glossary loader prioritizes records/index.json glossary
     stt_terms = load_workspace_glossary(ws.root)
