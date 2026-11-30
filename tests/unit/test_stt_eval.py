@@ -194,7 +194,7 @@ def test_pluggable_stt_segmenters_and_asr_registries():
     seg_ids = {spec.id for spec in list_segmenters()}
     assert {'fixed_cap_v1', 'soft_pause_v1', 'overlap_cap_v1'} <= seg_ids
     asr_ids = {spec.id for spec in list_asr_backends()}
-    assert {'kotoba', 'faster_whisper', 'openai_api'} <= asr_ids
+    assert {'kotoba', 'faster_whisper', 'qwen3_asr', 'openai_api'} <= asr_ids
 
     # Verify soft_pause_v1 splits on resumed speech after a breath pause past soft_cap_frames
     # AND still preserves final pause=True at the end of the utterance.
@@ -579,3 +579,26 @@ def test_save_stt_leaderboard_chart_renders_png(tmp_path):
     out_png = save_stt_leaderboard_chart(records, tmp_path / 'chart.png')
     assert out_png.is_file()
     assert out_png.stat().st_size > 5_000
+
+
+def test_qwen3_asr_helpers_and_model_resolution(tmp_path):
+    from cheetsheet.stt import ASRConfig
+    from cheetsheet.stt.backends import _resolve_qwen3_model_id
+    from cheetsheet.stt_worker import _resolve_qwen3_language
+
+    assert _resolve_qwen3_language('ja') == 'Japanese'
+    assert _resolve_qwen3_language('en') == 'English'
+    assert _resolve_qwen3_language('Japanese') == 'Japanese'
+    assert _resolve_qwen3_language('auto') is None
+    assert _resolve_qwen3_language('') is None
+
+    local_dir = tmp_path / 'Qwen3-ASR-0.6B'
+    local_dir.mkdir()
+    assert _resolve_qwen3_model_id(ASRConfig(model=str(local_dir))) == str(local_dir.resolve())
+    assert _resolve_qwen3_model_id(ASRConfig(model_dir=local_dir)) == str(local_dir.resolve())
+
+    kotoba_dir = tmp_path / 'kotoba-whisper-v2.0'
+    kotoba_dir.mkdir()
+    resolved = _resolve_qwen3_model_id(ASRConfig(model_dir=kotoba_dir))
+    assert 'kotoba' not in resolved.lower()
+    assert 'qwen3-asr' in resolved.lower()

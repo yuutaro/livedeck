@@ -34,6 +34,42 @@ def _build_faster_whisper(cfg: ASRConfig):
     )
 
 
+def _resolve_qwen3_model_id(cfg: ASRConfig) -> str:
+    models_root = Path(__file__).resolve().parents[3] / 'models'
+    raw = cfg.model.strip()
+    if raw:
+        candidate = Path(raw)
+        if candidate.is_dir():
+            return str(candidate.resolve())
+        local_by_name = models_root / raw
+        if local_by_name.is_dir():
+            return str(local_by_name.resolve())
+        tail = raw.rsplit('/', 1)[-1]
+        if tail.lower() in {'0.6b', '1.7b'}:
+            tail = f'Qwen3-ASR-{tail.upper()}'
+            raw = f'Qwen/{tail}'
+        local_by_tail = models_root / tail
+        if local_by_tail.is_dir():
+            return str(local_by_tail.resolve())
+        return raw
+    if cfg.model_dir is not None and cfg.model_dir.is_dir() and 'qwen' in cfg.model_dir.name.lower():
+        return str(cfg.model_dir.resolve())
+    local_default = models_root / 'Qwen3-ASR-1.7B'
+    return str(local_default.resolve()) if local_default.is_dir() else 'Qwen/Qwen3-ASR-1.7B'
+
+
+def _build_qwen3_asr(cfg: ASRConfig):
+    from ..stt_worker import load_qwen3_asr
+
+    model_id = _resolve_qwen3_model_id(cfg)
+    return load_qwen3_asr(
+        model_id,
+        device=cfg.device,
+        language=cfg.language,
+        initial_prompt=cfg.initial_prompt,
+    )
+
+
 def _build_openai_api(cfg: ASRConfig):
     from ..stt_worker import load_openai_api
 
@@ -71,6 +107,17 @@ register_asr_backend(
         supports_cpu=True,
     ),
     _build_faster_whisper,
+)
+
+register_asr_backend(
+    ASRSpec(
+        id='qwen3_asr',
+        label='Qwen3-ASR (Transformers 0.6B / 1.7B)',
+        description='ローカル Qwen3-ASR（既定: Qwen3-ASR-1.7B）。48トークン上限なしで固有名詞 context を注入可能。',
+        requires_network=False,
+        supports_cpu=True,
+    ),
+    _build_qwen3_asr,
 )
 
 register_asr_backend(

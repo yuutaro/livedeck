@@ -156,6 +156,66 @@ def load_faster_whisper(
     return decode
 
 
+_QWEN3_LANG_MAP = {
+    "ja": "Japanese",
+    "jp": "Japanese",
+    "japanese": "Japanese",
+    "en": "English",
+    "english": "English",
+    "zh": "Chinese",
+    "chinese": "Chinese",
+}
+
+
+def _resolve_qwen3_language(language: str) -> str | None:
+    cleaned = language.strip()
+    if not cleaned or cleaned.lower() == "auto":
+        return None
+    return _QWEN3_LANG_MAP.get(cleaned.lower(), cleaned)
+
+
+def load_qwen3_asr(
+    model_name_or_path: str,
+    *,
+    device: str = "auto",
+    language: str = "ja",
+    initial_prompt: str = "",
+    max_new_tokens: int = 256,
+) -> Callable[[bytes], str]:
+    import numpy as np
+    import torch
+    from qwen_asr import Qwen3ASRModel
+
+    has_cuda = torch.cuda.is_available()
+    if device == "cuda" and not has_cuda:
+        raise RuntimeError("CUDA is not available in the STT environment")
+    use_cuda = (device == "cuda") or (device == "auto" and has_cuda)
+    target_device = "cuda:0" if use_cuda else "cpu"
+    dtype = torch.bfloat16 if use_cuda else torch.float32
+
+    model = Qwen3ASRModel.from_pretrained(
+        model_name_or_path,
+        dtype=dtype,
+        device_map=target_device,
+        attn_implementation="sdpa" if use_cuda else "eager",
+        max_inference_batch_size=1,
+        max_new_tokens=max_new_tokens,
+    )
+    context_text = initial_prompt.strip()
+    qwen_lang = _resolve_qwen3_language(language)
+
+    def decode(pcm: bytes) -> str:
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+        results = model.transcribe(
+            audio=(samples, SAMPLE_RATE),
+            context=context_text,
+            language=qwen_lang,
+        )
+        return (results[0].text if results else "").strip()
+
+    return decode
+
+
 def load_openai_api(
     base_url: str,
     model: str,
