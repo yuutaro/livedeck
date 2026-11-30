@@ -231,14 +231,19 @@ class TurnPipelineScheduler(QObject):
             self._emit_lane_state(speaker, False, ())
         worker.deleteLater()
 
+    def cancel_bg_refiner(self, speaker: Speaker, *, wait: bool = False) -> None:
+        """Cancel any in-flight background refiner workers for the given speaker lane."""
+        self._bg_rev[speaker] += 1
+        for worker in list(self._bg_workers[speaker]):
+            worker.cancel()
+            if wait:
+                worker.wait()
+        if wait:
+            self._bg_workers[speaker].clear()
+        if self._active_unit_ids[speaker]:
+            self._active_unit_ids[speaker] = ()
+            self._emit_lane_state(speaker, False, ())
+
     def cancel_all(self, *, wait: bool = False) -> None:
         for speaker in (Speaker.USER, Speaker.INTERVIEWER):
-            for worker in list(self._bg_workers[speaker]):
-                worker.cancel()
-                if wait:
-                    worker.wait()
-            if wait:
-                self._bg_workers[speaker].clear()
-            if self._active_unit_ids[speaker]:
-                self._active_unit_ids[speaker] = ()
-                self._emit_lane_state(speaker, False, ())
+            self.cancel_bg_refiner(speaker, wait=wait)

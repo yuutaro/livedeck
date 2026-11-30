@@ -606,6 +606,9 @@ class Session(QObject):
                 self.dialogue.pending_interviewer_ids
                 or self.dialogue.resolve_unconsumed_interviewer_ids(pending.pending_unit_ids)
             )
+            if not effective_pending_ids and not pending.force:
+                self._emit_pipeline(scheduler='idle')
+                return
             if not effective_pending_ids and cutoff is None:
                 self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
                 return
@@ -619,6 +622,9 @@ class Session(QObject):
                 if (self._refiner is not None and self._refiner.spec.requires_llm and has_unrefined_pending)
                 else None
             )
+            if inline_refiner is not None and effective_pending_ids:
+                # Cancel any in-flight background interviewer refiner so the same unit is never refined twice.
+                self.scheduler.cancel_bg_refiner(Speaker.INTERVIEWER)
             generation = DialogueAnswerGeneration(
                 self.interview,
                 self.dialogue,

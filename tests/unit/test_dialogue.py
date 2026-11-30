@@ -475,3 +475,52 @@ def test_restore_pending_ids_recovers_interviewer_turn_cleared_by_fast_applicant
     assert topic.utterance_ids == ('t1', 't2')
     # Once consumed, restore_pending_ids must not resurrect t1
     assert state.resolve_unconsumed_interviewer_ids(snapshot) == ()
+
+
+def test_apply_refinement_prevents_duplicate_unit_ids_on_repeated_split():
+    from cheetsheet.dialogue import RefinementResult, SpeechUnit
+
+    state = DialogueState()
+    state.record('t0010', _u(1, Speaker.INTERVIEWER, 'ありがとうございます。今日は30分ほどお聞きします。'))
+    split_result = RefinementResult(
+        replace_unit_ids=('t0010',),
+        new_units=(
+            SpeechUnit('t0010', Speaker.INTERVIEWER, 1, 2, 'ありがとうございます。', ('t0010',), False, True),
+            SpeechUnit('t0010#2', Speaker.INTERVIEWER, 2, 3, '今日は30分ほどお聞きします。', ('t0010',), False, True),
+        ),
+        refiner_id='llm_refiner_v1',
+        changed=True,
+    )
+    # Apply the same split twice (simulating concurrent bg + inline refiner race)
+    state.apply_refinement(split_result)
+    state.apply_refinement(split_result)
+    unit_ids = [u.unit_id for u in state.units]
+    assert unit_ids == ['t0010', 't0010#2']
+    assert len(unit_ids) == len(set(unit_ids))
+
+
+def test_apply_refinement_does_not_requeue_unchanged_consumed_unit():
+    from cheetsheet.dialogue import RefinementResult, SpeechUnit
+
+    state = DialogueState()
+    state.record('t0021', _u(1, Speaker.INTERVIEWER, '学園祭の受付班について教えてください。'))
+    state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='学園祭エピソード',
+        resolved_question='学園祭の受付班について教えてください。',
+        parts=(AnalyzedPart('experience'),),
+        utterance_ids=('t0021',),
+    ))
+    assert state.pending_interviewer_ids == ()
+
+    # Same text re-refinement must not re-queue t0021
+    state.apply_refinement(RefinementResult(
+        replace_unit_ids=('t0021',),
+        new_units=(
+            SpeechUnit('t0021', Speaker.INTERVIEWER, 1, 2, '学園祭の受付班について教えてください。', ('t0021',), False, True),
+        ),
+        refiner_id='llm_refiner_v1',
+        changed=True,
+    ))
+    assert state.pending_interviewer_ids == ()
+    assert state.resolve_unconsumed_interviewer_ids(('t0021',)) == ()

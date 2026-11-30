@@ -174,6 +174,7 @@ class DialogueState:
         self._topics: list[TopicSegment] = []
         self._pending_interviewer_ids: list[str] = []
         self._consumed_interviewer_ids: set[str] = set()
+        self._consumed_unit_texts: dict[str, str] = {}
 
     def clone(self) -> DialogueState:
         """Return an independent shallow copy safe to inspect/advance on a worker thread."""
@@ -185,6 +186,7 @@ class DialogueState:
         copied._topics = list(self._topics)
         copied._pending_interviewer_ids = list(self._pending_interviewer_ids)
         copied._consumed_interviewer_ids = set(self._consumed_interviewer_ids)
+        copied._consumed_unit_texts = dict(self._consumed_unit_texts)
         return copied
 
     @classmethod
@@ -366,17 +368,27 @@ class DialogueState:
             return ()
 
         first_idx = min(matched_positions)
-        new_units = tuple(result.new_units)
+        # Deduplicate new_units by unit_id (last wins) to guarantee unique Layer 2 unit IDs.
+        deduped_new: list[SpeechUnit] = []
+        seen_new_ids: set[str] = set()
+        for u in result.new_units:
+            if u.unit_id in seen_new_ids:
+                deduped_new = [x for x in deduped_new if x.unit_id != u.unit_id]
+            seen_new_ids.add(u.unit_id)
+            deduped_new.append(u)
+        new_units = tuple(deduped_new)
         new_unit_ids = tuple(u.unit_id for u in new_units)
+        new_unit_id_set = set(new_unit_ids)
 
-        # 1. Replace in Layer 2 `_units` and `_units_by_id`.
+        # 1. Replace in Layer 2 `_units` and `_units_by_id` (also drop any pre-existing unit
+        #    whose unit_id collides with `new_units` so concurrent split/refine results never duplicate IDs).
         updated_units: list[SpeechUnit] = []
         inserted = False
         for i, u in enumerate(self._units):
             if i == first_idx and not inserted:
                 updated_units.extend(new_units)
                 inserted = True
-            if u.unit_id in replace_set:
+            if u.unit_id in replace_set or u.unit_id in new_unit_id_set:
                 self._units_by_id.pop(u.unit_id, None)
                 continue
             updated_units.append(u)
@@ -386,11 +398,14 @@ class DialogueState:
         for u in new_units:
             self._units_by_id[u.unit_id] = u
 
-        # 2. Replace in `_pending_interviewer_ids`.
+        # 2. Replace in `_pending_interviewer_ids`, avoiding re-queuing an already-consumed unit
+        #    whose text did not actually change.
         if any(uid in replace_set for uid in self._pending_interviewer_ids):
             pending_new = [
                 u.unit_id for u in new_units
-                if u.speaker == Speaker.INTERVIEWER and not u.backchannel
+                if u.speaker == Speaker.INTERVIEWER
+                and not u.backchannel
+                and self._consumed_unit_texts.get(u.unit_id) != u.text
             ]
             new_pending: list[str] = []
             pending_inserted = False
@@ -405,9 +420,12 @@ class DialogueState:
 
         if any(uid in replace_set for uid in self._consumed_interviewer_ids):
             self._consumed_interviewer_ids.difference_update(replace_set)
-            self._consumed_interviewer_ids.update(
-                u.unit_id for u in new_units if u.speaker == Speaker.INTERVIEWER and not u.backchannel
-            )
+            for uid in replace_set:
+                self._consumed_unit_texts.pop(uid, None)
+            for u in new_units:
+                if u.speaker == Speaker.INTERVIEWER and not u.backchannel:
+                    self._consumed_interviewer_ids.add(u.unit_id)
+                    self._consumed_unit_texts[u.unit_id] = u.text
 
         # 3. Replace in Layer 3 `TopicSegment.unit_ids` and refresh applicant `spoken_points`.
         for idx, cur in enumerate(self._topics):
@@ -501,6 +519,10 @@ class DialogueState:
 
         consumed_ids = tuple(analysis.utterance_ids or self._pending_interviewer_ids)
         self._consumed_interviewer_ids.update(consumed_ids)
+        for uid in consumed_ids:
+            unit = self._units_by_id.get(uid)
+            if unit is not None:
+                self._consumed_unit_texts[uid] = unit.text
         self._pending_interviewer_ids.clear()
 
         active = self.active_topic
