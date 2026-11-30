@@ -258,14 +258,27 @@ def build_topic_rows(
 
     def resolve_meta(turn_num: int, frag: Fragment) -> TopicMeta:
         nonlocal fallback_topic_num, current_fallback_id, last_meta
+        # Unfinalized (interim) fragments are never in topic_map (and their dummy end_ns == start_ns
+        # can collide with an earlier finalized turn's end_ns on soft_pause splits), so always attach
+        # them directly to the immediately preceding topic.
+        if not frag.final:
+            if last_meta is not None:
+                return TopicMeta(
+                    topic_id=last_meta.topic_id,
+                    label=last_meta.label,
+                    intents=last_meta.intents,
+                    waiting=False,
+                )
+            setup = TopicMeta(topic_id='setup', label='挨拶・準備', intents=(), waiting=False)
+            last_meta = setup
+            return setup
         # Try matching by fragment.end_ns (replay uses 1-based end_ns == turn_num) or turn_num.
         meta = tmap.get(frag.end_ns) or tmap.get(turn_num)
         if meta is not None:
             last_meta = meta
             return meta
-        # Unfinalized (interim) fragments or utterances arriving while topic_map is active
-        # always stay inside the preceding topic rather than spawning a spurious new topic.
-        if not frag.final or tmap:
+        # Utterances arriving while topic_map is active stay inside the preceding topic.
+        if tmap:
             if last_meta is not None:
                 return TopicMeta(
                     topic_id=last_meta.topic_id,

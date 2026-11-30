@@ -42,17 +42,19 @@ def test_interim_interviewer_fragment_stays_in_previous_topic():
     frags = [
         Fragment(Speaker.INTERVIEWER, 0, 100, '自己紹介をお願いします。', final=True),
         Fragment(Speaker.USER, 100, 200, '水野遥と申します。', final=True),
-        # Unfinalized (interim) interviewer utterance whose end_ns is not yet in topic_map
-        Fragment(Speaker.INTERVIEWER, 200, 250, 'ありがとうございます、では次に', final=False),
+        Fragment(Speaker.INTERVIEWER, 200, 300, '学園祭の受付班について教えてください。', final=True),
+        # Unfinalized (interim) fragment whose dummy end_ns collides with an earlier topic's end_ns (200)
+        Fragment(Speaker.USER, 200, 200, 'はい、大学2年生の秋の', final=False),
     ]
     tmap = {
         100: TopicMeta('topic-001', '自己紹介', ('self_intro',)),
         200: TopicMeta('topic-001', '自己紹介', ('self_intro',)),
+        300: TopicMeta('topic-002', '学園祭エピソード', ('experience',)),
     }
     rows = build_topic_rows(frags, topic_map=tmap)
-    assert len(rows) == 3
-    assert rows[-1].topic.topic_id == 'topic-001'
-    assert rows[-1].topic.label == '自己紹介'
+    assert len(rows) == 4
+    assert rows[-1].topic.topic_id == 'topic-002'
+    assert rows[-1].topic.label == '学園祭エピソード'
     assert rows[-1].is_topic_start is False
     assert rows[-1].is_topic_end is True
 

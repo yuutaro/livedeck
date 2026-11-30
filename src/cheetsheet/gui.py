@@ -1291,7 +1291,7 @@ class MainWindow(QMainWindow):
         turns.extend(Fragment(speaker, start, start, text, False)
                      for speaker, text in self.session.interims.items() if text
                      for start in (self.session.interim_starts[speaker],))
-        view.history.set_turns(tuple(sorted(turns, key=lambda turn: turn.start_ns)))
+        view.history.set_turns(tuple(sorted(turns, key=lambda turn: (not turn.final, turn.start_ns))))
 
     def showEvent(self, event):
         super().showEvent(event)
