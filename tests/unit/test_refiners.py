@@ -26,7 +26,7 @@ from cheetsheet.transcript_topics import topic_map_from_dialogue_state
 
 def test_refiner_registry_lists_all_builtins():
     ids = [spec.id for spec in list_refiners()]
-    assert DEFAULT_REFINER == 'merge_bubbles_v1'
+    assert DEFAULT_REFINER == 'llm_refiner_v1'
     assert ids == ['passthrough', 'merge_bubbles_v1', 'llm_refiner_v1']
     assert build_refiner('passthrough').spec.requires_llm is False
     assert build_refiner('merge_bubbles_v1').spec.requires_llm is False

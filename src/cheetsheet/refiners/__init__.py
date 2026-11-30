@@ -13,7 +13,7 @@ from ..llm import LLMConfig
 if TYPE_CHECKING:
     from ..dialogue import DialogueState, RefinementResult
 
-DEFAULT_REFINER = 'merge_bubbles_v1'
+DEFAULT_REFINER = 'llm_refiner_v1'
 
 
 @dataclass(frozen=True, slots=True)

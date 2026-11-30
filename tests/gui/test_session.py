@@ -277,7 +277,7 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         transcript = view.history.toPlainText()
         assert '00:00' in transcript and '面接官' in transcript
         assert view.timeline_legend.isVisible()
-        assert transcript.count('プロジェクトAで担当した研究用UIは') == 1
+        until(lambda: view.history.toPlainText().count('プロジェクトAで担当した研究用UIは') == 1)
         cursor = view.history.document().find('プロジェクトA')
         assert cursor.charFormat().foreground().color().name() == '#b1bac7'
         assert cursor.charFormat().fontItalic()

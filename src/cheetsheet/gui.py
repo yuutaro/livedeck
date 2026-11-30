@@ -1388,7 +1388,10 @@ class MainWindow(QMainWindow):
                      if use_default else self.model_factory(llm_cfg))
             analyzer = (dialogue_analyzer(llm_cfg, analyzer_name=analyzer_name, tags=ws_tags)
                         if use_default else None)
-            refiner = build_refiner(refiner_name, llm_cfg) if use_default else build_refiner('passthrough')
+            try:
+                refiner = build_refiner(refiner_name, llm_cfg) if use_default else build_refiner('passthrough')
+            except ValueError:
+                refiner = build_refiner('merge_bubbles_v1')
             paths = (audio_dir / 'interviewer.wav', audio_dir / 'applicant.wav')
             snap = snapshot_path if snapshot_path is not None else (self.repo_root / 'eval/results/e2e-latest.json')
             self.session.start_replay_e2e(
@@ -1431,7 +1434,10 @@ class MainWindow(QMainWindow):
                                   tags=ws_tags)
                      if use_default else self.model_factory(config))
             analyzer = dialogue_analyzer(config, analyzer_name=analyzer_name, tags=ws_tags) if use_default else None
-            refiner = build_refiner(refiner_name, config) if use_default else build_refiner('passthrough')
+            try:
+                refiner = build_refiner(refiner_name, config) if use_default else build_refiner('passthrough')
+            except ValueError:
+                refiner = build_refiner('merge_bubbles_v1')
             self.session.start(monitor, mic, settings, search, model,
                                auto_answer=self.settings.auto.isChecked(),
                                avoid_repetition=self.settings.avoid_repetition.isChecked(),

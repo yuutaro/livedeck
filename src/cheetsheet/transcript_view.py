@@ -101,6 +101,7 @@ class TranscriptView(QTextEdit):
         self._caret_timer.timeout.connect(self._blink_caret)
         self._stream_animation = False
         self._reveal_counts: dict[tuple[str, int], int] = {}
+        self._prev_stream_texts: dict[tuple[str, int], str] = {}
         self._last_interim_texts: dict[str, str] = {}
         self._stream_timer = QTimer(self)
         self._stream_timer.timeout.connect(self._tick_stream)
@@ -286,6 +287,8 @@ class TranscriptView(QTextEdit):
         if not self._stream_animation:
             self._stream_timer.stop()
             self._reveal_counts.clear()
+            self._prev_stream_texts.clear()
+            self._last_interim_texts.clear()
             self._render()
 
     def _turn_stream_key(self, turn) -> tuple[str, int]:
@@ -295,13 +298,16 @@ class TranscriptView(QTextEdit):
         advanced = False
         still_pending = False
         for turn in self._turns:
-            if not turn.final:
+            stage = 'stt_interim' if not turn.final else getattr(turn, 'stage', 'refined')
+            if stage not in ('stt_interim', 'stt_final'):
                 continue
             key = self._turn_stream_key(turn)
             full_len = len(turn.text)
             cur = self._reveal_counts.get(key, full_len)
             if cur < full_len:
-                step = max(2, full_len // 14)
+                remaining = full_len - cur
+                # Smooth LLM-like streaming: 1-2 chars per 24ms tick for interim, slightly faster for large bursts.
+                step = 1 if (not turn.final and remaining <= 16) else max(2, remaining // 10)
                 self._reveal_counts[key] = min(full_len, cur + step)
                 advanced = True
                 if self._reveal_counts[key] < full_len:
@@ -316,43 +322,46 @@ class TranscriptView(QTextEdit):
             if self._stream_animation:
                 if not turns:
                     self._reveal_counts.clear()
+                    self._prev_stream_texts.clear()
+                    self._last_interim_texts.clear()
                     self._stream_timer.stop()
                 else:
                     active_keys = set()
                     need_timer = False
                     for turn in turns:
-                        if not turn.final:
-                            self._last_interim_texts[str(turn.speaker)] = turn.text
-                            continue
                         key = self._turn_stream_key(turn)
                         active_keys.add(key)
                         full_len = len(turn.text)
-                        stage = getattr(turn, 'stage', 'refined')
-                        # Refiner updates apply immediately; only raw STT finalization streams progressively.
-                        if stage != 'stt_final':
+                        stage = 'stt_interim' if not turn.final else getattr(turn, 'stage', 'refined')
+                        # Refiner updates apply immediately; STT interim & final chunks stream progressively.
+                        if stage not in ('stt_interim', 'stt_final'):
                             self._reveal_counts[key] = full_len
+                            self._prev_stream_texts[key] = turn.text
                             continue
+                        prev_txt = self._prev_stream_texts.get(key)
+                        if prev_txt is None and turn.final:
+                            prev_txt = self._last_interim_texts.pop(str(turn.speaker), '')
+                        if not turn.final:
+                            self._last_interim_texts[str(turn.speaker)] = turn.text
                         if key not in self._reveal_counts:
-                            # Preserve already-visible interim prefix so finalized text never rewinds.
-                            prev_interim = self._last_interim_texts.pop(str(turn.speaker), '')
-                            common = 0
-                            for a, b in zip(prev_interim, turn.text):
-                                if a != b:
-                                    break
-                                common += 1
-                            start_reveal = max(common, min(full_len, 4))
+                            # Keep already-shown length on interim->final transition even if earlier chars were revised.
+                            prev_len = len(prev_txt or '')
+                            start_reveal = prev_len if prev_len > 0 else min(full_len, 2)
                             self._reveal_counts[key] = min(full_len, start_reveal)
-                            if self._reveal_counts[key] < full_len:
-                                need_timer = True
-                        elif self._reveal_counts[key] < full_len:
+                        else:
+                            # Never rewind reveal count on earlier-token revisions: revisions apply immediately,
+                            # and only newly appended tail characters stream progressively.
+                            if self._reveal_counts[key] > full_len:
+                                self._reveal_counts[key] = full_len
+                        self._prev_stream_texts[key] = turn.text
+                        if self._reveal_counts[key] < full_len:
                             need_timer = True
-                        elif self._reveal_counts[key] > full_len:
-                            self._reveal_counts[key] = full_len
                     for stale in list(self._reveal_counts):
                         if stale not in active_keys:
                             self._reveal_counts.pop(stale, None)
+                            self._prev_stream_texts.pop(stale, None)
                     if need_timer and not self._stream_timer.isActive():
-                        self._stream_timer.start(28)
+                        self._stream_timer.start(24)
                     elif not need_timer and self._stream_timer.isActive():
                         self._stream_timer.stop()
             self._turns = turns
@@ -366,7 +375,10 @@ class TranscriptView(QTextEdit):
                 self._render()
 
     def _display_text(self, turn) -> str:
-        if not self._stream_animation or not turn.final:
+        if not self._stream_animation:
+            return turn.text
+        stage = 'stt_interim' if not turn.final else getattr(turn, 'stage', 'refined')
+        if stage not in ('stt_interim', 'stt_final'):
             return turn.text
         key = self._turn_stream_key(turn)
         limit = self._reveal_counts.get(key)
