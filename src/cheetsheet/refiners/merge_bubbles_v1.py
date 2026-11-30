@@ -20,11 +20,14 @@ MERGE_BUBBLES_REFINER_SPEC = RefinerSpec(
 _ASCII_WORD_END_RE = re.compile(r'[A-Za-z0-9]$')
 _ASCII_WORD_START_RE = re.compile(r'^[A-Za-z0-9]')
 _COMPLETE_PUNCT_RE = re.compile(r'[。！？!?]\s*$')
+_QUESTION_END_RE = re.compile(r'(?:[？?]|(?:ですか|ますか|でしょうか|ませんか|ください)[。！!\s]*)$')
 # Even when ASR inserts a trailing period, clauses ending with particles/conjunctions are mid-sentence cuts.
 _INCOMPLETE_CLAUSE_RE = re.compile(
     r'(?:[、,]|(?:ですけど|ますけど|なんですけど|んだけど|ですが|ますが|なので|ので|から|けど|けれど|のに|たり|して|いて|って|て|で|に|を|は|が|と|も|の))[。！？!?\s]*$'
 )
 _DEFAULT_MAX_GAP_NS = 2_500_000_000  # 2.5 seconds
+_LOW_START_PROB_THRESHOLD = 0.55
+_LOW_START_MAX_GAP_NS = 1_800_000_000  # 1.8 seconds for low-start-confidence fragment
 _DEFAULT_MAX_MERGED_CHARS = 240
 
 
@@ -35,6 +38,9 @@ def _join_japanese_fragments(left: str, right: str) -> str:
         return b
     if not b:
         return a
+    # Strip artificial mid-sentence period added by ASR before joining a continuation fragment.
+    if a.endswith('。') and _INCOMPLETE_CLAUSE_RE.search(a):
+        a = a[:-1] + '、'
     if _ASCII_WORD_END_RE.search(a) and _ASCII_WORD_START_RE.search(b):
         return f'{a} {b}'
     return f'{a}{b}'
@@ -105,7 +111,13 @@ class MergeBubblesRefiner:
         is_complete = bool(_COMPLETE_PUNCT_RE.search(prev_stripped)) and not bool(
             _INCOMPLETE_CLAUSE_RE.search(prev_stripped)
         )
-        if is_complete:
+        low_start_fragment = (
+            target.first_token_prob is not None
+            and target.first_token_prob < _LOW_START_PROB_THRESHOLD
+            and gap_ns <= _LOW_START_MAX_GAP_NS
+            and not _QUESTION_END_RE.search(prev_stripped)
+        )
+        if is_complete and not low_start_fragment:
             # Do not blindly merge two already-complete sentences in 0ms rule mode (prevents cross-turn over-merge).
             return RefinementResult(refiner_id=self.spec.id, changed=False, latency_ms=0)
 

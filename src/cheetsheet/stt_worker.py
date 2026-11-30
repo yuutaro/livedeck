@@ -208,6 +208,74 @@ def _resolve_qwen3_language(language: str) -> str | None:
     return _QWEN3_LANG_MAP.get(cleaned.lower(), cleaned)
 
 
+_PUNCT_ONLY_RE = re.compile(r'^[。、，．・！？!?「」『』（）()\s]+$')
+
+
+def _extract_qwen3_confidence(
+    tokenizer,
+    gen_ids,
+    scores,
+    *,
+    low_threshold: float = 0.65,
+    max_spans: int = 8,
+) -> tuple[str, list[tuple[str, float]], float | None]:
+    """Decode generated token IDs with UTF-8 boundary grouping and extract low-confidence spans."""
+    import torch
+
+    eos_id = getattr(tokenizer, "eos_token_id", None)
+    groups: list[tuple[str, float]] = []
+    buf_ids: list[int] = []
+    buf_probs: list[float] = []
+
+    for step, score in enumerate(scores):
+        if step >= len(gen_ids):
+            break
+        tid = int(gen_ids[step].item())
+        if eos_id is not None and tid == eos_id:
+            break
+        probs = torch.softmax(score[0].float(), dim=-1)
+        p = float(probs[tid].item())
+        buf_ids.append(tid)
+        buf_probs.append(p)
+        decoded = tokenizer.decode(buf_ids, skip_special_tokens=True)
+        if "\ufffd" in decoded:
+            continue
+        if decoded:
+            groups.append((decoded, min(buf_probs)))
+        buf_ids.clear()
+        buf_probs.clear()
+
+    if buf_ids:
+        decoded = tokenizer.decode(buf_ids, skip_special_tokens=True).replace("\ufffd", "")
+        if decoded:
+            groups.append((decoded, min(buf_probs)))
+
+    full_text = "".join(t for t, _ in groups).strip()
+    first_prob = round(groups[0][1], 3) if groups else None
+
+    # Merge adjacent low-confidence groups into readable spans.
+    spans: list[tuple[str, float]] = []
+    cur_txt: list[str] = []
+    cur_min = 1.0
+    for txt, p in groups:
+        if p < low_threshold and not _PUNCT_ONLY_RE.fullmatch(txt):
+            cur_txt.append(txt)
+            cur_min = min(cur_min, p)
+        else:
+            if cur_txt:
+                span_text = "".join(cur_txt).strip()
+                if span_text and not _PUNCT_ONLY_RE.fullmatch(span_text):
+                    spans.append((span_text, round(cur_min, 3)))
+                cur_txt.clear()
+                cur_min = 1.0
+    if cur_txt:
+        span_text = "".join(cur_txt).strip()
+        if span_text and not _PUNCT_ONLY_RE.fullmatch(span_text):
+            spans.append((span_text, round(cur_min, 3)))
+
+    return full_text, spans[:max_spans], first_prob
+
+
 def load_qwen3_asr(
     model_name_or_path: str,
     *,
@@ -237,17 +305,35 @@ def load_qwen3_asr(
     )
     context_text = initial_prompt.strip()
     qwen_lang = _resolve_qwen3_language(language)
+    text_prompt = model._build_text_prompt(context=context_text, force_language=qwen_lang)
 
     def decode(pcm: bytes) -> str:
+        decode.last_meta = None
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-        results = model.transcribe(
-            audio=(samples, SAMPLE_RATE),
-            context=context_text,
-            language=qwen_lang,
+        inputs = model.processor(text=[text_prompt], audio=[samples], return_tensors="pt", padding=True)
+        inputs = inputs.to(model.model.device).to(model.model.dtype)
+        in_len = inputs["input_ids"].shape[1]
+        with torch.no_grad():
+            out = model.model.generate(
+                **inputs,
+                max_new_tokens=max_new_tokens,
+                output_scores=True,
+            )
+        gen_ids = out.sequences[0, in_len:]
+        raw, uncertain_spans, first_prob = _extract_qwen3_confidence(
+            model.processor.tokenizer,
+            gen_ids,
+            out.scores,
         )
-        raw = (results[0].text if results else "").strip()
-        return _filter_prompt_echo(raw, context_text)
+        filtered = _filter_prompt_echo(raw, context_text)
+        if filtered:
+            decode.last_meta = {
+                "uncertain_spans": [[s, p] for s, p in uncertain_spans],
+                "first_token_prob": first_prob,
+            }
+        return filtered
 
+    decode.last_meta = None
     return decode
 
 
@@ -321,7 +407,19 @@ def run_worker(
                 cap_frames=cap_frames,
                 vad=load_vad() if load_vad is not None else None,
             )
-            segmenter = build_segmenter(segmenter_id, load_decoder(), emit, cfg)
+            decoder = load_decoder()
+
+            def emit_with_meta(event: dict) -> None:
+                if event.get("type") == "final":
+                    meta = getattr(decoder, "last_meta", None)
+                    if isinstance(meta, dict):
+                        if meta.get("uncertain_spans"):
+                            event = {**event, "uncertain_spans": meta["uncertain_spans"]}
+                        if meta.get("first_token_prob") is not None:
+                            event = {**event, "first_token_prob": meta["first_token_prob"]}
+                emit(event)
+
+            segmenter = build_segmenter(segmenter_id, decoder, emit_with_meta, cfg)
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
             emit({"type": "error", "code": "setup",

@@ -114,6 +114,14 @@ def test_merge_bubbles_does_not_merge_across_substantive_other_speaker_or_large_
     res2 = refiner.refine_sync(state2, Speaker.USER, target_unit_ids=('t2',))
     assert res2.changed is False
 
+    # Low start-token confidence fragment merges with preceding statement within 1.8s
+    state3 = DialogueState()
+    state3.record('t1', Utterance(Speaker.USER, 0, 2_000_000_000, '一番具体的。'))
+    state3.record('t2', Utterance(Speaker.USER, 2_200_000_000, 3_500_000_000, '気に重なったためです。'), first_token_prob=0.29)
+    res3 = refiner.refine_sync(state3, Speaker.USER, target_unit_ids=('t2',))
+    assert res3.changed is True
+    assert '気に重なったためです。' in res3.new_units[0].text
+
 
 def test_llm_refiner_merge_typo_fix_and_safe_fallback():
     state = DialogueState()

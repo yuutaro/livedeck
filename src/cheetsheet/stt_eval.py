@@ -367,6 +367,8 @@ class STTChunk(Strict):
     pause: bool = False
     reason: str = ''
     decode_ms: int = Field(default=0, ge=0)
+    uncertain_spans: list[tuple[str, float]] = Field(default_factory=list)
+    first_token_prob: float | None = None
 
 
 class STTTurnResult(Strict):
@@ -763,6 +765,13 @@ def run_stt_session_eval(
             seq += 1
             start_ns = int(event['start_frame']) * FRAME_NS
             end_ns = int(event['end_frame']) * FRAME_NS
+            meta = getattr(decoder, 'last_meta', None) if decoder is not None else None
+            raw_spans = (meta.get('uncertain_spans') if isinstance(meta, dict) else None) or event.get('uncertain_spans') or []
+            first_prob = (
+                meta.get('first_token_prob')
+                if isinstance(meta, dict) and meta.get('first_token_prob') is not None
+                else event.get('first_token_prob')
+            )
             chunks.append(STTChunk(
                 chunk_index=seq,
                 speaker=event['speaker'],
@@ -773,6 +782,8 @@ def run_stt_session_eval(
                 pause=bool(event.get('pause', False)),
                 reason=str(event.get('reason') or ''),
                 decode_ms=last_decode_ms,
+                uncertain_spans=[(str(s), float(p)) for s, p in raw_spans if isinstance(s, str)],
+                first_token_prob=float(first_prob) if first_prob is not None else None,
             ))
 
         seg_cfg = SegmenterConfig(
@@ -879,6 +890,8 @@ def run_stt_session_eval(
                     seq += 1
                     start_ns = int(evt['start_frame']) * FRAME_NS
                     end_ns = int(evt['end_frame']) * FRAME_NS
+                    raw_spans = evt.get('uncertain_spans') or []
+                    first_prob = evt.get('first_token_prob')
                     chunks.append(STTChunk(
                         chunk_index=seq,
                         speaker=evt['speaker'],
@@ -889,6 +902,8 @@ def run_stt_session_eval(
                         pause=bool(evt.get('pause', False)),
                         reason=str(evt.get('reason') or ''),
                         decode_ms=int(evt.get('decode_ms') or 0),
+                        uncertain_spans=[(str(s), float(p)) for s, p in raw_spans if isinstance(s, str)],
+                        first_token_prob=float(first_prob) if first_prob is not None else None,
                     ))
                     if on_progress is not None:
                         cur_sec = end_ns / 1e9

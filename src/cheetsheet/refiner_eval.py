@@ -245,7 +245,12 @@ async def evaluate_refiner_on_stt_report(
             text=chunk.text.strip(),
         )
         turn_id = f't{idx:04d}'
-        rec = state.record(turn_id, utt)
+        rec = state.record(
+            turn_id,
+            utt,
+            uncertain_spans=tuple(chunk.uncertain_spans),
+            first_token_prob=chunk.first_token_prob,
+        )
         if not rec.backchannel:
             t0 = monotonic_ns()
             result = await invoke_refiner(

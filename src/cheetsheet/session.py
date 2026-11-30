@@ -473,7 +473,14 @@ class Session(QObject):
                 self.interview.record(utterance)
                 self._turn_seq += 1
                 unit_id = f"t{self._turn_seq:04d}"
-                recorded = self.dialogue.record(unit_id, utterance)
+                raw_spans = event.get("uncertain_spans") or ()
+                first_prob = event.get("first_token_prob")
+                recorded = self.dialogue.record(
+                    unit_id,
+                    utterance,
+                    uncertain_spans=tuple((str(s), float(p)) for s, p in raw_spans if isinstance(s, str)),
+                    first_token_prob=float(first_prob) if first_prob is not None else None,
+                )
                 glossary = self._search.glossary_hints() if (self._search is not None and hasattr(self._search, 'glossary_hints')) else ()
                 self.scheduler.handle_final_unit(
                     self.dialogue,

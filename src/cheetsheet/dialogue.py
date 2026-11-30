@@ -61,6 +61,8 @@ class SpeechUnit:
     source_chunk_ids: tuple[str, ...] = ()
     backchannel: bool = False
     refined: bool = False
+    uncertain_spans: tuple[tuple[str, float], ...] = ()
+    first_token_prob: float | None = None
 
     def to_utterance(self) -> Utterance:
         return Utterance(self.speaker, self.start_ns, self.end_ns, self.text)
@@ -106,6 +108,8 @@ class RecordedUtterance:
     turn_id: str
     utterance: Utterance
     backchannel: bool = False
+    uncertain_spans: tuple[tuple[str, float], ...] = ()
+    first_token_prob: float | None = None
 
 
 # Layer 0 (0ms deterministic filter): short backchannels that must not break an interviewer's question
@@ -258,12 +262,26 @@ class DialogueState:
                 return topic.topic_id
         return None
 
-    def record(self, turn_id: str, utterance: Utterance) -> RecordedUtterance:
+    def record(
+        self,
+        turn_id: str,
+        utterance: Utterance,
+        *,
+        uncertain_spans: Sequence[tuple[str, float]] = (),
+        first_token_prob: float | None = None,
+    ) -> RecordedUtterance:
         """Append a finalized STT chunk to Layer 1 and project a provisional 1:1 SpeechUnit to Layer 2."""
         if turn_id in self._raw_by_id:
             raise ValueError(f'重複した発話 ID です: {turn_id}')
         bc = is_backchannel(utterance.text)
-        rec = RecordedUtterance(turn_id=turn_id, utterance=utterance, backchannel=bc)
+        norm_spans = tuple((str(s), float(p)) for s, p in uncertain_spans if isinstance(s, str) and s.strip())
+        rec = RecordedUtterance(
+            turn_id=turn_id,
+            utterance=utterance,
+            backchannel=bc,
+            uncertain_spans=norm_spans,
+            first_token_prob=first_token_prob,
+        )
         self._raw_chunks.append(rec)
         self._raw_by_id[turn_id] = rec
 
@@ -276,6 +294,8 @@ class DialogueState:
             source_chunk_ids=(turn_id,),
             backchannel=bc,
             refined=False,
+            uncertain_spans=norm_spans,
+            first_token_prob=first_token_prob,
         )
         self._units.append(unit)
         self._units_by_id[unit.unit_id] = unit
