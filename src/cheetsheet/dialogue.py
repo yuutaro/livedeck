@@ -39,6 +39,7 @@ class TurnAnalysis:
     resolved_question: str = ''
     parts: tuple[AnalyzedPart, ...] = ()
     utterance_ids: tuple[str, ...] = ()
+    shift_start_unit_id: str = ''
 
     @property
     def intents(self) -> tuple[str, ...]:
@@ -172,6 +173,7 @@ class DialogueState:
         self._units_by_id: dict[str, SpeechUnit] = {}
         self._topics: list[TopicSegment] = []
         self._pending_interviewer_ids: list[str] = []
+        self._consumed_interviewer_ids: set[str] = set()
 
     def clone(self) -> DialogueState:
         """Return an independent shallow copy safe to inspect/advance on a worker thread."""
@@ -182,6 +184,7 @@ class DialogueState:
         copied._units_by_id = dict(self._units_by_id)
         copied._topics = list(self._topics)
         copied._pending_interviewer_ids = list(self._pending_interviewer_ids)
+        copied._consumed_interviewer_ids = set(self._consumed_interviewer_ids)
         return copied
 
     @classmethod
@@ -241,6 +244,43 @@ class DialogueState:
     def pending_interviewer_units(self) -> tuple[SpeechUnit, ...]:
         """Return pending interviewer Layer 2 SpeechUnits."""
         return tuple(self._units_by_id[uid] for uid in self._pending_interviewer_ids if uid in self._units_by_id)
+
+    def resolve_unit_ids(self, unit_ids: Sequence[str]) -> tuple[str, ...]:
+        """Resolve unit IDs to current Layer 2 unit IDs, following merges/splits via source_chunk_ids."""
+        if not unit_ids:
+            return ()
+        resolved: list[str] = []
+        for uid in unit_ids:
+            if uid in self._units_by_id:
+                resolved.append(uid)
+                continue
+            for unit in self._units:
+                if uid in unit.source_chunk_ids:
+                    resolved.append(unit.unit_id)
+        return tuple(dict.fromkeys(resolved))
+
+    def resolve_unconsumed_interviewer_ids(self, unit_ids: Sequence[str]) -> tuple[str, ...]:
+        """Return current non-backchannel interviewer unit IDs from `unit_ids` not yet consumed by apply_analysis."""
+        out: list[str] = []
+        for uid in self.resolve_unit_ids(unit_ids):
+            unit = self._units_by_id.get(uid)
+            if (
+                unit is not None
+                and unit.speaker == Speaker.INTERVIEWER
+                and not unit.backchannel
+                and uid not in self._consumed_interviewer_ids
+            ):
+                out.append(uid)
+        return tuple(out)
+
+    def restore_pending_ids(self, unit_ids: Sequence[str]) -> tuple[str, ...]:
+        """Restore unconsumed interviewer unit IDs into pending buffer when cleared before analysis ran."""
+        if self._pending_interviewer_ids:
+            return tuple(self._pending_interviewer_ids)
+        restored = self.resolve_unconsumed_interviewer_ids(unit_ids)
+        if restored:
+            self._pending_interviewer_ids = list(restored)
+        return restored
 
     def pending_interviewer_utterances(self) -> tuple[RecordedUtterance, ...]:
         """Backwards-compatible view of pending interviewer SpeechUnits as RecordedUtterance."""
@@ -363,6 +403,12 @@ class DialogueState:
                 new_pending.append(uid)
             self._pending_interviewer_ids = list(dict.fromkeys(new_pending))
 
+        if any(uid in replace_set for uid in self._consumed_interviewer_ids):
+            self._consumed_interviewer_ids.difference_update(replace_set)
+            self._consumed_interviewer_ids.update(
+                u.unit_id for u in new_units if u.speaker == Speaker.INTERVIEWER and not u.backchannel
+            )
+
         # 3. Replace in Layer 3 `TopicSegment.unit_ids` and refresh applicant `spoken_points`.
         for idx, cur in enumerate(self._topics):
             if not any(uid in replace_set for uid in cur.unit_ids):
@@ -454,6 +500,7 @@ class DialogueState:
             return self.active_topic
 
         consumed_ids = tuple(analysis.utterance_ids or self._pending_interviewer_ids)
+        self._consumed_interviewer_ids.update(consumed_ids)
         self._pending_interviewer_ids.clear()
 
         active = self.active_topic
@@ -482,24 +529,51 @@ class DialogueState:
                     self._topics[idx] = updated
                     return updated
 
-        # SHIFT (or first topic creation): detach consumed_ids AND any subsequent units that arrived
-        # while the async analyzer was in-flight from the tail of the previous active topic, and move
-        # them together into the newly created TopicSegment.
-        consumed_set = set(consumed_ids)
+        # SHIFT (or first topic creation): when `shift_start_unit_id` splits `consumed_ids`,
+        # keep leading reaction units in the previous active topic and only move from `shift_start_unit_id`
+        # onward (plus any subsequent units that arrived while async analysis was in-flight) into the new topic.
+        keep_ids: tuple[str, ...] = ()
+        shift_ids: tuple[str, ...] = consumed_ids
+        if (
+            active is not None
+            and analysis.shift_start_unit_id
+            and analysis.shift_start_unit_id in consumed_ids
+        ):
+            split_idx = consumed_ids.index(analysis.shift_start_unit_id)
+            if split_idx > 0:
+                keep_ids = consumed_ids[:split_idx]
+                shift_ids = consumed_ids[split_idx:]
+
+        shift_set = set(shift_ids)
         moved_ids: list[str] = []
+        had_active = False
         for idx in range(len(self._topics)):
             if self._topics[idx].status == TopicStatus.ACTIVE:
+                had_active = True
                 cur = self._topics[idx]
-                cut_positions = [i for i, uid in enumerate(cur.unit_ids) if uid in consumed_set]
+                cut_positions = [i for i, uid in enumerate(cur.unit_ids) if uid in shift_set]
                 if cut_positions:
                     cut_idx = min(cut_positions)
                     remaining = cur.unit_ids[:cut_idx]
                     moved_ids.extend(cur.unit_ids[cut_idx:])
                 else:
                     remaining = cur.unit_ids
+                if keep_ids:
+                    remaining = tuple(dict.fromkeys((*remaining, *keep_ids)))
                 self._topics[idx] = replace(cur, status=TopicStatus.CLOSED, unit_ids=remaining)
 
-        new_ids = tuple(dict.fromkeys((*moved_ids, *consumed_ids)))
+        if not had_active and shift_set:
+            # First topic creation: include any substantive units that arrived *after* the last
+            # shifted unit while async analysis was in-flight (preserving existing backchannel exclusion).
+            unit_positions = [i for i, u in enumerate(self._units) if u.unit_id in shift_set]
+            if unit_positions:
+                last_pos = max(unit_positions)
+                moved_ids.extend(
+                    u.unit_id for u in self._units[last_pos + 1:]
+                    if not u.backchannel
+                )
+
+        new_ids = tuple(dict.fromkeys((*shift_ids, *moved_ids))) if not had_active else tuple(dict.fromkeys((*moved_ids, *shift_ids)))
         moved_points: list[str] = []
         for uid in new_ids:
             unit = self._units_by_id.get(uid)
@@ -542,6 +616,17 @@ class DialogueState:
         return Cutoff(time_ns=time_ns, history=topic_utts, question=topic.resolved_question)
 
 
+_DISTINCT_PHASE_INTENTS = frozenset({
+    'opening',
+    'self_intro',
+    'experience',
+    'motivation',
+    'logistics',
+    'reverse_question',
+    'closing',
+})
+
+
 def _normalize_analysis(
     raw: dict,
     *,
@@ -549,6 +634,7 @@ def _normalize_analysis(
     pending_text: str,
     has_active_topic: bool,
     tags: TagRegistry,
+    active_topic_intents: Sequence[str] = (),
 ) -> TurnAnalysis:
     action_str = str(raw.get('action') or 'wait').strip()
     try:
@@ -591,6 +677,18 @@ def _normalize_analysis(
         action = TurnAction.SHIFT
 
     is_no_action = all(p.intent == 'no_action' for p in deduped)
+    if action == TurnAction.CONTINUE and not is_no_action and active_topic_intents:
+        active_phases = {i for i in active_topic_intents if i in _DISTINCT_PHASE_INTENTS}
+        new_phases = {p.intent for p in deduped if p.intent in _DISTINCT_PHASE_INTENTS}
+        if active_phases and new_phases and not (active_phases & new_phases):
+            action = TurnAction.SHIFT
+
+    shift_start_raw = str(raw.get('shift_start_unit_id') or '').strip()
+    shift_start_unit_id = ''
+    if action == TurnAction.SHIFT and shift_start_raw and shift_start_raw in pending_ids:
+        if pending_ids.index(shift_start_raw) > 0:
+            shift_start_unit_id = shift_start_raw
+
     if is_no_action:
         resolved_question = ''
     elif not resolved_question:
@@ -602,6 +700,7 @@ def _normalize_analysis(
         resolved_question=resolved_question,
         parts=tuple(deduped[:4]),
         utterance_ids=pending_ids,
+        shift_start_unit_id=shift_start_unit_id,
     )
 
 

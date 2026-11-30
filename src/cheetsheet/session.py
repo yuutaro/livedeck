@@ -27,6 +27,7 @@ class _Request:
     frame: int
     started_ns: int
     force: bool = True
+    pending_unit_ids: tuple[str, ...] = ()
 
 
 class AnswerGeneration(QThread):
@@ -101,10 +102,13 @@ class DialogueAnswerGeneration(QThread):
         refiner: TranscriptRefiner | None = None,
         force: bool = False,
         avoid_repetition: bool = True,
+        fallback_pending_ids: tuple[str, ...] = (),
     ):
         super().__init__(parent)
         self.interview = interview
         self.dialogue = dialogue.clone()
+        if not self.dialogue.pending_interviewer_ids and fallback_pending_ids:
+            self.dialogue.restore_pending_ids(fallback_pending_ids)
         self.cutoff_fallback = cutoff_fallback
         self.settings = settings
         self.search = search
@@ -275,6 +279,7 @@ class Session(QObject):
         self._generation = None
         self._spoken_workers: list[SpokenPointsExtraction] = []
         self._reask_after_cancel = False
+        self._reask_pending_ids: tuple[str, ...] = ()
         self._seen_requests = 0
         self._settings: InterviewSettings | None = None
         self._search: Search | None = None
@@ -448,6 +453,7 @@ class Session(QObject):
         self.interim_starts.clear()
         self._previous_cut_ns = None
         self._reask_after_cancel = False
+        self._reask_pending_ids = ()
         self._emit_pipeline(
             refiner_u='idle', refiner_i='idle', analyzer='idle', responder='idle', scheduler='idle',
             rev=self.scheduler.interviewer_revision,
@@ -458,7 +464,7 @@ class Session(QObject):
         self.proposal_changed.emit(None)
         self.timing_changed.emit(None)
 
-    def ask(self, *, force: bool = True):
+    def ask(self, *, force: bool = True, pending_unit_ids: tuple[str, ...] = ()):
         if not self.can_ask:
             return
         self._seen_requests += 1
@@ -468,7 +474,14 @@ class Session(QObject):
         except RuntimeError as exc:
             self._status(str(exc), "error")
             return
-        self._pending = _Request(self._seen_requests, frame, started, force=force)
+        snapshot_pending = self.dialogue.pending_interviewer_ids or tuple(pending_unit_ids)
+        self._pending = _Request(
+            self._seen_requests,
+            frame,
+            started,
+            force=force,
+            pending_unit_ids=snapshot_pending,
+        )
         if force or self._analyzer is None:
             self.question_changed.emit("")
             self.proposal_changed.emit(None)
@@ -569,6 +582,7 @@ class Session(QObject):
                 elif self._generation is not None and not self._closing:
                     # Preempt in-flight analysis/generation when the interviewer keeps speaking.
                     self._reask_after_cancel = True
+                    self._reask_pending_ids = self.dialogue.pending_interviewer_ids
                     self._emit_pipeline(scheduler='queued')
                     self._generation.cancel()
             elif self.can_ask:
@@ -588,11 +602,18 @@ class Session(QObject):
         self._pending = None
         cutoff = self.interview.snapshot(pending.frame * FRAME_NS, after_ns=self._previous_cut_ns)
         if self._analyzer is not None:
-            if not self.dialogue.pending_interviewer_ids and cutoff is None:
+            effective_pending_ids = (
+                self.dialogue.pending_interviewer_ids
+                or self.dialogue.resolve_unconsumed_interviewer_ids(pending.pending_unit_ids)
+            )
+            if not effective_pending_ids and cutoff is None:
                 self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
                 return
             rev = self.scheduler.next_interviewer_revision()
-            has_unrefined_pending = any(not u.refined for u in self.dialogue.pending_interviewer_units())
+            has_unrefined_pending = any(
+                (unit := self.dialogue.unit_by_id(uid)) is not None and not unit.refined
+                for uid in effective_pending_ids
+            )
             inline_refiner = (
                 self._refiner
                 if (self._refiner is not None and self._refiner.spec.requires_llm and has_unrefined_pending)
@@ -612,6 +633,7 @@ class Session(QObject):
                 refiner=inline_refiner,
                 force=pending.force,
                 avoid_repetition=self._avoid_repetition,
+                fallback_pending_ids=effective_pending_ids,
             )
             self._generation = generation
             generation.refinement_ready.connect(self._refinement_ready)
@@ -620,8 +642,8 @@ class Session(QObject):
             generation.update.connect(self._proposal)
             generation.outcome.connect(self._outcome)
             generation.finished.connect(self._finished)
-            if inline_refiner is not None and self.dialogue.pending_interviewer_ids:
-                self._refining_interviewer_ids = frozenset(self.dialogue.pending_interviewer_ids)
+            if inline_refiner is not None and effective_pending_ids:
+                self._refining_interviewer_ids = frozenset(effective_pending_ids)
                 self._emit_pipeline(refiner_i='running', analyzer='idle', responder='idle', scheduler='running', rev=rev)
                 self.transcript_changed.emit()
             else:
@@ -771,7 +793,8 @@ class Session(QObject):
             return
         if self._reask_after_cancel and not self._closing and self._capture_ready and self.can_ask:
             self._reask_after_cancel = False
-            self.ask(force=False)
+            reask_ids, self._reask_pending_ids = self._reask_pending_ids, ()
+            self.ask(force=False, pending_unit_ids=reask_ids)
 
     def _record_e2e_turn(self, gen, timing, error: str, *, waited: bool):
         analysis = gen.analysis if isinstance(gen, DialogueAnswerGeneration) else None
@@ -794,6 +817,7 @@ class Session(QObject):
                     'resolved_question': analysis.resolved_question,
                     'intents': list(analysis.intents),
                     'utterance_ids': list(analysis.utterance_ids),
+                    'shift_start_unit_id': analysis.shift_start_unit_id,
                 }
                 if analysis is not None else None
             ),

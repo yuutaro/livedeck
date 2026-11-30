@@ -368,3 +368,110 @@ def test_shift_moves_subsequent_utterances_arriving_during_async_analysis():
     assert state.topics[0].utterance_ids == ('t1', 't2')
     assert state.topics[1].utterance_ids == ('t3', 't4', 't5')
     assert state.topics[1].spoken_points  # applicant spoken points migrated to new topic
+
+
+def test_shift_start_unit_id_keeps_leading_reaction_in_previous_topic():
+    state = DialogueState()
+    state.record('t1', _u(1, Speaker.INTERVIEWER, '学園祭の受付班について教えてください。'))
+    state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='学園祭エピソード',
+        resolved_question='学園祭の受付班について教えてください。',
+        parts=(AnalyzedPart('experience'),),
+    ))
+    state.record('t2', _u(2, Speaker.USER, '自分の時計で目安を計って、列を分離しました。'))
+
+    # Interviewer gives a reaction to the previous answer (t3) and immediately transitions to a new topic (t4).
+    state.record('t3', _u(3, Speaker.INTERVIEWER, 'なるほどですね。すごくわかりやすくて誠実なお話でありがたいです。'))
+    state.record('t4', _u(4, Speaker.INTERVIEWER, 'じゃあ次に駅前スーパーの品出しアルバイトについて詳しく教えてください。'))
+    assert state.pending_interviewer_ids == ('t3', 't4')
+
+    analysis = _normalize_analysis(
+        {
+            'action': 'shift',
+            'topic_label': 'アルバイトエピソード',
+            'resolved_question': '駅前スーパーの品出しアルバイトについて詳しく教えてください。',
+            'shift_start_unit_id': 't4',
+            'parts': [{'intent': 'experience', 'question': ''}],
+        },
+        pending_ids=state.pending_interviewer_ids,
+        pending_text='...',
+        has_active_topic=True,
+        tags=DEFAULT_TAG_REGISTRY,
+        active_topic_intents=('experience',),
+    )
+    assert analysis.shift_start_unit_id == 't4'
+
+    next_topic = state.apply_analysis(analysis)
+    assert next_topic is not None
+    assert len(state.topics) == 2
+    assert state.topics[0].utterance_ids == ('t1', 't2', 't3')
+    assert state.topics[1].utterance_ids == ('t4',)
+    assert state.pending_interviewer_ids == ()
+
+
+def test_normalize_analysis_promotes_continue_to_shift_on_distinct_phase_change():
+    res = _normalize_analysis(
+        {
+            'action': 'continue',
+            'topic_label': '通学・運転免許',
+            'resolved_question': '普段から車は運転されますか？',
+            'shift_start_unit_id': '',
+            'parts': [{'intent': 'logistics', 'question': ''}],
+        },
+        pending_ids=('t0014',),
+        pending_text='普段から車は運転されますか？',
+        has_active_topic=True,
+        tags=DEFAULT_TAG_REGISTRY,
+        active_topic_intents=('self_intro',),
+    )
+    assert res.action == TurnAction.SHIFT
+    assert res.intents == ('logistics',)
+
+    # Same phase (logistics -> logistics) remains CONTINUE
+    same_phase = _normalize_analysis(
+        {
+            'action': 'continue',
+            'topic_label': '通学・運転免許',
+            'resolved_question': '普段から車は運転されますか？',
+            'shift_start_unit_id': '',
+            'parts': [{'intent': 'logistics', 'question': ''}],
+        },
+        pending_ids=('t0014',),
+        pending_text='普段から車は運転されますか？',
+        has_active_topic=True,
+        tags=DEFAULT_TAG_REGISTRY,
+        active_topic_intents=('logistics',),
+    )
+    assert same_phase.action == TurnAction.CONTINUE
+
+
+def test_restore_pending_ids_recovers_interviewer_turn_cleared_by_fast_applicant_reply():
+    state = DialogueState()
+    state.record('t1', _u(1, Speaker.INTERVIEWER, '音声と映像、問題なく届いていますか？'))
+    snapshot = state.pending_interviewer_ids
+    assert snapshot == ('t1',)
+
+    # Applicant replies immediately before flush completes -> clears pending buffer
+    state.record('t2', _u(2, Speaker.USER, 'はい、音声も映像も問題なく届いております。'))
+    assert state.pending_interviewer_ids == ()
+
+    # Clone + restore recovers the unconsumed interviewer turn for analysis
+    working = state.clone()
+    restored = working.restore_pending_ids(snapshot)
+    assert restored == ('t1',)
+    assert working.pending_interviewer_ids == ('t1',)
+
+    # Applying SHIFT on the first topic also captures already-arrived t2 in topic 1
+    analysis = TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='挨拶・接続確認',
+        resolved_question='',
+        parts=(AnalyzedPart('opening'),),
+        utterance_ids=restored,
+    )
+    topic = state.apply_analysis(analysis)
+    assert topic is not None
+    assert topic.utterance_ids == ('t1', 't2')
+    # Once consumed, restore_pending_ids must not resurrect t1
+    assert state.resolve_unconsumed_interviewer_ids(snapshot) == ()
