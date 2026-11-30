@@ -356,7 +356,7 @@ class DialogueEvalPage(QWidget):
         try:
             self.analyzer_combo.clear()
             for spec in list_analyzers():
-                self.analyzer_combo.addItem(spec.label, spec.id)
+                self.analyzer_combo.addItem(spec.id, spec.id)
                 self.analyzer_combo.setItemData(self.analyzer_combo.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.analyzer_combo.findData(target)
             self.analyzer_combo.setCurrentIndex(max(0, idx))

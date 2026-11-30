@@ -246,7 +246,7 @@ class SettingsPage(QWidget):
         try:
             self.analyzer.clear()
             for spec in list_analyzers():
-                self.analyzer.addItem(spec.label, spec.id)
+                self.analyzer.addItem(spec.id, spec.id)
                 self.analyzer.setItemData(self.analyzer.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.analyzer.findData(target)
             self.analyzer.setCurrentIndex(max(0, idx))
@@ -709,7 +709,7 @@ class ReplayPage(InterviewPage):
         try:
             self.analyzer.clear()
             for spec in list_analyzers():
-                self.analyzer.addItem(spec.label, spec.id)
+                self.analyzer.addItem(spec.id, spec.id)
                 self.analyzer.setItemData(self.analyzer.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.analyzer.findData(target)
             self.analyzer.setCurrentIndex(max(0, idx))
