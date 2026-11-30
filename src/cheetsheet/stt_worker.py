@@ -55,6 +55,27 @@ def _pcm_to_wav_bytes(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
     return buf.getvalue()
 
 
+_KOTOBA_MAX_PROMPT_TOKENS = 48
+
+
+def _trim_kotoba_prompt(processor, prompt_text: str, *, max_tokens: int = _KOTOBA_MAX_PROMPT_TOKENS):
+    """Trim comma-separated prompt terms so Kotoba-Whisper's 2-layer decoder stays within safe prompt_ids length."""
+    terms = [t.strip() for t in prompt_text.replace(",", "、").split("、") if t.strip()]
+    if not terms:
+        return None
+    chosen: list[str] = []
+    best_ids = None
+    for term in terms:
+        cand = "、".join([*chosen, term])
+        ids = processor.get_prompt_ids(cand, return_tensors="pt")
+        if int(ids.shape[-1]) <= max_tokens:
+            chosen.append(term)
+            best_ids = ids
+        else:
+            break
+    return best_ids
+
+
 def load_kotoba(model_path: Path, *, device: str = "auto", initial_prompt: str = "") -> Callable[[bytes], str]:
     if not (model_path / "model.safetensors").is_file():
         raise FileNotFoundError("Kotoba-Whisper v2.0 model.safetensors is missing")
@@ -82,10 +103,11 @@ def load_kotoba(model_path: Path, *, device: str = "auto", initial_prompt: str =
     prompt_text = initial_prompt.strip()
     if prompt_text and hasattr(processor, "get_prompt_ids"):
         try:
-            prompt_ids = processor.get_prompt_ids(prompt_text, return_tensors="pt")
-            if use_cuda:
-                prompt_ids = prompt_ids.to("cuda:0")
-            generate_kwargs["prompt_ids"] = prompt_ids
+            prompt_ids = _trim_kotoba_prompt(processor, prompt_text)
+            if prompt_ids is not None:
+                if use_cuda:
+                    prompt_ids = prompt_ids.to("cuda:0")
+                generate_kwargs["prompt_ids"] = prompt_ids
         except Exception:
             pass
 

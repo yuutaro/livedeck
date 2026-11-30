@@ -59,9 +59,12 @@ class LocalSTT(QObject):
             cmd.extend(["--initial-prompt", self._initial_prompt])
         return tuple(cmd)
 
-    def set_initial_prompt(self, prompt: str):
-        self._initial_prompt = prompt.strip()
+    def set_initial_prompt(self, prompt: str) -> bool:
+        cleaned = prompt.strip()
+        changed = cleaned != self._initial_prompt
+        self._initial_prompt = cleaned
         self.command = self._build_command()
+        return changed
 
     def start(self):
         if self.process.state() != QProcess.ProcessState.NotRunning:

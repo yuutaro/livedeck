@@ -2,12 +2,17 @@
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from statistics import mean
 from time import monotonic_ns
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from .audio import REPLAY_EOF_ID
-from .core import AnswerModel, AnswerPlanner, Cutoff, Interview, InterviewSettings, Search, Speaker, Utterance
+from .core import AnswerModel, AnswerPlanner, Cutoff, Interview, InterviewSettings, Proposal, Search, Speaker, Utterance
+from .cue_card_eval import evaluate_cue_card
 from .dialogue import DialogueAnalyzer, DialogueState, TurnAction, TurnAnalysis
 from .generation import Timing, analyze_and_generate, generate_answer
 from .llm import LLMConfig, extract_spoken_points_llm
@@ -223,6 +228,7 @@ class Session(QObject):
     question_changed = Signal(str)
     proposal_changed = Signal(object)
     timing_changed = Signal(object)
+    replay_progress = Signal(int, int)
 
     def __init__(self, stt, capture, parent=None):
         super().__init__(parent)
@@ -237,6 +243,14 @@ class Session(QObject):
         self._capture_ready = False
         self._auto_answer = False
         self._avoid_repetition = True
+        self._replay_mode = False
+        self._replay_finished = False
+        self._replay_eof_pending = False
+        self._replay_speed = 1.0
+        self._e2e_snapshot_path: Path | None = None
+        self._e2e_meta: dict = {}
+        self._e2e_turns: list[dict] = []
+        self._e2e_last_proposal: Proposal | None = None
         self._closing = False
         self._previous_cut_ns = None
         self._pending = None
@@ -254,10 +268,16 @@ class Session(QObject):
         stt.flushed.connect(self._flushed)
         capture.ready.connect(self._audio_ready)
         capture.failed.connect(self._input_failed)
+        if hasattr(capture, 'progress'):
+            capture.progress.connect(self._on_replay_progress)
 
     @property
     def can_start(self):
         return not self._closing and self.stt.is_ready and not self.capture.running and self._generation is None
+
+    @property
+    def replay_running(self):
+        return self._replay_mode and self.capture.running
 
     @property
     def can_ask(self):
@@ -272,8 +292,13 @@ class Session(QObject):
 
     def set_stt_initial_prompt(self, prompt: str):
         setter = getattr(self.stt, 'set_initial_prompt', None)
-        if setter is not None:
-            setter(prompt)
+        if setter is None:
+            return
+        changed = setter(prompt)
+        if changed and not self._closing and not self.capture.running and self.stt.is_ready:
+            self.stt.stop()
+            self._status("固有名詞辞書を反映して文字起こしを再起動しています…")
+            self.boot()
 
     def boot(self):
         self.stt.start()
@@ -283,6 +308,13 @@ class Session(QObject):
               avoid_repetition: bool = True, analyzer: DialogueAnalyzer | None = None):
         if not self.can_start:
             return
+        self._replay_mode = False
+        self._replay_finished = False
+        self._replay_eof_pending = False
+        self._e2e_snapshot_path = None
+        self._e2e_meta = {}
+        self._e2e_turns = []
+        self._e2e_last_proposal = None
         self._reset_transcript()
         self._settings, self._search, self._model, self._analyzer = settings, search, model, analyzer
         self._auto_answer = auto_answer
@@ -292,6 +324,42 @@ class Session(QObject):
             self.capture.start(monitor, microphone)
         except (ValueError, RuntimeError) as exc:
             self._status(str(exc), "error")
+        self.capabilities_changed.emit()
+
+    def start_replay_e2e(
+        self,
+        paths: tuple[Path, Path],
+        settings: InterviewSettings,
+        search: Search,
+        model: AnswerModel | AnswerPlanner,
+        *,
+        auto_answer: bool = True,
+        avoid_repetition: bool = True,
+        analyzer: DialogueAnalyzer | None = None,
+        speed: float = 1.0,
+        monitor_audio: Path | None = None,
+        snapshot_path: Path | None = None,
+        meta: dict | None = None,
+    ):
+        if not self.can_start:
+            return
+        self._replay_mode = True
+        self._replay_finished = False
+        self._replay_eof_pending = False
+        self._replay_speed = max(0.5, min(8.0, float(speed)))
+        self._e2e_snapshot_path = snapshot_path
+        self._e2e_meta = dict(meta or {})
+        self._e2e_turns = []
+        self._e2e_last_proposal = None
+        self._reset_transcript()
+        self._settings, self._search, self._model, self._analyzer = settings, search, model, analyzer
+        self._auto_answer = auto_answer
+        self._avoid_repetition = avoid_repetition
+        try:
+            self.capture.start_replay(paths, speed=self._replay_speed, monitor_audio=monitor_audio)
+        except (FileNotFoundError, EOFError, OSError, ValueError, RuntimeError) as exc:
+            self._replay_mode = False
+            self._status(f"音声リプレイを開始できません: {exc}", "error")
         self.capabilities_changed.emit()
 
     def _reset_transcript(self):
@@ -329,13 +397,25 @@ class Session(QObject):
 
     @Slot()
     def _stt_ready(self):
-        self._status("文字起こしの準備完了。")
+        if self._replay_finished:
+            snap_note = f"（保存: {self._e2e_snapshot_path.name}）" if self._e2e_snapshot_path else ""
+            self._status(f"音声リプレイ（E2E）完了{snap_note}")
+        else:
+            self._status("文字起こしの準備完了。")
 
     @Slot()
     def _audio_ready(self):
         self._capture_ready = True
+        if self._replay_mode:
+            self._status(f"音声リプレイ（E2E）実行中 ({self._replay_speed:g}x)…")
+            return
         self._status("聞き取り中。相手の発話が止まると自動生成します。" if self._auto_answer
                      else "聞き取り中。質問が終わったら生成ボタンを押してください。")
+
+    @Slot(int, int)
+    def _on_replay_progress(self, cur_ms: int, total_ms: int):
+        if not self._closing and self._replay_mode:
+            self.replay_progress.emit(cur_ms, total_ms)
 
     @Slot(str)
     def _input_failed(self, message):
@@ -389,6 +469,12 @@ class Session(QObject):
 
     @Slot(object)
     def _flushed(self, event):
+        if not self._closing and self._replay_mode and event["request_id"] == REPLAY_EOF_ID:
+            if self._generation is not None:
+                self._replay_eof_pending = True
+            else:
+                self._complete_replay_e2e()
+            return
         pending = self._pending
         if self._closing or pending is None or (event["request_id"], event["end_frame"]) != (pending.id, pending.frame):
             return
@@ -450,6 +536,7 @@ class Session(QObject):
     @Slot(object)
     def _proposal(self, proposal):
         if not self._closing and self._capture_ready:
+            self._e2e_last_proposal = proposal
             self.proposal_changed.emit(proposal)
 
     @Slot(object, str)
@@ -462,6 +549,8 @@ class Session(QObject):
                       and not gen.force
                       and not error
                       and timing is None)
+            if self._replay_mode and self._e2e_snapshot_path is not None:
+                self._record_e2e_turn(gen, timing, error, waited=waited)
             if waited:
                 self._status("聞き取り中（質問の確定を待機中…）")
                 return
@@ -484,10 +573,117 @@ class Session(QObject):
         generation, self._generation = self._generation, None
         if generation is not None:
             generation.deleteLater()
+        self._e2e_last_proposal = None
         self.capabilities_changed.emit()
+        if self._replay_eof_pending and not self._closing:
+            self._replay_eof_pending = False
+            self._complete_replay_e2e()
+            return
         if self._reask_after_cancel and not self._closing and self._capture_ready and self.can_ask:
             self._reask_after_cancel = False
             self.ask(force=False)
+
+    def _record_e2e_turn(self, gen, timing, error: str, *, waited: bool):
+        analysis = gen.analysis if isinstance(gen, DialogueAnswerGeneration) else None
+        prop = self._e2e_last_proposal
+        quality = None
+        if not waited and prop is not None:
+            quality = evaluate_cue_card(
+                prop.text,
+                intents=prop.intents,
+                format_id=prop.format_id or 'cue_card',
+                error=error,
+            )
+        self._e2e_turns.append({
+            'index': len(self._e2e_turns) + 1,
+            'waited': waited,
+            'analysis': (
+                {
+                    'action': analysis.action.value,
+                    'topic_label': analysis.topic_label,
+                    'resolved_question': analysis.resolved_question,
+                    'intents': list(analysis.intents),
+                    'utterance_ids': list(analysis.utterance_ids),
+                }
+                if analysis is not None else None
+            ),
+            'question': prop.cutoff.question if prop is not None else (gen.cutoff.question if gen and gen.cutoff else ''),
+            'intents': list(prop.intents) if prop is not None else [],
+            'format_id': prop.format_id if prop is not None else '',
+            'answer': prop.text if prop is not None else '',
+            'parsed': prop.payload if prop is not None else None,
+            'citations': [s.document_id or s.path for s in prop.citations] if prop is not None else [],
+            'timing': (
+                {
+                    'flush_ms': timing.flush_ms,
+                    'first_sentence_ms': timing.first_sentence_ms,
+                    'completion_ms': timing.completion_ms,
+                }
+                if timing is not None else None
+            ),
+            'quality': quality.model_dump(mode='json') if quality is not None else None,
+            'warnings': list(quality.warnings) if quality is not None else [],
+            'error': error,
+        })
+        self._write_e2e_snapshot(completed=False)
+
+    def _write_e2e_snapshot(self, *, completed: bool):
+        path = self._e2e_snapshot_path
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            answered = [t for t in self._e2e_turns if not t['waited']]
+            app_q = [t['quality'] for t in answered if t['quality'] and t['quality'].get('applicable')]
+            first_ms = [t['timing']['first_sentence_ms'] for t in answered
+                        if t['timing'] and t['timing'].get('first_sentence_ms') is not None]
+            comp_ms = [t['timing']['completion_ms'] for t in answered
+                       if t['timing'] and t['timing'].get('completion_ms') is not None]
+            doc = {
+                'version': 1,
+                'description': 'GUI「面接 → 音声リプレイ（E2E）」の最新実行スナップショット（常に上書き・Git 管理外）。2ch WAV 入力からの STT 確定発話・中段アナライザ判定・回答案・レイテンシ・警告を含む。',
+                'generated_by': 'src/cheetsheet/session.py',
+                'updated_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                'completed': completed,
+                'speed': self._replay_speed,
+                'workspace': self._e2e_meta.get('workspace', ''),
+                'audio_set': self._e2e_meta.get('audio_set', ''),
+                'model': self._e2e_meta.get('model', ''),
+                'analyzer': self._e2e_meta.get('analyzer', ''),
+                'stt_initial_prompt': self._e2e_meta.get('stt_initial_prompt', ''),
+                'summary': {
+                    'utterance_count': len(self.interview.history),
+                    'trigger_count': len(self._e2e_turns),
+                    'wait_count': sum(1 for t in self._e2e_turns if t['waited']),
+                    'answer_count': len(answered),
+                    'error_count': sum(1 for t in answered if t['error']),
+                    'structure_rate': round(mean(int(bool(q['structure_ok'])) for q in app_q), 4) if app_q else None,
+                    'glanceable_rate': round(mean(int(bool(q['glanceable_ok'])) for q in app_q), 4) if app_q else None,
+                    'warning_count': sum(len(t['warnings']) for t in answered),
+                    'avg_first_sentence_ms': round(mean(first_ms)) if first_ms else None,
+                    'avg_completion_ms': round(mean(comp_ms)) if comp_ms else None,
+                },
+                'transcript': [
+                    {
+                        'speaker': u.speaker.value,
+                        'start_ms': u.start_ns // 1_000_000,
+                        'end_ms': u.end_ns // 1_000_000,
+                        'text': u.text,
+                    }
+                    for u in self.interview.history
+                ],
+                'turns': self._e2e_turns,
+            }
+            tmp = path.with_suffix('.json.tmp')
+            tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            tmp.replace(path)
+        except OSError:
+            pass
+
+    def _complete_replay_e2e(self):
+        self._replay_finished = True
+        self._write_e2e_snapshot(completed=True)
+        self.end()
 
     def _schedule_spoken_points(self, utterance_text: str):
         topic = self.dialogue.active_topic
@@ -535,8 +731,16 @@ class Session(QObject):
         self._cancel_spoken_workers(wait=False)
         self.interims.clear()
         self.interim_starts.clear()
+        if self._replay_mode and self._e2e_snapshot_path is not None:
+            self._write_e2e_snapshot(completed=self._replay_finished)
         self.transcript_changed.emit()
-        self._status("面接を終了しました。")
+        if self._replay_finished:
+            snap_note = f"（保存: {self._e2e_snapshot_path.name}）" if self._e2e_snapshot_path else ""
+            self._status(f"音声リプレイ（E2E）完了{snap_note}")
+        elif self._replay_mode:
+            self._status("音声リプレイ（E2E）を停止しました。")
+        else:
+            self._status("面接を終了しました。")
         self.boot()  # the new worker uses a fresh capture time base, but opens no devices
 
     def close(self):

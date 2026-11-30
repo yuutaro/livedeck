@@ -10,9 +10,10 @@ from uuid import uuid4
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QMainWindow, QPlainTextEdit, QPushButton,
-    QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabWidget,
+    QVBoxLayout, QWidget,
 )
 
 from .analyzers import DEFAULT_ANALYZER, list_analyzers
@@ -305,6 +306,105 @@ class SettingsPage(QWidget):
         return monitor, mic, config.settings(), workspace.load_index(config), self.llm_config()
 
 
+def _discover_e2e_audio_dirs(repo_root: Path, preferred_ws: str = '') -> list[Path]:
+    audio_root = repo_root / 'artifacts' / 'audio'
+    if not audio_root.is_dir():
+        return []
+    found = [
+        wav.parent
+        for wav in sorted(audio_root.glob('*/*/interviewer.wav'))
+        if (wav.parent / 'applicant.wav').is_file()
+    ]
+    if preferred_ws:
+        found.sort(key=lambda p: (0 if p.parent.name == preferred_ws else 1, p.parent.name, p.name))
+    return found
+
+
+class _E2EReplayDialog(QDialog):
+    def __init__(self, repo_root: Path, preferred_ws: str = '', parent=None):
+        super().__init__(parent)
+        self.repo_root = repo_root
+        self.setWindowTitle('音声リプレイ（E2E 検証）')
+        self.setMinimumWidth(460)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        desc = label(
+            '2ch 録音音声（interviewer.wav / applicant.wav）を本番と同一の '
+            'STT → 中段アナライザ → 回答案UI パイプラインへ流し込みます。\n'
+            '実行結果は eval/results/e2e-latest.json（Git 管理外）へ自動上書き保存されます。'
+        )
+        desc.setProperty('muted', True)
+        layout.addWidget(desc)
+
+        form = QFormLayout()
+        dir_row = QHBoxLayout()
+        self.dir_combo = QComboBox()
+        self.dir_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        for path in _discover_e2e_audio_dirs(repo_root, preferred_ws):
+            self.dir_combo.addItem(f'{path.parent.name} / {path.name}', str(path))
+        browse = QPushButton('別フォルダ…')
+        browse.clicked.connect(self._browse)
+        dir_row.addWidget(self.dir_combo, 1)
+        dir_row.addWidget(browse)
+        form.addRow('音声セット', dir_row)
+
+        self.speed_combo = QComboBox()
+        self.speed_combo.addItem('1.0x（本番実時間・推奨）', 1.0)
+        self.speed_combo.addItem('1.5x（やや高速）', 1.5)
+        self.speed_combo.addItem('2.0x（高速確認）', 2.0)
+        self.speed_combo.currentIndexChanged.connect(self._sync_monitor_enabled)
+        form.addRow('再生速度', self.speed_combo)
+
+        self.monitor_check = QCheckBox('スピーカーから音声も同時再生する（1.0x 時のみ）')
+        self.monitor_check.setChecked(True)
+        form.addRow('', self.monitor_check)
+
+        self.auto_check = QCheckBox('自動応答 ON（本番と同じ無音区切り＋中段アナライザ）')
+        self.auto_check.setChecked(True)
+        form.addRow('', self.auto_check)
+        layout.addLayout(form)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('リプレイ開始')
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('キャンセル')
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.dir_combo.currentIndexChanged.connect(self._sync_monitor_enabled)
+        self._sync_monitor_enabled()
+
+    def _browse(self):
+        start_dir = str(self.repo_root / 'artifacts' / 'audio')
+        if not Path(start_dir).is_dir():
+            start_dir = str(self.repo_root)
+        chosen = QFileDialog.getExistingDirectory(self, '2ch 音声フォルダを選択', start_dir)
+        if not chosen:
+            return
+        p = Path(chosen)
+        if not ((p / 'interviewer.wav').is_file() and (p / 'applicant.wav').is_file()):
+            return
+        idx = self.dir_combo.findData(str(p))
+        if idx < 0:
+            self.dir_combo.addItem(f'{p.parent.name} / {p.name}', str(p))
+            idx = self.dir_combo.count() - 1
+        self.dir_combo.setCurrentIndex(idx)
+
+    def _sync_monitor_enabled(self):
+        path = self.selected_dir()
+        has_mixed = bool(path is not None and (path / 'mixed.wav').is_file())
+        is_1x = abs(float(self.speed_combo.currentData() or 1.0) - 1.0) < 1e-6
+        self.monitor_check.setEnabled(has_mixed and is_1x)
+        if not (has_mixed and is_1x):
+            self.monitor_check.setChecked(False)
+        self._ok_btn.setEnabled(path is not None)
+
+    def selected_dir(self) -> Path | None:
+        raw = self.dir_combo.currentData()
+        return Path(raw) if raw else None
+
+
 class InterviewPage(QWidget):
     def __init__(self, *, review=False, title_text=None, compare_intents=False):
         super().__init__()
@@ -321,15 +421,21 @@ class InterviewPage(QWidget):
         self.start = QPushButton("面接を開始")
         self.start.setProperty("primary", True)
         self.end = QPushButton("面接を終了")
+        self.replay_e2e = QPushButton("音声リプレイ（E2E）")
+        self.replay_progress_label = label()
+        self.replay_progress_label.setProperty("muted", True)
+        self.replay_progress_label.hide()
         self.ask = QPushButton("今すぐ回答案を生成")
         self.ask.setObjectName("ask")
         buttons.addWidget(self.start)
         buttons.addWidget(self.end)
+        buttons.addWidget(self.replay_e2e)
+        buttons.addWidget(self.replay_progress_label)
         buttons.addStretch()
         buttons.addWidget(self.ask)
         layout.addLayout(buttons)
         if review:
-            for widget in (self.start, self.end, self.ask):
+            for widget in (self.start, self.end, self.replay_e2e, self.replay_progress_label, self.ask):
                 widget.hide()
         self.controls = QHBoxLayout()
         layout.addLayout(self.controls)
@@ -890,6 +996,7 @@ class MainWindow(QMainWindow):
         view = self.interview
         view.start.clicked.connect(self._start)
         view.end.clicked.connect(session.end)
+        view.replay_e2e.clicked.connect(self._start_replay_e2e)
         view.ask.clicked.connect(session.ask)
         session.status_changed.connect(self._show_status)
         session.capabilities_changed.connect(self._buttons)
@@ -898,6 +1005,8 @@ class MainWindow(QMainWindow):
         session.question_changed.connect(view.live_question)
         session.proposal_changed.connect(view.live_proposal)
         session.timing_changed.connect(view.live_timing)
+        if hasattr(session, 'replay_progress'):
+            session.replay_progress.connect(self._on_replay_progress)
         self._show_status(session.status)
         self._buttons()
 
@@ -923,6 +1032,7 @@ class MainWindow(QMainWindow):
 
     def _build_review(self):
         repo_root = Path(__file__).resolve().parents[2]
+        self.repo_root = repo_root
         self.review = QWidget()
         layout = QVBoxLayout(self.review)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -1023,6 +1133,11 @@ class MainWindow(QMainWindow):
         self.interview.set_tags(active_tags)
         self.replay.set_tags(active_tags)
         self.single_turn_page.set_workspace(workspace, active_tags)
+        if workspace is not None:
+            try:
+                self.session.set_stt_initial_prompt(workspace.stt_initial_prompt())
+            except (ValueError, OSError):
+                pass
         self._buttons()
 
     def _developer_mode(self, enabled):
@@ -1049,10 +1164,20 @@ class MainWindow(QMainWindow):
         tone(self.interview.status, "severity", self.session.status_severity)
         self.interview.status.setText(text)
 
+    def _on_replay_progress(self, cur_ms: int, total_ms: int):
+        cur_s, total_s = cur_ms // 1000, total_ms // 1000
+        self.interview.replay_progress_label.setText(
+            f'{cur_s // 60:02d}:{cur_s % 60:02d} / {total_s // 60:02d}:{total_s % 60:02d}'
+        )
+        self.interview.replay_progress_label.show()
+
     def _buttons(self):
         self.interview.start.setEnabled(self.session.can_start)
         self.interview.end.setEnabled(self.session.capture.running)
-        self.interview.end.setText("面接を終了")
+        self.interview.end.setText("停止" if self.session.replay_running else "面接を終了")
+        self.interview.replay_e2e.setEnabled(self.session.can_start)
+        if not self.session.replay_running:
+            self.interview.replay_progress_label.hide()
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
         workspace_available = (not self.session.capture.running and self.replay.job is None
@@ -1064,6 +1189,74 @@ class MainWindow(QMainWindow):
             button.setEnabled(workspace_available)
         self.replay_sessions.setEnabled(self.replay.job is None and self.replay_sessions.count() > 0)
         self.replay_open.setEnabled(self.replay_sessions.isEnabled())
+
+    def _start_replay_e2e(self):
+        ws = self.workspace_page.workspace
+        preferred = ws.root.name if ws is not None else ''
+        dlg = _E2EReplayDialog(self.repo_root, preferred_ws=preferred, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        audio_dir = dlg.selected_dir()
+        if audio_dir is None:
+            return
+        speed = float(dlg.speed_combo.currentData() or 1.0)
+        monitor_wav = (audio_dir / 'mixed.wav') if dlg.monitor_check.isChecked() else None
+        self.start_replay_e2e_from_dir(
+            audio_dir,
+            speed=speed,
+            monitor_audio=monitor_wav,
+            auto_answer=dlg.auto_check.isChecked(),
+        )
+
+    def start_replay_e2e_from_dir(
+        self,
+        audio_dir: Path,
+        *,
+        speed: float = 1.0,
+        monitor_audio: Path | None = None,
+        auto_answer: bool = True,
+        snapshot_path: Path | None = None,
+    ):
+        try:
+            ws = self.workspace_page.workspace
+            if ws is None:
+                raise ValueError('先にワークスペースを選択してください。')
+            config = ws.config()
+            search = ws.load_index(config)
+            llm_cfg = self.settings.llm_config()
+            use_default = self.model_factory is routed_model
+            analyzer_name = self.settings.selected_analyzer()
+            ws_tags = ws.tags()
+            model = (routed_model(llm_cfg,
+                                  analyzer_name=analyzer_name,
+                                  responder_name=self.settings.selected_responder(),
+                                  tags=ws_tags)
+                     if use_default else self.model_factory(llm_cfg))
+            analyzer = (dialogue_analyzer(llm_cfg, analyzer_name=analyzer_name, tags=ws_tags)
+                        if use_default else None)
+            paths = (audio_dir / 'interviewer.wav', audio_dir / 'applicant.wav')
+            snap = snapshot_path if snapshot_path is not None else (self.repo_root / 'eval/results/e2e-latest.json')
+            self.session.start_replay_e2e(
+                paths,
+                config.settings(),
+                search,
+                model,
+                auto_answer=auto_answer,
+                avoid_repetition=self.settings.avoid_repetition.isChecked(),
+                analyzer=analyzer,
+                speed=speed,
+                monitor_audio=monitor_audio,
+                snapshot_path=snap,
+                meta={
+                    'workspace': ws.root.name,
+                    'audio_set': f'{audio_dir.parent.name}/{audio_dir.name}',
+                    'model': llm_cfg.model,
+                    'analyzer': analyzer_name if use_default else 'custom',
+                    'stt_initial_prompt': ws.stt_initial_prompt(),
+                },
+            )
+        except (ValueError, OSError) as exc:
+            self._show_status(str(exc))
 
     def _start(self):
         try:

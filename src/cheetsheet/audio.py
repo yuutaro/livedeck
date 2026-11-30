@@ -1,7 +1,9 @@
 """Dual-source PulseAudio/PipeWire capture and the STT flush barrier."""
 
+from array import array
 import json
 import subprocess
+import sys
 import wave
 from contextlib import ExitStack
 from pathlib import Path
@@ -137,6 +139,7 @@ class CaptureBarrier:
 class PulseCapture(QObject):
     ready = Signal()
     failed = Signal(str)
+    progress = Signal(int, int)  # (current_ms, total_ms) during file replay
 
     def __init__(self, send, flush, parent=None):
         super().__init__(parent)
@@ -144,9 +147,12 @@ class PulseCapture(QObject):
         self._flush = flush
         self._barrier = None
         self._replay = None
+        self._replay_speed = 1.0
+        self._replay_last_progress_ms = -1
         self._epoch = 0
         self._announced = False
         self._running = False
+        self._monitor_proc = QProcess(self)
         self._timer = QTimer(self, interval=25)
         self._timer.timeout.connect(self._tick)
         self._processes = {speaker: QProcess(self) for speaker in SPEAKERS}
@@ -161,7 +167,10 @@ class PulseCapture(QObject):
         return self._running
 
     def current_frame(self) -> int:
-        return (monotonic_ns() - self._epoch) // FRAME_NS
+        elapsed = monotonic_ns() - self._epoch
+        if self._replay is not None:
+            return int((elapsed * self._replay_speed) // FRAME_NS)
+        return elapsed // FRAME_NS
 
     def start(self, monitor: str | PlaybackStream, microphone: str):
         stream = monitor if isinstance(monitor, PlaybackStream) else None
@@ -182,7 +191,38 @@ class PulseCapture(QObject):
             self._processes[speaker].start("parecord", args)
         self._timer.start()
 
-    def start_replay(self, paths: tuple[Path, Path]):
+    @staticmethod
+    def _read_resampled_chunk(wav: wave.Wave_read, src_rate: int, src_total: int, dst_start: int, dst_count: int) -> bytes:
+        if src_rate == SAMPLE_RATE:
+            return wav.readframes(dst_count)
+        ratio = src_rate / SAMPLE_RATE
+        src_start = min(src_total - 1, int(dst_start * ratio))
+        src_end = min(src_total - 1, int((dst_start + dst_count - 1) * ratio) + 1)
+        wav.setpos(src_start)
+        raw = wav.readframes(src_end - src_start + 1)
+        src = array("h")
+        src.frombytes(raw)
+        if sys.byteorder != "little":
+            src.byteswap()
+        if not src:
+            return b"\x00\x00" * dst_count
+        last_idx = len(src) - 1
+        dst = array("h", [0] * dst_count)
+        for i in range(dst_count):
+            pos = (dst_start + i) * ratio - src_start
+            lo = int(pos)
+            if lo <= 0:
+                dst[i] = src[0]
+            elif lo >= last_idx:
+                dst[i] = src[last_idx]
+            else:
+                frac = pos - lo
+                dst[i] = int(round(src[lo] * (1.0 - frac) + src[lo + 1] * frac))
+        if sys.byteorder != "little":
+            dst.byteswap()
+        return dst.tobytes()
+
+    def start_replay(self, paths: tuple[Path, Path], *, speed: float = 1.0, monitor_audio: Path | None = None):
         if self.running:
             raise RuntimeError("音声入力がすでに動作しています。")
         with ExitStack() as stack:
@@ -190,37 +230,54 @@ class PulseCapture(QObject):
                 tracks = [stack.enter_context(wave.open(str(path), "rb")) for path in paths]
             except (wave.Error, EOFError) as exc:
                 raise ValueError("テスト音声の WAV 形式を読み取れません。") from exc
-            if any((wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (SAMPLE_RATE, 1, 2)
-                   for wav in tracks):
-                raise ValueError("テスト音声には 16 kHz・モノラル・16 bit の WAV が必要です。")
+            if any((wav.getnchannels(), wav.getsampwidth()) != (1, 2) or wav.getframerate() <= 0 for wav in tracks):
+                raise ValueError("テスト音声にはモノラル・16 bit の WAV が必要です。")
+            rates = {wav.getframerate() for wav in tracks}
             lengths = {wav.getnframes() for wav in tracks}
-            if len(lengths) != 1 or not next(iter(lengths)):
-                raise ValueError("テスト音声は同じ長さの2トラックが必要です。")
-            self._replay = stack.pop_all(), tracks, next(iter(lengths))
+            if len(rates) != 1 or len(lengths) != 1 or not next(iter(lengths)):
+                raise ValueError("テスト音声は同じサンプルレート・長さの2トラックが必要です。")
+            src_rate = next(iter(rates))
+            src_total = next(iter(lengths))
+            total_16k = max(1, int(round(src_total * SAMPLE_RATE / src_rate)))
+            self._replay = stack.pop_all(), tracks, src_rate, src_total, total_16k
+        self._replay_speed = max(0.5, min(8.0, float(speed)))
         self._replay_frame = 0
+        self._replay_last_progress_ms = -1
         self._epoch = monotonic_ns()
         self._running = True
+        if monitor_audio is not None and abs(self._replay_speed - 1.0) < 1e-6 and monitor_audio.is_file():
+            self._monitor_proc.start("paplay", [str(monitor_audio)])
         self._timer.start()
         self.ready.emit()
 
     def _replay_tick(self):
-        _, tracks, total = self._replay
+        _, tracks, src_rate, src_total, total = self._replay
         target = min(self.current_frame(), total)
         while self._running and self._replay_frame < target:
             count = min(MAX_CHUNK, target - self._replay_frame)
             for speaker, wav in zip(SPEAKERS, tracks, strict=True):
-                pcm = wav.readframes(count)
+                pcm = self._read_resampled_chunk(wav, src_rate, src_total, self._replay_frame, count)
                 if len(pcm) != count * 2 or not self._send(speaker, self._replay_frame, pcm):
                     raise RuntimeError("テスト音声を文字起こしに送信できませんでした。")
             self._replay_frame += count
+        cur_ms = int(self._replay_frame * 1000 // SAMPLE_RATE)
+        total_ms = int(total * 1000 // SAMPLE_RATE)
+        if cur_ms - self._replay_last_progress_ms >= 250 or self._replay_frame == total:
+            self._replay_last_progress_ms = cur_ms
+            self.progress.emit(cur_ms, total_ms)
         if self._running and self._replay_frame == total:
             self._timer.stop()
             if not self._flush(total, REPLAY_EOF_ID):
                 raise RuntimeError("テスト音声の末尾を確定できませんでした。")
 
     def request_cut(self, request_id: int) -> int:
-        if not self._running or self._replay is not None:
+        if not self._running:
             raise RuntimeError("音声入力を区切れません。")
+        if self._replay is not None:
+            frame = self._replay_frame
+            if not self._flush(frame, request_id):
+                raise RuntimeError("音声入力の区切りを送信できませんでした。")
+            return frame
         frame = self.current_frame()
         self._barrier.cut(frame, request_id)
         # Do not run the barrier synchronously: return the ID and cutoff first.
@@ -260,6 +317,9 @@ class PulseCapture(QObject):
         if self._replay is not None:
             self._replay[0].close()
             self._replay = None
+        if self._monitor_proc.state() != QProcess.ProcessState.NotRunning:
+            self._monitor_proc.kill()
+            self._monitor_proc.waitForFinished(250)
         for process in self._processes.values():
             if process.state() != QProcess.ProcessState.NotRunning:
                 process.kill()
