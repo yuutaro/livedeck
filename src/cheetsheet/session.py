@@ -246,6 +246,7 @@ class Session(QObject):
     proposal_changed = Signal(object)
     timing_changed = Signal(object)
     replay_progress = Signal(int, int)
+    pipeline_state_changed = Signal(dict)
 
     def __init__(self, stt, capture, parent=None):
         super().__init__(parent)
@@ -280,8 +281,21 @@ class Session(QObject):
         self._model: AnswerModel | None = None
         self._analyzer: DialogueAnalyzer | None = None
         self._refiner: TranscriptRefiner | None = None
+        self._refining_interviewer_ids: frozenset[str] = frozenset()
+        self._pipeline_state: dict[str, object] = {
+            'stt': 'booting',
+            'refiner_u': 'idle',
+            'refiner_i': 'idle',
+            'analyzer': 'idle',
+            'responder': 'idle',
+            'scheduler': 'idle',
+            'rev': 0,
+        }
         self.scheduler = TurnPipelineScheduler(self)
         self.scheduler.applicant_refined.connect(self._on_applicant_refined)
+        self.scheduler.interviewer_refined.connect(self._on_interviewer_refined)
+        self.scheduler.applicant_state_changed.connect(self._on_applicant_refiner_state)
+        self.scheduler.interviewer_refiner_state_changed.connect(self._on_interviewer_refiner_state)
         stt.ready.connect(self._stt_ready)
         stt.failed.connect(self._input_failed)
         stt.transcript.connect(self._transcript)
@@ -303,6 +317,44 @@ class Session(QObject):
     def can_ask(self):
         return (not self._closing and self._capture_ready and self._pending is None
                 and self._generation is None)
+
+    @property
+    def pipeline_state(self) -> dict[str, object]:
+        return dict(self._pipeline_state)
+
+    @property
+    def refining_unit_ids(self) -> frozenset[str]:
+        return self._refining_interviewer_ids | self.scheduler.active_refining_unit_ids
+
+    def _emit_pipeline(self, **updates: object) -> None:
+        changed = False
+        for k, v in updates.items():
+            if self._pipeline_state.get(k) != v:
+                self._pipeline_state[k] = v
+                changed = True
+        if changed:
+            self.pipeline_state_changed.emit(dict(self._pipeline_state))
+
+    @Slot(bool, tuple)
+    def _on_applicant_refiner_state(self, running: bool, _unit_ids: tuple) -> None:
+        self._emit_pipeline(refiner_u='running' if running else 'idle')
+        if not self._closing:
+            self.transcript_changed.emit()
+
+    @Slot(bool, tuple)
+    def _on_interviewer_refiner_state(self, running: bool, _unit_ids: tuple) -> None:
+        if not self._refining_interviewer_ids:
+            self._emit_pipeline(refiner_i='running' if running else 'idle')
+        if not self._closing:
+            self.transcript_changed.emit()
+
+    @Slot(object)
+    def _on_interviewer_refined(self, result: RefinementResult) -> None:
+        if self._closing or not self._capture_ready:
+            return
+        if self.dialogue.apply_refinement(result):
+            self.transcript_changed.emit()
+            self.topics_changed.emit()
 
     def _status(self, label, severity="normal"):
         self.status = label
@@ -388,6 +440,7 @@ class Session(QObject):
 
     def _reset_transcript(self):
         self.scheduler.reset(wait=False)
+        self._refining_interviewer_ids = frozenset()
         self.interview = Interview()
         self.dialogue = DialogueState()
         self._turn_seq = 0
@@ -395,6 +448,10 @@ class Session(QObject):
         self.interim_starts.clear()
         self._previous_cut_ns = None
         self._reask_after_cancel = False
+        self._emit_pipeline(
+            refiner_u='idle', refiner_i='idle', analyzer='idle', responder='idle', scheduler='idle',
+            rev=self.scheduler.interviewer_revision,
+        )
         self.transcript_changed.emit()
         self.topics_changed.emit()
         self.question_changed.emit("")
@@ -422,6 +479,7 @@ class Session(QObject):
 
     @Slot()
     def _stt_ready(self):
+        self._emit_pipeline(stt='idle')
         if self._replay_finished:
             snap_note = f"（保存: {self._e2e_snapshot_path.name}）" if self._e2e_snapshot_path else ""
             self._status(f"音声リプレイ（E2E）完了{snap_note}")
@@ -431,6 +489,7 @@ class Session(QObject):
     @Slot()
     def _audio_ready(self):
         self._capture_ready = True
+        self._emit_pipeline(stt='listening')
         if self._replay_mode:
             self._status(f"音声リプレイ（E2E）実行中 ({self._replay_speed:g}x)…")
             return
@@ -446,6 +505,7 @@ class Session(QObject):
     def _input_failed(self, message):
         if self._closing:
             return
+        self._emit_pipeline(stt='error', refiner_u='idle', refiner_i='idle', analyzer='idle', responder='idle', scheduler='idle')
         self._pending = None
         self._capture_ready = False
         self.capture.stop()
@@ -464,9 +524,11 @@ class Session(QObject):
         if event["type"] == "interim":
             self.interims[speaker] = text
             self.interim_starts[speaker] = event["start_frame"] * FRAME_NS
+            self._emit_pipeline(stt='decoding' if text else 'listening')
         else:
             self.interims.pop(speaker, None)
             self.interim_starts.pop(speaker, None)
+            self._emit_pipeline(stt='decoding' if self.interims else 'listening')
             if text:
                 utterance = Utterance(speaker, event["start_frame"] * FRAME_NS,
                                       event["end_frame"] * FRAME_NS, text)
@@ -507,6 +569,7 @@ class Session(QObject):
                 elif self._generation is not None and not self._closing:
                     # Preempt in-flight analysis/generation when the interviewer keeps speaking.
                     self._reask_after_cancel = True
+                    self._emit_pipeline(scheduler='queued')
                     self._generation.cancel()
             elif self.can_ask:
                 self.ask()
@@ -529,9 +592,10 @@ class Session(QObject):
                 self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
                 return
             rev = self.scheduler.next_interviewer_revision()
+            has_unrefined_pending = any(not u.refined for u in self.dialogue.pending_interviewer_units())
             inline_refiner = (
                 self._refiner
-                if (self._refiner is not None and self._refiner.spec.requires_llm)
+                if (self._refiner is not None and self._refiner.spec.requires_llm and has_unrefined_pending)
                 else None
             )
             generation = DialogueAnswerGeneration(
@@ -556,6 +620,16 @@ class Session(QObject):
             generation.update.connect(self._proposal)
             generation.outcome.connect(self._outcome)
             generation.finished.connect(self._finished)
+            if inline_refiner is not None and self.dialogue.pending_interviewer_ids:
+                self._refining_interviewer_ids = frozenset(self.dialogue.pending_interviewer_ids)
+                self._emit_pipeline(refiner_i='running', analyzer='idle', responder='idle', scheduler='running', rev=rev)
+                self.transcript_changed.emit()
+            else:
+                self._refining_interviewer_ids = frozenset()
+                self._emit_pipeline(
+                    refiner_i='bypass' if (self._refiner is not None and not self._refiner.spec.requires_llm) else 'idle',
+                    analyzer='running', responder='idle', scheduler='running', rev=rev,
+                )
             self._status("発話内容を解析しています…")
             generation.start()
             return
@@ -568,6 +642,7 @@ class Session(QObject):
         generation.update.connect(self._proposal_unrev)
         generation.outcome.connect(self._outcome_unrev)
         generation.finished.connect(self._finished)
+        self._emit_pipeline(responder='streaming', scheduler='running')
         self._status("回答案を生成しています…")
         generation.start()
 
@@ -589,16 +664,26 @@ class Session(QObject):
     def _refinement_ready(self, rev: int, result: RefinementResult):
         if self._closing or not self._capture_ready or not self.scheduler.is_current_interviewer_revision(rev):
             return
+        self._refining_interviewer_ids = frozenset()
+        self._emit_pipeline(refiner_i='idle', analyzer='running')
         if self.dialogue.apply_refinement(result):
             self.transcript_changed.emit()
             self.topics_changed.emit()
+        else:
+            self.transcript_changed.emit()
 
     @Slot(int, object)
     def _analysis_ready(self, rev: int, analysis: TurnAnalysis):
         if self._closing or not self._capture_ready or not self.scheduler.is_current_interviewer_revision(rev):
             return
+        if self._refining_interviewer_ids:
+            self._refining_interviewer_ids = frozenset()
+            self.transcript_changed.emit()
         if analysis.action != TurnAction.WAIT:
             self.dialogue.apply_analysis(analysis)
+            self._emit_pipeline(refiner_i='idle', analyzer='idle')
+        else:
+            self._emit_pipeline(refiner_i='idle', analyzer='waiting')
         self.topics_changed.emit()
 
     @Slot(int, str)
@@ -606,6 +691,7 @@ class Session(QObject):
         if self._closing or not self._capture_ready or not self.scheduler.is_current_interviewer_revision(rev):
             return
         self.question_changed.emit(question)
+        self._emit_pipeline(responder='streaming')
         self._status("回答案を生成しています…")
 
     @Slot(object)
@@ -663,7 +749,21 @@ class Session(QObject):
         generation, self._generation = self._generation, None
         if generation is not None:
             generation.deleteLater()
+        if self._refining_interviewer_ids:
+            self._refining_interviewer_ids = frozenset()
+            self.transcript_changed.emit()
         self._e2e_last_proposal = None
+        next_sched = 'queued' if self._reask_after_cancel else 'idle'
+        self._emit_pipeline(
+            refiner_i='idle',
+            analyzer='waiting' if (
+                isinstance(generation, DialogueAnswerGeneration)
+                and generation.analysis is not None
+                and generation.analysis.action == TurnAction.WAIT
+            ) else 'idle',
+            responder='idle',
+            scheduler=next_sched,
+        )
         self.capabilities_changed.emit()
         if self._replay_eof_pending and not self._closing:
             self._replay_eof_pending = False
@@ -829,6 +929,8 @@ class Session(QObject):
             return
         self._capture_ready = False
         self._pending = None
+        self._refining_interviewer_ids = frozenset()
+        self._emit_pipeline(stt='idle', refiner_u='idle', refiner_i='idle', analyzer='idle', responder='idle', scheduler='idle')
         self.capture.stop()
         self.stt.stop()
         if self._generation is not None:

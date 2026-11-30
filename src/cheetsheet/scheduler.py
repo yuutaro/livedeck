@@ -12,13 +12,14 @@ from .dialogue import DialogueState, RefinementResult
 from .refiners import TranscriptRefiner, invoke_refiner, refine_sync_if_local
 
 
-class ApplicantRefinementWorker(QThread):
-    """Non-blocking background worker refining finalized applicant SpeechUnits via LLM."""
+class BackgroundRefinementWorker(QThread):
+    """Non-blocking background worker refining finalized SpeechUnits via LLM for a given speaker."""
 
-    refined = Signal(int, object)  # (revision, RefinementResult)
+    refined = Signal(object, int, object)  # (Speaker, revision, RefinementResult)
 
     def __init__(
         self,
+        speaker: Speaker,
         revision: int,
         refiner: TranscriptRefiner,
         state: DialogueState,
@@ -28,6 +29,7 @@ class ApplicantRefinementWorker(QThread):
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
+        self.speaker = speaker
         self.revision = revision
         self.refiner = refiner
         self.state = state.clone()
@@ -56,14 +58,14 @@ class ApplicantRefinementWorker(QThread):
                 result = await invoke_refiner(
                     self.refiner,
                     self.state,
-                    Speaker.USER,
+                    self.speaker,
                     glossary=self.glossary,
                     target_unit_ids=self.target_unit_ids,
                 )
         except Exception:
             return
         if not self.isInterruptionRequested():
-            self.refined.emit(self.revision, result)
+            self.refined.emit(self.speaker, self.revision, result)
 
     def run(self) -> None:
         try:
@@ -74,23 +76,54 @@ class ApplicantRefinementWorker(QThread):
             self._task = self._loop = None
 
 
+# Backwards-compatible alias
+ApplicantRefinementWorker = BackgroundRefinementWorker
+
+
 class TurnPipelineScheduler(QObject):
     """Coordinates 3 LLM stages with revision guards and zero-ms bypass for non-LLM refiners.
 
-    - Applicant lane: runs LLM refiner asynchronously on a background QThread so it never
-      blocks interviewer turn analysis or answer generation.
-    - Interviewer lane: tracks `interviewer_revision` so stale in-flight pipeline results
+    - Proactive background LLM refinement: runs on independent speaker lanes (USER & INTERVIEWER)
+      as soon as each finalized STT chunk arrives so GUI bubbles update continuously and
+      interviewer pauses can proceed straight to Analyzer -> Responder.
+    - Interviewer pipeline lane: tracks `interviewer_revision` so stale in-flight pipeline results
       (Refiner -> Analyzer -> Responder) are cleanly discarded on preemption/cancellation.
     - Non-LLM refiners (`requires_llm is False`): executed synchronously in 0ms with zero thread overhead.
     """
 
-    applicant_refined = Signal(object)  # RefinementResult (only emitted for current revision)
+    applicant_refined = Signal(object)  # RefinementResult (USER lane; backwards-compatible)
+    interviewer_refined = Signal(object)  # RefinementResult (INTERVIEWER lane)
+    applicant_state_changed = Signal(bool, tuple)  # (running, target_unit_ids)
+    interviewer_refiner_state_changed = Signal(bool, tuple)  # (running, target_unit_ids)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._interviewer_rev = 0
-        self._applicant_rev = 0
-        self._applicant_workers: list[ApplicantRefinementWorker] = []
+        self._bg_rev: dict[Speaker, int] = {Speaker.USER: 0, Speaker.INTERVIEWER: 0}
+        self._bg_workers: dict[Speaker, list[BackgroundRefinementWorker]] = {
+            Speaker.USER: [],
+            Speaker.INTERVIEWER: [],
+        }
+        self._active_unit_ids: dict[Speaker, tuple[str, ...]] = {
+            Speaker.USER: (),
+            Speaker.INTERVIEWER: (),
+        }
+
+    @property
+    def active_applicant_unit_ids(self) -> tuple[str, ...]:
+        return self._active_unit_ids[Speaker.USER]
+
+    @property
+    def active_interviewer_unit_ids(self) -> tuple[str, ...]:
+        return self._active_unit_ids[Speaker.INTERVIEWER]
+
+    @property
+    def active_refining_unit_ids(self) -> frozenset[str]:
+        return frozenset(self._active_unit_ids[Speaker.USER]) | frozenset(self._active_unit_ids[Speaker.INTERVIEWER])
+
+    @property
+    def applicant_running(self) -> bool:
+        return bool(self._active_unit_ids[Speaker.USER])
 
     @property
     def interviewer_revision(self) -> int:
@@ -98,7 +131,7 @@ class TurnPipelineScheduler(QObject):
 
     @property
     def applicant_revision(self) -> int:
-        return self._applicant_rev
+        return self._bg_rev[Speaker.USER]
 
     def next_interviewer_revision(self) -> int:
         self._interviewer_rev += 1
@@ -109,7 +142,8 @@ class TurnPipelineScheduler(QObject):
 
     def reset(self, *, wait: bool = False) -> None:
         self._interviewer_rev += 1
-        self._applicant_rev += 1
+        self._bg_rev[Speaker.USER] += 1
+        self._bg_rev[Speaker.INTERVIEWER] += 1
         self.cancel_all(wait=wait)
 
     def handle_final_unit(
@@ -122,7 +156,7 @@ class TurnPipelineScheduler(QObject):
         refiner: TranscriptRefiner | None,
         glossary: Sequence[str] = (),
     ) -> bool:
-        """Apply 0ms local refinement synchronously or schedule async LLM refinement for applicant speech.
+        """Apply 0ms local refinement synchronously or proactively schedule async LLM refinement.
 
         Returns True if `state` was mutated synchronously.
         """
@@ -141,28 +175,31 @@ class TurnPipelineScheduler(QObject):
                 return True
             return False
 
-        # For LLM refiners:
-        # - Applicant speech is refined asynchronously in the background (UI updates smoothly when done).
-        # - Interviewer speech is refined inline inside the revision-guarded Interviewer Pipeline
-        #   right before Analyzer -> Responder so there is no redundant double-LLM call.
-        if speaker == Speaker.USER:
-            self._schedule_applicant_refinement(state, refiner, glossary=glossary, target_unit_ids=(unit_id,))
+        # Proactively refine every finalized substantive chunk in the background (both USER & INTERVIEWER).
+        self._schedule_bg_refinement(speaker, state, refiner, glossary=glossary, target_unit_ids=(unit_id,))
         return False
 
-    def _schedule_applicant_refinement(
+    def _emit_lane_state(self, speaker: Speaker, running: bool, unit_ids: tuple[str, ...]) -> None:
+        if speaker == Speaker.USER:
+            self.applicant_state_changed.emit(running, unit_ids)
+        else:
+            self.interviewer_refiner_state_changed.emit(running, unit_ids)
+
+    def _schedule_bg_refinement(
         self,
+        speaker: Speaker,
         state: DialogueState,
         refiner: TranscriptRefiner,
         *,
         glossary: Sequence[str] = (),
         target_unit_ids: tuple[str, ...] = (),
     ) -> None:
-        self._applicant_rev += 1
-        rev = self._applicant_rev
-        # Preempt any stale in-flight applicant refiner worker.
-        for worker in list(self._applicant_workers):
+        self._bg_rev[speaker] += 1
+        rev = self._bg_rev[speaker]
+        for worker in list(self._bg_workers[speaker]):
             worker.cancel()
-        worker = ApplicantRefinementWorker(
+        worker = BackgroundRefinementWorker(
+            speaker,
             rev,
             refiner,
             state,
@@ -170,26 +207,38 @@ class TurnPipelineScheduler(QObject):
             target_unit_ids=target_unit_ids,
             parent=self,
         )
-        worker.refined.connect(self._on_applicant_refined)
-        worker.finished.connect(lambda w=worker: self._cleanup_worker(w))
-        self._applicant_workers.append(worker)
+        self._active_unit_ids[speaker] = tuple(target_unit_ids)
+        self._emit_lane_state(speaker, True, self._active_unit_ids[speaker])
+        worker.refined.connect(self._on_bg_refined)
+        worker.finished.connect(lambda w=worker, spk=speaker: self._cleanup_worker(spk, w))
+        self._bg_workers[speaker].append(worker)
         worker.start()
 
-    def _on_applicant_refined(self, rev: int, result: RefinementResult) -> None:
-        if rev != self._applicant_rev:
+    def _on_bg_refined(self, speaker: Speaker, rev: int, result: RefinementResult) -> None:
+        if rev != self._bg_rev[speaker]:
             return
         if result is not None and result.changed:
-            self.applicant_refined.emit(result)
+            if speaker == Speaker.USER:
+                self.applicant_refined.emit(result)
+            else:
+                self.interviewer_refined.emit(result)
 
-    def _cleanup_worker(self, worker: ApplicantRefinementWorker) -> None:
-        if worker in self._applicant_workers:
-            self._applicant_workers.remove(worker)
+    def _cleanup_worker(self, speaker: Speaker, worker: BackgroundRefinementWorker) -> None:
+        if worker in self._bg_workers[speaker]:
+            self._bg_workers[speaker].remove(worker)
+        if not self._bg_workers[speaker] and self._active_unit_ids[speaker]:
+            self._active_unit_ids[speaker] = ()
+            self._emit_lane_state(speaker, False, ())
         worker.deleteLater()
 
     def cancel_all(self, *, wait: bool = False) -> None:
-        for worker in list(self._applicant_workers):
-            worker.cancel()
+        for speaker in (Speaker.USER, Speaker.INTERVIEWER):
+            for worker in list(self._bg_workers[speaker]):
+                worker.cancel()
+                if wait:
+                    worker.wait()
             if wait:
-                worker.wait()
-        if wait:
-            self._applicant_workers.clear()
+                self._bg_workers[speaker].clear()
+            if self._active_unit_ids[speaker]:
+                self._active_unit_ids[speaker] = ()
+                self._emit_lane_state(speaker, False, ())

@@ -287,7 +287,7 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
             until(lambda: not view.history._caret_visible)
         QTest.mouseClick(view.ask, Qt.MouseButton.LeftButton)
         stt.turn("i", 0, 100, "プロジェクトAで担当した研究用UIは何ですか？")
-        assert view.history.toPlainText().count('プロジェクトAで担当した研究用UIは何ですか？') == 1
+        until(lambda: view.history.toPlainText().count('プロジェクトAで担当した研究用UIは何ですか？') == 1)
         cursor = view.history.document().find('プロジェクトA')
         assert cursor.charFormat().foreground().color().name() == '#ffffff'
         assert not cursor.charFormat().fontItalic()
@@ -304,7 +304,7 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         stt.ack(2, 200)
         until(lambda: view.ask.isEnabled())
         assert "演習と手順書" in view.answer.toPlainText()
-        assert "プロジェクトBで新メンバーの教育" in view.history.toPlainText()
+        until(lambda: "プロジェクトBで新メンバーの教育" in view.history.toPlainText())
         assert "研究用のUIを設計しました" not in view.history.toPlainText()
         assert requests[1].cutoff.history[1].speaker is Speaker.USER
         assert view.sources.isVisible() and view.question.isVisible()

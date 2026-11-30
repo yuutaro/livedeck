@@ -451,6 +451,84 @@ class _E2EReplayDialog(QDialog):
         return Path(raw) if raw else None
 
 
+class PipelineStatusPanel(QWidget):
+    """Compact developer-mode strip showing real-time status of STT/Refiner/Analyzer/Responder/Scheduler."""
+
+    _LABELS = {
+        'stt': ('STT', {
+            'booting': ('準備中', '#f6b93b', '#2b2416'),
+            'idle': ('待機中', '#9aa5b5', '#202630'),
+            'listening': ('聴取中', '#64d2b4', '#182b27'),
+            'decoding': ('認識中', '#5fd4e8', '#162b33'),
+            'error': ('エラー', '#ff627d', '#361f27'),
+        }),
+        'refiner_u': ('Refiner(応)', {
+            'idle': ('待機', '#9aa5b5', '#202630'),
+            'bypass': ('0ms', '#8f9baa', '#202630'),
+            'running': ('整形中', '#64d2b4', '#182b27'),
+        }),
+        'refiner_i': ('Refiner(面)', {
+            'idle': ('待機', '#9aa5b5', '#202630'),
+            'bypass': ('0ms', '#8f9baa', '#202630'),
+            'running': ('整形中', '#8f8dff', '#22213b'),
+        }),
+        'analyzer': ('Analyzer', {
+            'idle': ('待機', '#9aa5b5', '#202630'),
+            'running': ('解析中', '#7aa2ff', '#1c263b'),
+            'waiting': ('WAIT', '#f6b93b', '#2b2416'),
+        }),
+        'responder': ('Responder', {
+            'idle': ('待機', '#9aa5b5', '#202630'),
+            'streaming': ('生成中', '#c58af9', '#2b1f3a'),
+        }),
+        'scheduler': ('Scheduler', {
+            'idle': ('待機', '#9aa5b5', '#202630'),
+            'running': ('稼働中', '#7aa2ff', '#1c263b'),
+            'queued': ('キュー待ち', '#f6b93b', '#2b2416'),
+        }),
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('pipelineStatusPanel')
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(6)
+        title = QLabel('パイプライン:')
+        title.setStyleSheet('color: #8f9baa; font-size: 12px; font-weight: bold;')
+        layout.addWidget(title)
+        self._pills: dict[str, QLabel] = {}
+        for key, (caption, _) in self._LABELS.items():
+            pill = QLabel(f'{caption}: —')
+            pill.setStyleSheet(
+                'font-size: 12px; padding: 2px 8px; border-radius: 9px; '
+                'border: 1px solid #343d48; background: #202630; color: #9aa5b5;'
+            )
+            layout.addWidget(pill)
+            self._pills[key] = pill
+        layout.addStretch()
+        legend = QLabel('枠線: 灰点=認識中 / 灰実=STT確定 / 色点=整形中 / 色実=整形済')
+        legend.setStyleSheet('color: #7d8a9c; font-size: 11px;')
+        layout.addWidget(legend)
+        self.setStyleSheet(
+            'QWidget#pipelineStatusPanel { background: #171c24; border: 1px solid #2b3444; border-radius: 6px; }'
+        )
+        self.update_state({})
+
+    def update_state(self, state: dict) -> None:
+        rev = int(state.get('rev') or 0)
+        for key, (caption, mapping) in self._LABELS.items():
+            raw = str(state.get(key) or 'idle')
+            text, fg, bg = mapping.get(raw, (raw, '#9aa5b5', '#202630'))
+            suffix = f' (r{rev})' if (key == 'scheduler' and rev > 0) else ''
+            pill = self._pills[key]
+            pill.setText(f'{caption}: {text}{suffix}')
+            pill.setStyleSheet(
+                f'font-size: 12px; padding: 2px 8px; border-radius: 9px; '
+                f'border: 1px solid {fg}; background: {bg}; color: {fg}; font-weight: bold;'
+            )
+
+
 class InterviewPage(QWidget):
     def __init__(self, *, review=False, title_text=None, compare_intents=False):
         super().__init__()
@@ -463,6 +541,9 @@ class InterviewPage(QWidget):
         self.status = label()
         self.status.setObjectName("status")
         layout.addWidget(self.status)
+        self.pipeline_panel = PipelineStatusPanel()
+        self.pipeline_panel.hide()
+        layout.addWidget(self.pipeline_panel)
         buttons = QHBoxLayout()
         self.start = QPushButton("面接を開始")
         self.start.setProperty("primary", True)
@@ -509,6 +590,8 @@ class InterviewPage(QWidget):
         self.history_header = history_header
         history_layout.addLayout(history_header)
         self.history = TranscriptView(turn_numbers=review)
+        if not review:
+            self.history.set_stream_animation(True)
         history_layout.addWidget(self.history, 1)
         answer.setObjectName('answerPanel')
         answer_layout = QVBoxLayout(answer)
@@ -1053,6 +1136,9 @@ class MainWindow(QMainWindow):
         session.timing_changed.connect(view.live_timing)
         if hasattr(session, 'replay_progress'):
             session.replay_progress.connect(self._on_replay_progress)
+        if hasattr(session, 'pipeline_state_changed'):
+            session.pipeline_state_changed.connect(view.pipeline_panel.update_state)
+            view.pipeline_panel.update_state(session.pipeline_state)
         self._show_status(session.status)
         self._buttons()
 
@@ -1211,6 +1297,7 @@ class MainWindow(QMainWindow):
         self.tabs.setTabVisible(self.tabs.indexOf(self.refiner_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.dialogue_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
+        self.interview.pipeline_panel.setVisible(enabled)
 
     def _open_replay(self):
         if not self.settings.developer_mode.isChecked():
@@ -1360,12 +1447,21 @@ class MainWindow(QMainWindow):
     def _transcript(self):
         view = self.interview
         units = self.session.dialogue.units
+        refining_ids = self.session.refining_unit_ids
         if units:
-            turns = [Fragment(unit.speaker, unit.start_ns, unit.end_ns, unit.text) for unit in units]
+            turns = []
+            for unit in units:
+                if unit.unit_id in refining_ids:
+                    stage = 'refining'
+                elif unit.refined:
+                    stage = 'refined'
+                else:
+                    stage = 'stt_final'
+                turns.append(Fragment(unit.speaker, unit.start_ns, unit.end_ns, unit.text, True, stage))
         else:
-            turns = [Fragment(turn.speaker, turn.start_ns, turn.end_ns, turn.text)
+            turns = [Fragment(turn.speaker, turn.start_ns, turn.end_ns, turn.text, True, 'stt_final')
                      for turn in self.session.interview.history]
-        turns.extend(Fragment(speaker, start, start, text, False)
+        turns.extend(Fragment(speaker, start, start, text, False, 'stt_interim')
                      for speaker, text in self.session.interims.items() if text
                      for start in (self.session.interim_starts[speaker],))
         view.history.set_turns(tuple(sorted(turns, key=lambda turn: (not turn.final, turn.start_ns))))

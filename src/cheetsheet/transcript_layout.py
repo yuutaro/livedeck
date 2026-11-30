@@ -13,6 +13,8 @@ class Fragment:
     end_ns: int
     text: str
     final: bool = True
+    # Bubble lifecycle visual stage: 'stt_interim' | 'stt_final' | 'refining' | 'refined'
+    stage: str = 'refined'
 
 
 _ACK = re.compile(r"(?:うん+|うーん+|はい+|ああー*|あー+|ええー*|えー+|そう(?:だ|です)?(?:ね|よね)?|確かに(?:ね)?|なるほど|わかる)+")

@@ -99,6 +99,11 @@ class TranscriptView(QTextEdit):
         self._caret_visible = True
         self._caret_timer = QTimer(self)
         self._caret_timer.timeout.connect(self._blink_caret)
+        self._stream_animation = False
+        self._reveal_counts: dict[tuple[str, int], int] = {}
+        self._last_interim_texts: dict[str, str] = {}
+        self._stream_timer = QTimer(self)
+        self._stream_timer.timeout.connect(self._tick_stream)
         self._timeline_table = None
         self._hover_enabled = True
         self._hover_row = None
@@ -276,8 +281,80 @@ class TranscriptView(QTextEdit):
             self._mode = mode
             self._render()
 
+    def set_stream_animation(self, enabled: bool):
+        self._stream_animation = bool(enabled)
+        if not self._stream_animation:
+            self._stream_timer.stop()
+            self._reveal_counts.clear()
+            self._render()
+
+    def _turn_stream_key(self, turn) -> tuple[str, int]:
+        return (str(turn.speaker), int(turn.start_ns))
+
+    def _tick_stream(self):
+        advanced = False
+        still_pending = False
+        for turn in self._turns:
+            if not turn.final:
+                continue
+            key = self._turn_stream_key(turn)
+            full_len = len(turn.text)
+            cur = self._reveal_counts.get(key, full_len)
+            if cur < full_len:
+                step = max(2, full_len // 14)
+                self._reveal_counts[key] = min(full_len, cur + step)
+                advanced = True
+                if self._reveal_counts[key] < full_len:
+                    still_pending = True
+        if not still_pending:
+            self._stream_timer.stop()
+        if advanced:
+            self._render()
+
     def set_turns(self, turns):
         if turns != self._turns:
+            if self._stream_animation:
+                if not turns:
+                    self._reveal_counts.clear()
+                    self._stream_timer.stop()
+                else:
+                    active_keys = set()
+                    need_timer = False
+                    for turn in turns:
+                        if not turn.final:
+                            self._last_interim_texts[str(turn.speaker)] = turn.text
+                            continue
+                        key = self._turn_stream_key(turn)
+                        active_keys.add(key)
+                        full_len = len(turn.text)
+                        stage = getattr(turn, 'stage', 'refined')
+                        # Refiner updates apply immediately; only raw STT finalization streams progressively.
+                        if stage != 'stt_final':
+                            self._reveal_counts[key] = full_len
+                            continue
+                        if key not in self._reveal_counts:
+                            # Preserve already-visible interim prefix so finalized text never rewinds.
+                            prev_interim = self._last_interim_texts.pop(str(turn.speaker), '')
+                            common = 0
+                            for a, b in zip(prev_interim, turn.text):
+                                if a != b:
+                                    break
+                                common += 1
+                            start_reveal = max(common, min(full_len, 4))
+                            self._reveal_counts[key] = min(full_len, start_reveal)
+                            if self._reveal_counts[key] < full_len:
+                                need_timer = True
+                        elif self._reveal_counts[key] < full_len:
+                            need_timer = True
+                        elif self._reveal_counts[key] > full_len:
+                            self._reveal_counts[key] = full_len
+                    for stale in list(self._reveal_counts):
+                        if stale not in active_keys:
+                            self._reveal_counts.pop(stale, None)
+                    if need_timer and not self._stream_timer.isActive():
+                        self._stream_timer.start(28)
+                    elif not need_timer and self._stream_timer.isActive():
+                        self._stream_timer.stop()
             self._turns = turns
             self._render()
 
@@ -288,20 +365,30 @@ class TranscriptView(QTextEdit):
             if self._mode == 'topic_chat_a':
                 self._render()
 
+    def _display_text(self, turn) -> str:
+        if not self._stream_animation or not turn.final:
+            return turn.text
+        key = self._turn_stream_key(turn)
+        limit = self._reveal_counts.get(key)
+        if limit is None or limit >= len(turn.text):
+            return turn.text
+        return turn.text[:limit]
+
     def _body(self, cursor, run):
-        confirmed = ''.join(turn.text for turn in run if turn.final)
+        confirmed = ''.join(self._display_text(turn) for turn in run if turn.final)
         breaks = set(sentence_offsets(confirmed, self._splitter))
         position = 0
         for turn in run:
+            txt = self._display_text(turn)
             fmt = _ink("#ffffff" if turn.final else _INTERIM_COLOR)
             fmt.setFontItalic(not turn.final)
-            end = position + len(turn.text)
+            end = position + len(txt)
             left = position
             for boundary in sorted(b for b in breaks if position <= b < end):
-                cursor.insertText(turn.text[left - position:boundary - position], fmt)
+                cursor.insertText(txt[left - position:boundary - position], fmt)
                 cursor.insertBlock()
                 left = boundary
-            cursor.insertText(turn.text[left - position:], fmt)
+            cursor.insertText(txt[left - position:], fmt)
             position = end
         if not run[-1].final:
             anchor = QTextCursor(cursor)
@@ -456,26 +543,49 @@ class TranscriptView(QTextEdit):
             main_cell = table.cellAt(r_idx, main_col)
             side_cell = table.cellAt(r_idx, side_col)
 
-            # Style main utterance bubble
+            # Style main utterance bubble according to lifecycle stage:
+            # - stt_interim: gray dashed frame
+            # - stt_final: gray solid frame
+            # - refining: role-colored dashed frame
+            # - refined: role-colored solid frame
+            stage = 'stt_interim' if not frag.final else getattr(frag, 'stage', 'refined')
             selected = (
                 (item.answer_key is not None and item.answer_key == self._selected_key)
                 or (self._selected_turn_key is not None and turn_key == self._selected_turn_key)
             )
             mismatch = turn_key in self._mismatch_keys
+            role_color = _SPEAKER_COLORS[frag.speaker]
+            border_style = QTextFrameFormat.BorderStyle.BorderStyle_Solid
+            border_width = 1.5
             if selected:
                 bg, border = _TIMELINE_SELECTED, '#ff627d' if mismatch else '#7d78f0'
+                border_width = 2
             elif mismatch:
                 bg, border = '#36202b', '#ff627d'
-            elif is_i:
-                bg = _CHAT_BG_INTERVIEWER_WAIT if item.waiting else _CHAT_BG_INTERVIEWER
-                border = _CHAT_BORDER_WAIT if item.waiting else _CHAT_BORDER_INTERVIEWER
+                border_width = 2
+            elif stage == 'stt_interim':
+                bg = '#1e232b'
+                border = '#7d8a9c'
+                border_style = QTextFrameFormat.BorderStyle.BorderStyle_Dashed
+            elif stage == 'stt_final':
+                bg = _CHAT_BG_INTERVIEWER_WAIT if (is_i and item.waiting) else '#212731'
+                border = '#7d8a9c'
+                border_style = QTextFrameFormat.BorderStyle.BorderStyle_Solid
+            elif stage == 'refining':
+                bg = _CHAT_BG_INTERVIEWER if is_i else _CHAT_BG_USER
+                border = role_color
+                border_style = QTextFrameFormat.BorderStyle.BorderStyle_Dashed
             else:
-                bg, border = _CHAT_BG_USER, _CHAT_BORDER_USER
+                if is_i:
+                    bg = _CHAT_BG_INTERVIEWER_WAIT if item.waiting else _CHAT_BG_INTERVIEWER
+                    border = _CHAT_BORDER_WAIT if item.waiting else role_color
+                else:
+                    bg, border = _CHAT_BG_USER, role_color
 
             mfmt = main_cell.format().toTableCellFormat()
             mfmt.setBackground(QColor(bg))
-            mfmt.setBorder(2 if mismatch else 1)
-            mfmt.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+            mfmt.setBorder(border_width)
+            mfmt.setBorderStyle(border_style)
             mfmt.setBorderBrush(QColor(border))
             main_cell.setFormat(mfmt)
 
@@ -485,7 +595,11 @@ class TranscriptView(QTextEdit):
             accent = _SPEAKER_COLORS[frag.speaker]
             mc.insertText(f'{_LABELS[frag.speaker]} ', _ink(accent, small=True, bold=True))
             mc.insertText(f'{time_txt} ', _ink('#8f9baa', small=True))
-            if is_i and item.waiting:
+            if stage == 'stt_interim':
+                mc.insertText('[認識中] ', _ink('#8f9baa', small=True))
+            elif stage == 'refining':
+                mc.insertText('[整形中] ', _ink(accent, small=True, bold=True))
+            elif is_i and item.waiting:
                 mc.insertText('[待機] ', _ink('#8f9baa', small=True))
             if mismatch:
                 mc.insertText('[差分] ', _ink('#ff627d', small=True, bold=True))

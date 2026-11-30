@@ -109,6 +109,19 @@ def test_main_window_developer_tabs_and_min_width(qt_app, tmp_path: Path):
         assert 'アナライザ評価' in titles
         assert titles.index('STT 評価') < titles.index('文章整形評価') < titles.index('アナライザ評価')
         assert win.settings.selected_refiner() == DEFAULT_REFINER
+        assert win.interview.pipeline_panel.isVisibleTo(win.interview)
+        win.interview.pipeline_panel.update_state({
+            'stt': 'decoding',
+            'refiner_u': 'running',
+            'refiner_i': 'idle',
+            'analyzer': 'running',
+            'responder': 'streaming',
+            'scheduler': 'queued',
+            'rev': 3,
+        })
+        assert '認識中' in win.interview.pipeline_panel._pills['stt'].text()
+        assert '整形中' in win.interview.pipeline_panel._pills['refiner_u'].text()
+        assert 'キュー待ち (r3)' in win.interview.pipeline_panel._pills['scheduler'].text()
         assert win.minimumWidth() <= 1280
         assert win.minimumSizeHint().width() <= 1280
     finally:
@@ -116,3 +129,31 @@ def test_main_window_developer_tabs_and_min_width(qt_app, tmp_path: Path):
         win.deleteLater()
         session.deleteLater()
         qt_app.processEvents()
+
+
+def test_transcript_view_lifecycle_stages_and_stream_animation(qt_app):
+    from cheetsheet.core import Speaker
+    from cheetsheet.transcript_layout import Fragment
+    from cheetsheet.transcript_view import TranscriptView
+
+    view = TranscriptView()
+    view.set_stream_animation(True)
+    frags = (
+        Fragment(Speaker.INTERVIEWER, 0, 1_000_000_000, '自己紹介をお願いいたします。', True, 'refined'),
+        Fragment(Speaker.USER, 1_500_000_000, 3_000_000_000, '愛媛大学の山本と申します。よろしくお願いします。', True, 'refining'),
+        Fragment(Speaker.USER, 3_200_000_000, 4_000_000_000, '学生時代はゼミ活動に力を入れました。', True, 'stt_final'),
+        Fragment(Speaker.INTERVIEWER, 4_200_000_000, 4_200_000_000, '追加で質問があります', False, 'stt_interim'),
+    )
+    view.set_turns(frags)
+    # Initially reveals progressively rather than all at once for long final turns
+    assert view._stream_timer.isActive()
+    # Advance ticks until fully revealed
+    for _ in range(30):
+        view._tick_stream()
+    assert not view._stream_timer.isActive()
+    plain = view.toPlainText()
+    assert '自己紹介をお願いいたします。' in plain
+    assert '[整形中]' in plain
+    assert '[認識中]' in plain
+    view.deleteLater()
+    qt_app.processEvents()
