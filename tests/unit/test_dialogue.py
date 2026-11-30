@@ -333,3 +333,38 @@ def test_default_attach_and_shift_only_split_with_consecutive_shift_guard():
     assert absorbed.topic_id == t_fest.topic_id
     assert absorbed.intents == ('experience',)
     assert 't5' in absorbed.utterance_ids and 't6' in absorbed.utterance_ids
+
+
+def test_shift_moves_subsequent_utterances_arriving_during_async_analysis():
+    state = DialogueState()
+    state.record('t1', _u(1, Speaker.INTERVIEWER, '自己紹介をお願いします。'))
+    state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='自己紹介',
+        resolved_question='自己紹介をお願いします。',
+        parts=(AnalyzedPart('self_intro'),),
+    ))
+    state.record('t2', _u(2, Speaker.USER, '水野遥と申します。'))
+
+    # Interviewer starts a new topic question (t3); analyzer begins async analysis for ('t3',)
+    state.record('t3', _u(3, Speaker.INTERVIEWER, '次に学園祭の受付班について教えてください。'))
+    in_flight_ids = state.pending_interviewer_ids
+    assert in_flight_ids == ('t3',)
+
+    # While analyzer is still running, applicant starts replying (t4, t5) -> default-attached to topic 1
+    state.record('t4', _u(4, Speaker.USER, 'はい。'))
+    state.record('t5', _u(5, Speaker.USER, '大学2年生の秋の学園祭当日に受付を担当しました。'))
+    assert 't4' in state.topics[0].utterance_ids and 't5' in state.topics[0].utterance_ids
+
+    # Async analyzer finishes with SHIFT for t3 -> t3 AND subsequent t4, t5 must all move into topic 2
+    t2 = state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='学園祭エピソード',
+        resolved_question='学園祭の受付班について教えてください。',
+        parts=(AnalyzedPart('experience'),),
+        utterance_ids=in_flight_ids,
+    ))
+    assert t2 is not None
+    assert state.topics[0].utterance_ids == ('t1', 't2')
+    assert state.topics[1].utterance_ids == ('t3', 't4', 't5')
+    assert state.topics[1].spoken_points  # applicant spoken points migrated to new topic

@@ -282,22 +282,40 @@ class DialogueState:
                     self._topics[idx] = updated
                     return updated
 
-        # SHIFT (or first topic creation): detach consumed_ids from the tail of the previous active topic
-        # (where they were default-attached on record()) and move them into the newly created TopicSegment.
+        # SHIFT (or first topic creation): detach consumed_ids AND any subsequent utterances that arrived
+        # while the async analyzer was in-flight from the tail of the previous active topic, and move
+        # them together into the newly created TopicSegment.
         consumed_set = set(consumed_ids)
+        moved_ids: list[str] = []
         for idx in range(len(self._topics)):
             if self._topics[idx].status == TopicStatus.ACTIVE:
                 cur = self._topics[idx]
-                remaining = tuple(tid for tid in cur.utterance_ids if tid not in consumed_set)
+                cut_positions = [i for i, tid in enumerate(cur.utterance_ids) if tid in consumed_set]
+                if cut_positions:
+                    cut_idx = min(cut_positions)
+                    remaining = cur.utterance_ids[:cut_idx]
+                    moved_ids.extend(cur.utterance_ids[cut_idx:])
+                else:
+                    remaining = cur.utterance_ids
                 self._topics[idx] = replace(cur, status=TopicStatus.CLOSED, utterance_ids=remaining)
+
+        new_ids = tuple(dict.fromkeys((*moved_ids, *consumed_ids)))
+        moved_points: list[str] = []
+        for tid in new_ids:
+            rec = self._by_id.get(tid)
+            if rec is not None and rec.utterance.speaker == Speaker.USER and not rec.backchannel:
+                for p in extract_spoken_points_local(rec.utterance.text):
+                    if p not in moved_points:
+                        moved_points.append(p)
 
         new_topic = TopicSegment(
             topic_id=f'topic-{len(self._topics) + 1:03d}',
             label=analysis.topic_label or f'話題 {len(self._topics) + 1}',
             status=TopicStatus.ACTIVE,
-            utterance_ids=consumed_ids,
+            utterance_ids=new_ids,
             resolved_question=analysis.resolved_question,
             intents=analysis.intents,
+            spoken_points=tuple(moved_points[-_MAX_SPOKEN_POINTS:]),
         )
         self._topics.append(new_topic)
         return new_topic
