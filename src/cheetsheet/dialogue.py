@@ -69,12 +69,13 @@ class RecordedUtterance:
 
 # Layer 0 (0ms deterministic filter): short backchannels that must not break an interviewer's question
 # or trigger answer generation when spoken by the interviewer during the applicant's answer.
-_BACKCHANNEL_RE = re.compile(
-    r'^(?:'
-    r'(?:はい|ええ|うん|うんうん|なるほど|そうですね|そうなんですね|ああ|あー|ええと|承知しました|分かりました|わかりました|'
+_BACKCHANNEL_TOKEN = (
+    r'(?:はい|はいはい|ええ|うん|うんうん|なるほど|なるほどですね|そうですね|そうなんですね|'
+    r'ああ|あー|あ|ええと|えーと|承知しました|分かりました|わかりました|'
     r'ありがとうございます|ありがとうございました|よろしくお願いいたします|よろしくお願いします)'
-    r'(?:[、,\s]+(?:はい|ええ|うん|なるほど|そうですね|そうなんですね|ありがとうございます|よろしくお願いいたします|よろしくお願いします))*'
-    r')[。！!？?\s]*$'
+)
+_BACKCHANNEL_RE = re.compile(
+    rf'^(?:{_BACKCHANNEL_TOKEN}(?:[、,\s]*{_BACKCHANNEL_TOKEN})*)[。！!？?\s]*$'
 )
 
 
@@ -177,12 +178,17 @@ class DialogueState:
         if utterance.speaker == Speaker.INTERVIEWER:
             if not bc:
                 self._pending_interviewer_ids.append(turn_id)
+            # Default-attach every utterance (including backchannels and pending interviewer speech)
+            # to the active topic immediately so UI only performs one action: creating a new topic on SHIFT.
+            self._attach_to_active_topic((turn_id,))
         else:
-            # Substantive user speech attaches to the active topic and clears any prior
-            # unanswered setup/confirmation buffer (e.g., connectivity check answered by user).
+            # Always attach applicant utterances (including backchannels) to the active topic;
+            # substantive speech also clears any prior unanswered interviewer buffer and extracts spoken points.
             if not bc:
                 self._pending_interviewer_ids.clear()
                 self._attach_to_active_topic((turn_id,), spoken_points=extract_spoken_points_local(utterance.text))
+            else:
+                self._attach_to_active_topic((turn_id,))
         return rec
 
     def _attach_to_active_topic(self, turn_ids: Sequence[str], *, spoken_points: Sequence[str] = ()) -> None:
@@ -222,6 +228,26 @@ class DialogueState:
         topic = self.active_topic
         return topic.spoken_points if topic is not None else ()
 
+    def _has_substantive_user_utterance(self, topic: TopicSegment) -> bool:
+        return any(
+            tid in self._by_id
+            and self._by_id[tid].utterance.speaker == Speaker.USER
+            and not self._by_id[tid].backchannel
+            for tid in topic.utterance_ids
+        )
+
+    def _should_absorb_consecutive_shift(self, cur: TopicSegment, analysis: TurnAnalysis) -> bool:
+        """Prevent duplicate SHIFT when an interviewer splits one topic intro + question without an applicant answer."""
+        if self._has_substantive_user_utterance(cur):
+            return False
+        if analysis.topic_label and cur.label and analysis.topic_label == cur.label:
+            return True
+        if not cur.intents or cur.intents == ('no_action',):
+            return True
+        if analysis.intents and set(cur.intents) == set(analysis.intents):
+            return True
+        return False
+
     def apply_analysis(self, analysis: TurnAnalysis) -> TopicSegment | None:
         """Apply a mid-stage analyzer decision to Layer 2 TopicSegments."""
         if analysis.action == TurnAction.WAIT:
@@ -230,7 +256,15 @@ class DialogueState:
         consumed_ids = tuple(analysis.utterance_ids or self._pending_interviewer_ids)
         self._pending_interviewer_ids.clear()
 
-        if analysis.action == TurnAction.CONTINUE and self.active_topic is not None:
+        active = self.active_topic
+        effective_continue = (
+            active is not None
+            and (
+                analysis.action == TurnAction.CONTINUE
+                or (analysis.action == TurnAction.SHIFT and self._should_absorb_consecutive_shift(active, analysis))
+            )
+        )
+        if effective_continue:
             for idx in range(len(self._topics) - 1, -1, -1):
                 if self._topics[idx].status == TopicStatus.ACTIVE:
                     cur = self._topics[idx]
@@ -248,10 +282,14 @@ class DialogueState:
                     self._topics[idx] = updated
                     return updated
 
-        # SHIFT (or CONTINUE when no active topic exists yet): close previous active topic and start a new one.
+        # SHIFT (or first topic creation): detach consumed_ids from the tail of the previous active topic
+        # (where they were default-attached on record()) and move them into the newly created TopicSegment.
+        consumed_set = set(consumed_ids)
         for idx in range(len(self._topics)):
             if self._topics[idx].status == TopicStatus.ACTIVE:
-                self._topics[idx] = replace(self._topics[idx], status=TopicStatus.CLOSED)
+                cur = self._topics[idx]
+                remaining = tuple(tid for tid in cur.utterance_ids if tid not in consumed_set)
+                self._topics[idx] = replace(cur, status=TopicStatus.CLOSED, utterance_ids=remaining)
 
         new_topic = TopicSegment(
             topic_id=f'topic-{len(self._topics) + 1:03d}',
@@ -278,7 +316,7 @@ class DialogueState:
         topic_utts = tuple(
             self._by_id[tid].utterance
             for tid in topic.utterance_ids
-            if tid in self._by_id
+            if tid in self._by_id and not self._by_id[tid].backchannel
         )
         if not topic_utts:
             return None

@@ -278,3 +278,58 @@ def test_document_index_catalog_and_dialogue_eval_engine():
     assert report.summary.total_turns_evaluated == 45
     assert report.topics
     assert report.mismatch_turn_indices()
+
+
+def test_default_attach_and_shift_only_split_with_consecutive_shift_guard():
+    # Backchannel variants caught by 0ms filter
+    for text in ('あーなるほど。', 'ああなるほど。', 'はいはい。', 'はいなるほど。'):
+        assert is_backchannel(text) is True
+
+    state = DialogueState()
+    state.record('t1', _u(1, Speaker.INTERVIEWER, '自己紹介をお願いします。'))
+    t_intro = state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='自己紹介',
+        resolved_question='自己紹介をお願いします。',
+        parts=(AnalyzedPart('self_intro'),),
+    ))
+    assert t_intro is not None
+
+    # Every subsequent utterance (backchannel AND interviewer speech) default-attaches to active_topic immediately
+    state.record('t2', _u(2, Speaker.USER, '水野遥と申します。経営学部4年です。'))
+    state.record('t3', _u(3, Speaker.INTERVIEWER, 'あーなるほど。'))
+    state.record('t4', _u(4, Speaker.INTERVIEWER, 'では次に学園祭の受付班について聞かせてください。'))
+    assert 't3' in state.active_topic.utterance_ids
+    assert 't4' in state.active_topic.utterance_ids
+
+    # WAIT does not move t4 out of active_topic
+    state.apply_analysis(TurnAnalysis(action=TurnAction.WAIT))
+    assert 't4' in state.active_topic.utterance_ids
+
+    # Genuine SHIFT detaches t4 from the previous topic into the newly created topic (leaving t3 backchannel behind)
+    t_fest = state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='学園祭エピソード',
+        resolved_question='学園祭の受付班について教えてください。',
+        parts=(AnalyzedPart('no_action'),),
+    ))
+    assert t_fest is not None
+    assert len(state.topics) == 2
+    assert 't3' in state.topics[0].utterance_ids
+    assert 't4' not in state.topics[0].utterance_ids
+    assert state.topics[1].utterance_ids == ('t4',)
+
+    # Consecutive SHIFT before any substantive applicant answer (only backchannel "はい。") is absorbed as CONTINUE
+    state.record('t5', _u(5, Speaker.USER, 'はい。'))
+    state.record('t6', _u(6, Speaker.INTERVIEWER, '具体的にどういう状況で滞留に気づきましたか？'))
+    absorbed = state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='学園祭エピソード',
+        resolved_question='具体的にどういう状況で滞留に気づきましたか？',
+        parts=(AnalyzedPart('experience'),),
+    ))
+    assert absorbed is not None
+    assert len(state.topics) == 2
+    assert absorbed.topic_id == t_fest.topic_id
+    assert absorbed.intents == ('experience',)
+    assert 't5' in absorbed.utterance_ids and 't6' in absorbed.utterance_ids

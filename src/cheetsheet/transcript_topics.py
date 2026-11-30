@@ -136,11 +136,16 @@ def topic_map_from_dialogue_state(state: DialogueState) -> dict[int, TopicMeta]:
     last_meta = TopicMeta(topic_id='setup', label='挨拶・準備', intents=(), waiting=False)
     for rec in state.utterances:
         assigned = topic_by_turn.get(rec.turn_id)
+        is_waiting = rec.turn_id in pending_ids
         if assigned is not None:
             last_meta = assigned
-            result[rec.utterance.end_ns] = assigned
+            result[rec.utterance.end_ns] = TopicMeta(
+                topic_id=assigned.topic_id,
+                label=assigned.label,
+                intents=assigned.intents,
+                waiting=is_waiting,
+            )
         else:
-            is_waiting = rec.turn_id in pending_ids
             result[rec.utterance.end_ns] = TopicMeta(
                 topic_id=last_meta.topic_id,
                 label=last_meta.label,
