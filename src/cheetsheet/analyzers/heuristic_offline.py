@@ -42,10 +42,10 @@ class HeuristicDialogueAnalyzer:
         glossary: Sequence[str] = (),
     ) -> TurnAnalysis:
         del settings, catalog, glossary
-        pending = state.pending_interviewer_utterances()
+        pending = state.pending_interviewer_units()
         if not pending:
             return TurnAnalysis(action=TurnAction.WAIT)
-        latest_text = pending[-1].utterance.text.strip()
+        latest_text = pending[-1].text.strip()
         if pending[-1].backchannel:
             return TurnAnalysis(action=TurnAction.WAIT)
         if _CONNECTIVITY_RE.search(latest_text) and '自己紹介' not in latest_text:
@@ -55,7 +55,7 @@ class HeuristicDialogueAnalyzer:
                 topic_label='' if action == TurnAction.CONTINUE else '挨拶・接続確認',
                 resolved_question='',
                 parts=(AnalyzedPart('no_action'),),
-                utterance_ids=tuple(r.turn_id for r in pending),
+                utterance_ids=tuple(u.unit_id for u in pending),
             )
         if _CLOSING_RE.search(latest_text):
             return TurnAnalysis(
@@ -63,12 +63,12 @@ class HeuristicDialogueAnalyzer:
                 topic_label='クロージング',
                 resolved_question=latest_text,
                 parts=(AnalyzedPart('closing'),),
-                utterance_ids=tuple(r.turn_id for r in pending),
+                utterance_ids=tuple(u.unit_id for u in pending),
             )
         if not _QUESTION_END_RE.search(latest_text):
             return TurnAnalysis(action=TurnAction.WAIT)
 
-        combined = '\n'.join(r.utterance.text.strip() for r in pending)
+        combined = '\n'.join(u.text.strip() for u in pending)
         intent = 'experience'
         if '自己紹介' in combined:
             intent = 'self_intro'
@@ -89,7 +89,7 @@ class HeuristicDialogueAnalyzer:
             topic_label=active.label if (action == TurnAction.CONTINUE and active is not None) else intent,
             resolved_question=combined,
             parts=(AnalyzedPart(intent),),
-            utterance_ids=tuple(r.turn_id for r in pending),
+            utterance_ids=tuple(u.unit_id for u in pending),
         )
 
 

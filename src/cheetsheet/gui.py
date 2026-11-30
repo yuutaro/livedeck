@@ -27,6 +27,8 @@ from .dialogue_eval_view import DialogueEvalPage
 from .generation import _StaticPlanner, dialogue_analyzer, routed_model
 from .intent import IntentPlanner
 from .intent_badges import IntentBadges
+from .refiner_eval_view import RefinerEvalPage
+from .refiners import DEFAULT_REFINER, build_refiner, list_refiners
 from .replay import cutoff_at, gold_labels, replay_turns
 from .responders import DEFAULT_RESPONDER, get_responder
 from .session import AnswerGeneration, DialogueAnswerGeneration
@@ -49,7 +51,7 @@ _STYLE = """
 QWidget { font-size: 14px; color: #f1f3f6; }
 QMainWindow, QTabWidget::pane { background: #1d232a; }
 QTabWidget::pane { border: 0; border-top: 1px solid #343d48; }
-QTabBar::tab { color: #aab3bf; padding: 12px 28px; border-bottom: 2px solid transparent; }
+QTabBar::tab { color: #aab3bf; padding: 12px 20px; border-bottom: 2px solid transparent; }
 QTabBar::tab:hover { background: #262e38; color: white; }
 QTabBar::tab:selected { color: white; border-bottom-color: #605dff; }
 QLabel#headline { font-size: 24px; font-weight: bold; }
@@ -119,6 +121,7 @@ def text_view():
 
 class SettingsPage(QWidget):
     analyzer_changed = Signal(str)
+    refiner_changed = Signal(str)
 
     def __init__(self, storage: QSettings, sources, playback_streams):
         super().__init__()
@@ -168,6 +171,11 @@ class SettingsPage(QWidget):
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
         form.addRow('開発者モード', self.developer_mode)
+        self.refiner = QComboBox()
+        self.refiner.setAccessibleName('文章整形器')
+        self.refiner.currentIndexChanged.connect(self._on_refiner_changed)
+        form.addRow('文章整形器', self.refiner)
+        self.refresh_refiners(selected=storage.value('dev/refiner', DEFAULT_REFINER))
         self.analyzer = QComboBox()
         self.analyzer.setAccessibleName('中段アナライザ')
         self.analyzer.currentIndexChanged.connect(self._on_analyzer_changed)
@@ -272,8 +280,46 @@ class SettingsPage(QWidget):
             self.storage.setValue('dev/analyzer', name)
             self.analyzer_changed.emit(name)
 
+    def refresh_refiners(self, selected: str | None = None):
+        target = selected or self.refiner.currentData() or DEFAULT_REFINER
+        self.refiner.blockSignals(True)
+        try:
+            self.refiner.clear()
+            for spec in list_refiners():
+                self.refiner.addItem(spec.id, spec.id)
+                self.refiner.setItemData(self.refiner.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+            idx = self.refiner.findData(target)
+            self.refiner.setCurrentIndex(max(0, idx))
+        finally:
+            self.refiner.blockSignals(False)
+
+    def set_refiner(self, name: str):
+        idx = self.refiner.findData(name)
+        if idx < 0:
+            self.refresh_refiners(selected=name)
+            return
+        if self.refiner.currentIndex() != idx:
+            self.refiner.blockSignals(True)
+            try:
+                self.refiner.setCurrentIndex(idx)
+            finally:
+                self.refiner.blockSignals(False)
+            self.storage.setValue('dev/refiner', name)
+
+    def _on_refiner_changed(self):
+        name = self.refiner.currentData()
+        if name:
+            self.storage.setValue('dev/refiner', name)
+            self.refiner_changed.emit(name)
+
     def _update_developer_rows(self, enabled: bool):
+        self.form.setRowVisible(self.refiner, enabled)
         self.form.setRowVisible(self.analyzer, enabled)
+
+    def selected_refiner(self) -> str:
+        if not self.developer_mode.isChecked():
+            return DEFAULT_REFINER
+        return self.refiner.currentData() or DEFAULT_REFINER
 
     def selected_analyzer(self) -> str:
         if not self.developer_mode.isChecked():
@@ -1070,14 +1116,30 @@ class MainWindow(QMainWindow):
         self.stt_eval_page = STTEvalPage(self.settings.llm_config, repo_root=repo_root)
         self.stt_eval_page.busy_changed.connect(self._buttons)
         self.tabs.addTab(self.stt_eval_page, 'STT 評価')
+        self.refiner_eval_page = RefinerEvalPage(
+            repo_root=repo_root,
+            llm_config_provider=self.settings.llm_config,
+            workspace_provider=lambda: (
+                self.workspace_page.workspace.root if self.workspace_page.workspace is not None else None
+            ),
+        )
+        self.refiner_eval_page.busy_changed.connect(self._buttons)
+        self.tabs.addTab(self.refiner_eval_page, '文章整形評価')
         self.dialogue_eval_page = DialogueEvalPage(self.settings.llm_config, repo_root=repo_root)
         self.dialogue_eval_page.busy_changed.connect(self._buttons)
         self.tabs.addTab(self.dialogue_eval_page, 'アナライザ評価')
         self.tabs.addTab(self.review, '回答案評価')
+        self.settings.refiner_changed.connect(self._sync_refiner)
+        self.refiner_eval_page.refiner_changed.connect(self._sync_refiner)
+        self._sync_refiner(self.settings.refiner.currentData() or DEFAULT_REFINER)
         self.settings.analyzer_changed.connect(self._sync_analyzer)
         self.dialogue_eval_page.analyzer_changed.connect(self._sync_analyzer)
         self.replay.analyzer_changed.connect(self._sync_analyzer)
         self._sync_analyzer(self.settings.analyzer.currentData() or DEFAULT_ANALYZER)
+
+    def _sync_refiner(self, name: str):
+        self.settings.set_refiner(name)
+        self.refiner_eval_page.set_refiner(name)
 
     def _sync_analyzer(self, name: str):
         self.settings.set_analyzer(name)
@@ -1141,9 +1203,12 @@ class MainWindow(QMainWindow):
         self._buttons()
 
     def _developer_mode(self, enabled):
-        if not enabled and self.tabs.currentWidget() in (self.stt_eval_page, self.dialogue_eval_page, self.review):
+        if not enabled and self.tabs.currentWidget() in (
+            self.stt_eval_page, self.refiner_eval_page, self.dialogue_eval_page, self.review,
+        ):
             self.tabs.setCurrentWidget(self.settings)
         self.tabs.setTabVisible(self.tabs.indexOf(self.stt_eval_page), enabled)
+        self.tabs.setTabVisible(self.tabs.indexOf(self.refiner_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.dialogue_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
 
@@ -1183,6 +1248,7 @@ class MainWindow(QMainWindow):
         workspace_available = (not self.session.capture.running and self.replay.job is None
                                and self.single_turn_page.job is None
                                and self.stt_eval_page.worker is None
+                               and self.refiner_eval_page.worker is None
                                and self.dialogue_eval_page.worker is None)
         self.workspace_page.setEnabled(workspace_available)
         for button in self.workspace_buttons:
@@ -1226,6 +1292,7 @@ class MainWindow(QMainWindow):
             llm_cfg = self.settings.llm_config()
             use_default = self.model_factory is routed_model
             analyzer_name = self.settings.selected_analyzer()
+            refiner_name = self.settings.selected_refiner()
             ws_tags = ws.tags()
             model = (routed_model(llm_cfg,
                                   analyzer_name=analyzer_name,
@@ -1234,6 +1301,7 @@ class MainWindow(QMainWindow):
                      if use_default else self.model_factory(llm_cfg))
             analyzer = (dialogue_analyzer(llm_cfg, analyzer_name=analyzer_name, tags=ws_tags)
                         if use_default else None)
+            refiner = build_refiner(refiner_name, llm_cfg) if use_default else build_refiner('passthrough')
             paths = (audio_dir / 'interviewer.wav', audio_dir / 'applicant.wav')
             snap = snapshot_path if snapshot_path is not None else (self.repo_root / 'eval/results/e2e-latest.json')
             self.session.start_replay_e2e(
@@ -1244,6 +1312,7 @@ class MainWindow(QMainWindow):
                 auto_answer=auto_answer,
                 avoid_repetition=self.settings.avoid_repetition.isChecked(),
                 analyzer=analyzer,
+                refiner=refiner,
                 speed=speed,
                 monitor_audio=monitor_audio,
                 snapshot_path=snap,
@@ -1251,6 +1320,7 @@ class MainWindow(QMainWindow):
                     'workspace': ws.root.name,
                     'audio_set': f'{audio_dir.parent.name}/{audio_dir.name}',
                     'model': llm_cfg.model,
+                    'refiner': refiner_name if use_default else 'passthrough',
                     'analyzer': analyzer_name if use_default else 'custom',
                     'stt_initial_prompt': ws.stt_initial_prompt(),
                 },
@@ -1265,6 +1335,7 @@ class MainWindow(QMainWindow):
             monitor, mic, settings, search, config = self.settings.session_inputs(self.workspace_page.workspace)
             use_default = self.model_factory is routed_model
             analyzer_name = self.settings.selected_analyzer()
+            refiner_name = self.settings.selected_refiner()
             ws_tags = (self.workspace_page.workspace.tags()
                        if self.workspace_page.workspace is not None else default_tag_registry())
             model = (routed_model(config,
@@ -1273,10 +1344,12 @@ class MainWindow(QMainWindow):
                                   tags=ws_tags)
                      if use_default else self.model_factory(config))
             analyzer = dialogue_analyzer(config, analyzer_name=analyzer_name, tags=ws_tags) if use_default else None
+            refiner = build_refiner(refiner_name, config) if use_default else build_refiner('passthrough')
             self.session.start(monitor, mic, settings, search, model,
                                auto_answer=self.settings.auto.isChecked(),
                                avoid_repetition=self.settings.avoid_repetition.isChecked(),
-                               analyzer=analyzer)
+                               analyzer=analyzer,
+                               refiner=refiner)
         except (ValueError, OSError) as exc:
             self.tabs.setCurrentWidget(self.settings)
             self.settings.show_notice(str(exc), "error")
@@ -1286,8 +1359,12 @@ class MainWindow(QMainWindow):
 
     def _transcript(self):
         view = self.interview
-        turns = [Fragment(turn.speaker, turn.start_ns, turn.end_ns, turn.text)
-                 for turn in self.session.interview.history]
+        units = self.session.dialogue.units
+        if units:
+            turns = [Fragment(unit.speaker, unit.start_ns, unit.end_ns, unit.text) for unit in units]
+        else:
+            turns = [Fragment(turn.speaker, turn.start_ns, turn.end_ns, turn.text)
+                     for turn in self.session.interview.history]
         turns.extend(Fragment(speaker, start, start, text, False)
                      for speaker, text in self.session.interims.items() if text
                      for start in (self.session.interim_starts[speaker],))
@@ -1316,6 +1393,7 @@ class MainWindow(QMainWindow):
             self.replay.job.wait()
         self.single_turn_page.stop_worker()
         self.stt_eval_page.stop_worker()
+        self.refiner_eval_page.stop_worker()
         self.dialogue_eval_page.stop_worker()
         self.session.close()
         super().closeEvent(event)

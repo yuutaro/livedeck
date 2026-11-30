@@ -8,10 +8,11 @@ from time import monotonic_ns
 from typing import NamedTuple
 
 from .analyzers import DEFAULT_ANALYZER, DialogueAnalyzer, build_analyzer, invoke_analyzer
-from .core import AnswerPlan, Cutoff, Interview
-from .dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
+from .core import AnswerPlan, Cutoff, Interview, Speaker
+from .dialogue import AnalyzedPart, DialogueState, RefinementResult, TurnAction, TurnAnalysis
 from .intent import IntentPlanner
 from .llm import LLMError, OpenAIAnswerModel
+from .refiners import TranscriptRefiner, invoke_refiner
 from .responders import DEFAULT_RESPONDER, get_responder
 from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 
@@ -110,17 +111,38 @@ async def analyze_and_generate(
     *,
     force: bool = False,
     avoid_repetition: bool = True,
+    refiner: TranscriptRefiner | None = None,
+    on_refinement=None,
     on_analysis=None,
     on_question=None,
 ) -> tuple[TurnAnalysis | None, Timing | None, str]:
-    """2-hop pipeline: (1) mid-stage DialogueAnalyzer -> (2) topic-scoped search + responder stream.
+    """3-stage pipeline: (1.5) optional TranscriptRefiner -> (2) DialogueAnalyzer -> (3) Responder stream.
 
     When `analyzer` returns WAIT and `force` is False, skips answer generation without error.
     When `force` is True (manual user trigger), forces answer generation using `cutoff_fallback`.
+    Refiner errors safely fall back to unrefined provisional SpeechUnits so answer generation never stalls.
     """
     working = state.clone()
     catalog = search.catalog() if hasattr(search, 'catalog') else ()
     glossary = search.glossary_hints() if hasattr(search, 'glossary_hints') else ()
+    if refiner is not None and working.pending_interviewer_ids:
+        try:
+            ref_timeout = getattr(getattr(refiner, 'spec', None), 'timeout_s', 8.0)
+            async with asyncio.timeout(ref_timeout):
+                ref_result: RefinementResult = await invoke_refiner(
+                    refiner,
+                    working,
+                    Speaker.INTERVIEWER,
+                    glossary=glossary,
+                    target_unit_ids=working.pending_interviewer_ids,
+                )
+            if ref_result.changed:
+                working.apply_refinement(ref_result)
+                if on_refinement is not None:
+                    on_refinement(ref_result)
+        except (TimeoutError, LLMError, Exception):
+            # Safe degradation: keep provisional SpeechUnits and continue to Analyzer.
+            pass
     try:
         timeout_s = getattr(getattr(analyzer, 'spec', None), 'timeout_s', 12.0)
         async with asyncio.timeout(timeout_s):

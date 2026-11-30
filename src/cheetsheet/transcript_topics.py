@@ -117,10 +117,10 @@ class PairedTurnRow:
 
 
 def topic_map_from_dialogue_state(state: DialogueState) -> dict[int, TopicMeta]:
-    """Build an end_ns -> TopicMeta map directly from live/replay DialogueState."""
-    if not state.utterances:
+    """Build an end_ns -> TopicMeta map directly from live/replay DialogueState Layer 2 SpeechUnits."""
+    if not state.units:
         return {}
-    topic_by_turn: dict[str, TopicMeta] = {}
+    topic_by_unit: dict[str, TopicMeta] = {}
     for topic in state.topics:
         meta = TopicMeta(
             topic_id=topic.topic_id,
@@ -128,25 +128,25 @@ def topic_map_from_dialogue_state(state: DialogueState) -> dict[int, TopicMeta]:
             intents=topic.intents,
             waiting=False,
         )
-        for tid in topic.utterance_ids:
-            topic_by_turn[tid] = meta
+        for uid in topic.unit_ids:
+            topic_by_unit[uid] = meta
 
     pending_ids = set(state.pending_interviewer_ids)
     result: dict[int, TopicMeta] = {}
     last_meta = TopicMeta(topic_id='setup', label='挨拶・準備', intents=(), waiting=False)
-    for rec in state.utterances:
-        assigned = topic_by_turn.get(rec.turn_id)
-        is_waiting = rec.turn_id in pending_ids
+    for unit in state.units:
+        assigned = topic_by_unit.get(unit.unit_id)
+        is_waiting = unit.unit_id in pending_ids
         if assigned is not None:
             last_meta = assigned
-            result[rec.utterance.end_ns] = TopicMeta(
+            result[unit.end_ns] = TopicMeta(
                 topic_id=assigned.topic_id,
                 label=assigned.label,
                 intents=assigned.intents,
                 waiting=is_waiting,
             )
         else:
-            result[rec.utterance.end_ns] = TopicMeta(
+            result[unit.end_ns] = TopicMeta(
                 topic_id=last_meta.topic_id,
                 label=last_meta.label,
                 intents=last_meta.intents,

@@ -110,15 +110,15 @@ class ProductFidelityAnalyzer(LLMDialogueAnalyzer):
         q = base.resolved_question
         if not q or not products:
             return base
-        pending = [r.utterance.text for r in state.pending_interviewer_utterances()]
+        pending = [u.text for u in state.pending_interviewer_units()]
         options = _options(q, pending, [(n, _product_keys(n, r)) for n, r in products])
         if not options:
             return base
         schema = {'name': 'product_spelling_choices', 'strict': True, 'schema': {
             'type': 'object', 'additionalProperties': False, 'required': ['choices'], 'properties': {
                 'choices': {'type': 'array', 'items': {'type': 'integer', 'enum': list(range(len(options)))}}}}}
-        payload = {'直近会話': [{'話者': r.utterance.speaker.value, '発言': r.utterance.text}
-                            for r in state.utterances[-8:]], '確定質問': q,
+        payload = {'直近会話': [{'話者': u.speaker.value, '発言': u.text}
+                            for u in state.units[-8:]], '確定質問': q,
                    '候補': [{'番号': i, '開始': o.start, '原表記': o.source, '商品名': o.name}
                            for i, o in enumerate(options)]}
         try:

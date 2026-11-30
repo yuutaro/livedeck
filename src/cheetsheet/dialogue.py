@@ -1,7 +1,7 @@
-"""Two-layer dialogue state (Utterance / TopicSegment) and shared normalization utilities.
+"""Three-layer dialogue state (Raw STTChunk -> SpeechUnit -> TopicSegment) and shared utilities.
 
-Pluggable mid-stage analyzers live under `cheetsheet.analyzers` and are re-exported here
-for backwards compatibility.
+Pluggable mid-stage analyzers live under `cheetsheet.analyzers` and pluggable Stage 1.5
+refiners live under `cheetsheet.refiners`.
 """
 
 from __future__ import annotations
@@ -50,18 +50,59 @@ class TurnAnalysis:
 
 
 @dataclass(frozen=True, slots=True)
+class SpeechUnit:
+    """Layer 2 semantic utterance entity (1:1 with GUI transcript bubble and TopicSegment member)."""
+
+    unit_id: str
+    speaker: Speaker
+    start_ns: int
+    end_ns: int
+    text: str
+    source_chunk_ids: tuple[str, ...] = ()
+    backchannel: bool = False
+    refined: bool = False
+
+    def to_utterance(self) -> Utterance:
+        return Utterance(self.speaker, self.start_ns, self.end_ns, self.text)
+
+
+@dataclass(frozen=True, slots=True)
+class RefinementResult:
+    """Atomic Layer 2 replacement produced by a Stage 1.5 TranscriptRefiner.
+
+    Supports 1->1 (typo fix), N->1 (merge), 1->N (split), and N->M (re-segment) edits.
+    """
+
+    replace_unit_ids: tuple[str, ...] = ()
+    new_units: tuple[SpeechUnit, ...] = ()
+    refiner_id: str = ''
+    changed: bool = False
+    latency_ms: int = 0
+    warning: str = ''
+
+
+@dataclass(frozen=True, slots=True)
 class TopicSegment:
+    """Layer 3 topic segment defined over Layer 2 SpeechUnit IDs."""
+
     topic_id: str
     label: str
     status: TopicStatus
-    utterance_ids: tuple[str, ...] = ()
+    unit_ids: tuple[str, ...] = ()
     resolved_question: str = ''
     intents: tuple[str, ...] = ()
     spoken_points: tuple[str, ...] = ()
 
+    @property
+    def utterance_ids(self) -> tuple[str, ...]:
+        """Backwards-compatible alias for `unit_ids`."""
+        return self.unit_ids
+
 
 @dataclass(frozen=True, slots=True)
 class RecordedUtterance:
+    """Layer 1 immutable raw STT chunk."""
+
     turn_id: str
     utterance: Utterance
     backchannel: bool = False
@@ -113,19 +154,28 @@ def extract_spoken_points_local(text: str, *, max_points: int = 3) -> tuple[str,
 
 
 class DialogueState:
-    """Maintains Layer 1 (immutable raw utterances) and Layer 2 (structured TopicSegments)."""
+    """Maintains 3-layer dialogue state:
+
+    - Layer 1 (`raw_chunks` / `utterances`): immutable raw STT chunks
+    - Layer 2 (`units`): refined semantic SpeechUnits (1:1 with GUI bubbles)
+    - Layer 3 (`topics`): TopicSegments defined over Layer 2 SpeechUnit IDs
+    """
 
     def __init__(self) -> None:
-        self._utterances: list[RecordedUtterance] = []
-        self._by_id: dict[str, RecordedUtterance] = {}
+        self._raw_chunks: list[RecordedUtterance] = []
+        self._raw_by_id: dict[str, RecordedUtterance] = {}
+        self._units: list[SpeechUnit] = []
+        self._units_by_id: dict[str, SpeechUnit] = {}
         self._topics: list[TopicSegment] = []
         self._pending_interviewer_ids: list[str] = []
 
     def clone(self) -> DialogueState:
         """Return an independent shallow copy safe to inspect/advance on a worker thread."""
         copied = DialogueState()
-        copied._utterances = list(self._utterances)
-        copied._by_id = dict(self._by_id)
+        copied._raw_chunks = list(self._raw_chunks)
+        copied._raw_by_id = dict(self._raw_by_id)
+        copied._units = list(self._units)
+        copied._units_by_id = dict(self._units_by_id)
         copied._topics = list(self._topics)
         copied._pending_interviewer_ids = list(self._pending_interviewer_ids)
         return copied
@@ -138,15 +188,35 @@ class DialogueState:
         for idx, utt in enumerate(history, 1):
             state.record(f'c{idx:04d}', utt)
         q = cutoff.question.strip()
-        if q and (not state.pending_interviewer_ids or state._by_id[state.pending_interviewer_ids[-1]].utterance.text.strip() != q):
+        if q and (
+            not state.pending_interviewer_ids
+            or state._units_by_id[state.pending_interviewer_ids[-1]].text.strip() != q
+        ):
             end_ns = max((u.end_ns for u in history), default=cutoff.time_ns)
             start_ns = min(end_ns, cutoff.time_ns)
             state.record(f'c{len(history) + 1:04d}', Utterance(Speaker.INTERVIEWER, start_ns, max(start_ns, end_ns), q))
         return state
 
     @property
+    def raw_chunks(self) -> tuple[RecordedUtterance, ...]:
+        """Layer 1: immutable raw STT chunks."""
+        return tuple(self._raw_chunks)
+
+    @property
     def utterances(self) -> tuple[RecordedUtterance, ...]:
-        return tuple(self._utterances)
+        """Backwards-compatible alias for Layer 1 `raw_chunks`."""
+        return tuple(self._raw_chunks)
+
+    @property
+    def units(self) -> tuple[SpeechUnit, ...]:
+        """Layer 2: semantic SpeechUnits (1:1 with GUI transcript bubbles)."""
+        return tuple(self._units)
+
+    def raw_chunk_by_id(self, chunk_id: str) -> RecordedUtterance | None:
+        return self._raw_by_id.get(chunk_id)
+
+    def unit_by_id(self, unit_id: str) -> SpeechUnit | None:
+        return self._units_by_id.get(unit_id)
 
     @property
     def topics(self) -> tuple[TopicSegment, ...]:
@@ -161,45 +231,155 @@ class DialogueState:
 
     @property
     def pending_interviewer_ids(self) -> tuple[str, ...]:
+        """Pending interviewer Layer 2 SpeechUnit IDs."""
         return tuple(self._pending_interviewer_ids)
 
+    def pending_interviewer_units(self) -> tuple[SpeechUnit, ...]:
+        """Return pending interviewer Layer 2 SpeechUnits."""
+        return tuple(self._units_by_id[uid] for uid in self._pending_interviewer_ids if uid in self._units_by_id)
+
     def pending_interviewer_utterances(self) -> tuple[RecordedUtterance, ...]:
-        return tuple(self._by_id[tid] for tid in self._pending_interviewer_ids if tid in self._by_id)
+        """Backwards-compatible view of pending interviewer SpeechUnits as RecordedUtterance."""
+        return tuple(
+            RecordedUtterance(
+                turn_id=unit.unit_id,
+                utterance=unit.to_utterance(),
+                backchannel=unit.backchannel,
+            )
+            for unit in self.pending_interviewer_units()
+        )
+
+    def units_for_topic(self, topic: TopicSegment) -> tuple[SpeechUnit, ...]:
+        return tuple(self._units_by_id[uid] for uid in topic.unit_ids if uid in self._units_by_id)
+
+    def topic_id_for_unit(self, unit_id: str) -> str | None:
+        for topic in reversed(self._topics):
+            if unit_id in topic.unit_ids:
+                return topic.topic_id
+        return None
 
     def record(self, turn_id: str, utterance: Utterance) -> RecordedUtterance:
-        """Append a finalized real utterance to Layer 1 without ever mutating raw text."""
-        if turn_id in self._by_id:
+        """Append a finalized STT chunk to Layer 1 and project a provisional 1:1 SpeechUnit to Layer 2."""
+        if turn_id in self._raw_by_id:
             raise ValueError(f'重複した発話 ID です: {turn_id}')
         bc = is_backchannel(utterance.text)
         rec = RecordedUtterance(turn_id=turn_id, utterance=utterance, backchannel=bc)
-        self._utterances.append(rec)
-        self._by_id[turn_id] = rec
+        self._raw_chunks.append(rec)
+        self._raw_by_id[turn_id] = rec
+
+        unit = SpeechUnit(
+            unit_id=turn_id,
+            speaker=utterance.speaker,
+            start_ns=utterance.start_ns,
+            end_ns=utterance.end_ns,
+            text=utterance.text,
+            source_chunk_ids=(turn_id,),
+            backchannel=bc,
+            refined=False,
+        )
+        self._units.append(unit)
+        self._units_by_id[unit.unit_id] = unit
 
         if utterance.speaker == Speaker.INTERVIEWER:
             if not bc:
-                self._pending_interviewer_ids.append(turn_id)
-            # Default-attach every utterance (including backchannels and pending interviewer speech)
+                self._pending_interviewer_ids.append(unit.unit_id)
+            # Default-attach every unit (including backchannels and pending interviewer speech)
             # to the active topic immediately so UI only performs one action: creating a new topic on SHIFT.
-            self._attach_to_active_topic((turn_id,))
+            self._attach_to_active_topic((unit.unit_id,))
         else:
-            # Always attach applicant utterances (including backchannels) to the active topic;
+            # Always attach applicant units (including backchannels) to the active topic;
             # substantive speech also clears any prior unanswered interviewer buffer and extracts spoken points.
             if not bc:
                 self._pending_interviewer_ids.clear()
-                self._attach_to_active_topic((turn_id,), spoken_points=extract_spoken_points_local(utterance.text))
+                self._attach_to_active_topic((unit.unit_id,), spoken_points=extract_spoken_points_local(utterance.text))
             else:
-                self._attach_to_active_topic((turn_id,))
+                self._attach_to_active_topic((unit.unit_id,))
         return rec
 
-    def _attach_to_active_topic(self, turn_ids: Sequence[str], *, spoken_points: Sequence[str] = ()) -> None:
-        if not turn_ids or not self._topics:
+    def apply_refinement(self, result: RefinementResult) -> tuple[SpeechUnit, ...]:
+        """Atomically replace Layer 2 SpeechUnits and propagate ID updates to pending buffer & Layer 3 topics."""
+        if not result.changed or not result.replace_unit_ids:
+            return ()
+        replace_set = set(result.replace_unit_ids)
+        matched_positions = [i for i, u in enumerate(self._units) if u.unit_id in replace_set]
+        if not matched_positions:
+            return ()
+
+        first_idx = min(matched_positions)
+        new_units = tuple(result.new_units)
+        new_unit_ids = tuple(u.unit_id for u in new_units)
+
+        # 1. Replace in Layer 2 `_units` and `_units_by_id`.
+        updated_units: list[SpeechUnit] = []
+        inserted = False
+        for i, u in enumerate(self._units):
+            if i == first_idx and not inserted:
+                updated_units.extend(new_units)
+                inserted = True
+            if u.unit_id in replace_set:
+                self._units_by_id.pop(u.unit_id, None)
+                continue
+            updated_units.append(u)
+        if not inserted:
+            updated_units.extend(new_units)
+        self._units = updated_units
+        for u in new_units:
+            self._units_by_id[u.unit_id] = u
+
+        # 2. Replace in `_pending_interviewer_ids`.
+        if any(uid in replace_set for uid in self._pending_interviewer_ids):
+            pending_new = [
+                u.unit_id for u in new_units
+                if u.speaker == Speaker.INTERVIEWER and not u.backchannel
+            ]
+            new_pending: list[str] = []
+            pending_inserted = False
+            for uid in self._pending_interviewer_ids:
+                if uid in replace_set:
+                    if not pending_inserted:
+                        new_pending.extend(pending_new)
+                        pending_inserted = True
+                    continue
+                new_pending.append(uid)
+            self._pending_interviewer_ids = list(dict.fromkeys(new_pending))
+
+        # 3. Replace in Layer 3 `TopicSegment.unit_ids` and refresh applicant `spoken_points`.
+        for idx, cur in enumerate(self._topics):
+            if not any(uid in replace_set for uid in cur.unit_ids):
+                continue
+            replaced_ids: list[str] = []
+            topic_inserted = False
+            for uid in cur.unit_ids:
+                if uid in replace_set:
+                    if not topic_inserted:
+                        replaced_ids.extend(new_unit_ids)
+                        topic_inserted = True
+                    continue
+                replaced_ids.append(uid)
+            deduped_ids = tuple(dict.fromkeys(replaced_ids))
+            extra_points: list[str] = []
+            for u in new_units:
+                if u.speaker == Speaker.USER and not u.backchannel:
+                    for p in extract_spoken_points_local(u.text):
+                        if p not in extra_points:
+                            extra_points.append(p)
+            merged_points = (
+                tuple(dict.fromkeys((*cur.spoken_points, *extra_points)))[-_MAX_SPOKEN_POINTS:]
+                if extra_points else cur.spoken_points
+            )
+            self._topics[idx] = replace(cur, unit_ids=deduped_ids, spoken_points=merged_points)
+
+        return new_units
+
+    def _attach_to_active_topic(self, unit_ids: Sequence[str], *, spoken_points: Sequence[str] = ()) -> None:
+        if not unit_ids or not self._topics:
             return
         for idx in range(len(self._topics) - 1, -1, -1):
             if self._topics[idx].status == TopicStatus.ACTIVE:
                 cur = self._topics[idx]
-                merged = tuple(dict.fromkeys((*cur.utterance_ids, *turn_ids)))
+                merged = tuple(dict.fromkeys((*cur.unit_ids, *unit_ids)))
                 merged_points = tuple(dict.fromkeys((*cur.spoken_points, *(p.strip() for p in spoken_points if p.strip()))))[-_MAX_SPOKEN_POINTS:]
-                self._topics[idx] = replace(cur, utterance_ids=merged, spoken_points=merged_points)
+                self._topics[idx] = replace(cur, unit_ids=merged, spoken_points=merged_points)
                 return
 
     def record_spoken_points(
@@ -230,10 +410,10 @@ class DialogueState:
 
     def _has_substantive_user_utterance(self, topic: TopicSegment) -> bool:
         return any(
-            tid in self._by_id
-            and self._by_id[tid].utterance.speaker == Speaker.USER
-            and not self._by_id[tid].backchannel
-            for tid in topic.utterance_ids
+            uid in self._units_by_id
+            and self._units_by_id[uid].speaker == Speaker.USER
+            and not self._units_by_id[uid].backchannel
+            for uid in topic.unit_ids
         )
 
     def _should_absorb_consecutive_shift(self, cur: TopicSegment, analysis: TurnAnalysis) -> bool:
@@ -249,7 +429,7 @@ class DialogueState:
         return False
 
     def apply_analysis(self, analysis: TurnAnalysis) -> TopicSegment | None:
-        """Apply a mid-stage analyzer decision to Layer 2 TopicSegments."""
+        """Apply a mid-stage analyzer decision to Layer 3 TopicSegments."""
         if analysis.action == TurnAction.WAIT:
             return self.active_topic
 
@@ -268,21 +448,21 @@ class DialogueState:
             for idx in range(len(self._topics) - 1, -1, -1):
                 if self._topics[idx].status == TopicStatus.ACTIVE:
                     cur = self._topics[idx]
-                    merged_ids = tuple(dict.fromkeys((*cur.utterance_ids, *consumed_ids)))
+                    merged_ids = tuple(dict.fromkeys((*cur.unit_ids, *consumed_ids)))
                     if analysis.is_no_action:
-                        updated = replace(cur, utterance_ids=merged_ids)
+                        updated = replace(cur, unit_ids=merged_ids)
                     else:
                         updated = replace(
                             cur,
                             label=analysis.topic_label or cur.label,
-                            utterance_ids=merged_ids,
+                            unit_ids=merged_ids,
                             resolved_question=analysis.resolved_question or cur.resolved_question,
                             intents=analysis.intents or cur.intents,
                         )
                     self._topics[idx] = updated
                     return updated
 
-        # SHIFT (or first topic creation): detach consumed_ids AND any subsequent utterances that arrived
+        # SHIFT (or first topic creation): detach consumed_ids AND any subsequent units that arrived
         # while the async analyzer was in-flight from the tail of the previous active topic, and move
         # them together into the newly created TopicSegment.
         consumed_set = set(consumed_ids)
@@ -290,21 +470,21 @@ class DialogueState:
         for idx in range(len(self._topics)):
             if self._topics[idx].status == TopicStatus.ACTIVE:
                 cur = self._topics[idx]
-                cut_positions = [i for i, tid in enumerate(cur.utterance_ids) if tid in consumed_set]
+                cut_positions = [i for i, uid in enumerate(cur.unit_ids) if uid in consumed_set]
                 if cut_positions:
                     cut_idx = min(cut_positions)
-                    remaining = cur.utterance_ids[:cut_idx]
-                    moved_ids.extend(cur.utterance_ids[cut_idx:])
+                    remaining = cur.unit_ids[:cut_idx]
+                    moved_ids.extend(cur.unit_ids[cut_idx:])
                 else:
-                    remaining = cur.utterance_ids
-                self._topics[idx] = replace(cur, status=TopicStatus.CLOSED, utterance_ids=remaining)
+                    remaining = cur.unit_ids
+                self._topics[idx] = replace(cur, status=TopicStatus.CLOSED, unit_ids=remaining)
 
         new_ids = tuple(dict.fromkeys((*moved_ids, *consumed_ids)))
         moved_points: list[str] = []
-        for tid in new_ids:
-            rec = self._by_id.get(tid)
-            if rec is not None and rec.utterance.speaker == Speaker.USER and not rec.backchannel:
-                for p in extract_spoken_points_local(rec.utterance.text):
+        for uid in new_ids:
+            unit = self._units_by_id.get(uid)
+            if unit is not None and unit.speaker == Speaker.USER and not unit.backchannel:
+                for p in extract_spoken_points_local(unit.text):
                     if p not in moved_points:
                         moved_points.append(p)
 
@@ -312,7 +492,7 @@ class DialogueState:
             topic_id=f'topic-{len(self._topics) + 1:03d}',
             label=analysis.topic_label or f'話題 {len(self._topics) + 1}',
             status=TopicStatus.ACTIVE,
-            utterance_ids=new_ids,
+            unit_ids=new_ids,
             resolved_question=analysis.resolved_question,
             intents=analysis.intents,
             spoken_points=tuple(moved_points[-_MAX_SPOKEN_POINTS:]),
@@ -321,20 +501,20 @@ class DialogueState:
         return new_topic
 
     def cutoff_for_active_topic(self, *, include_full_history: bool = False, max_history_turns: int = 24) -> Cutoff | None:
-        """Build a Cutoff scoped to the active TopicSegment (or full cross-topic history when requested)."""
+        """Build a Cutoff from Layer 2 SpeechUnits scoped to the active TopicSegment (or full history)."""
         topic = self.active_topic
         if topic is None or not topic.resolved_question.strip():
             return None
         if include_full_history:
-            all_utts = tuple(turn.utterance for turn in self._utterances[-max_history_turns:])
+            all_utts = tuple(unit.to_utterance() for unit in self._units[-max_history_turns:])
             if not all_utts:
                 return None
             time_ns = max(u.end_ns for u in all_utts)
             return Cutoff(time_ns=time_ns, history=all_utts, question=topic.resolved_question)
         topic_utts = tuple(
-            self._by_id[tid].utterance
-            for tid in topic.utterance_ids
-            if tid in self._by_id and not self._by_id[tid].backchannel
+            self._units_by_id[uid].to_utterance()
+            for uid in topic.unit_ids
+            if uid in self._units_by_id and not self._units_by_id[uid].backchannel
         )
         if not topic_utts:
             return None

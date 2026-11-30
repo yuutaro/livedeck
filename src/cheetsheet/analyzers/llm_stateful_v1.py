@@ -108,7 +108,7 @@ class LLMDialogueAnalyzer:
         glossary: Sequence[str] = (),
     ) -> TurnAnalysis:
         del settings
-        pending = state.pending_interviewer_utterances()
+        pending = state.pending_interviewer_units()
         if not pending:
             return TurnAnalysis(action=TurnAction.WAIT)
         latest = pending[-1]
@@ -117,12 +117,12 @@ class LLMDialogueAnalyzer:
 
         active = state.active_topic
         recent = [
-            {'id': rec.turn_id, '話者': rec.utterance.speaker.value, '発言': rec.utterance.text}
-            for rec in state.utterances[-8:]
+            {'id': unit.unit_id, '話者': unit.speaker.value, '発言': unit.text}
+            for unit in state.units[-8:]
         ]
         pending_payload = [
-            {'id': rec.turn_id, '発言': rec.utterance.text}
-            for rec in pending
+            {'id': unit.unit_id, '発言': unit.text}
+            for unit in pending
         ]
         payload = {
             '現在の話題': None if active is None else {
@@ -142,8 +142,8 @@ class LLMDialogueAnalyzer:
             raw = await self._complete(self._instructions(), payload, _build_llm_schema(self.tags))
             return _normalize_analysis(
                 raw,
-                pending_ids=tuple(rec.turn_id for rec in pending),
-                pending_text='\n'.join(rec.utterance.text for rec in pending),
+                pending_ids=tuple(unit.unit_id for unit in pending),
+                pending_text='\n'.join(unit.text for unit in pending),
                 has_active_topic=active is not None,
                 tags=self.tags,
             )

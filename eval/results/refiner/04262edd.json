@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "record_id": "04262edd",
+  "recorded_at": "2026-11-30T12:48:31+00:00",
+  "runner": "yuutaro-DESKTOP",
+  "host": "R7-7700-DESKTOP-CachyOS",
+  "git_sha": "c97cfb1",
+  "system": {
+    "refiner_id": "merge_bubbles_v1",
+    "model": "",
+    "source_stt_backend": "qwen3_asr",
+    "source_stt_segmenter": "soft_pause_6s_cap18_relax_v1"
+  },
+  "dataset": {
+    "workspace": "niihama-beverage",
+    "session_id": "2027-04-15_05-30-00-main1-live",
+    "situation": "2027年4月中旬（28卒本選考）。新浜県に本社を置く国内飲料業界4位の大企業、新浜飲料株式会社の新卒営業・販促職（総合職）の一次面接（オンライン30分・人事部担当者1名）。応募者は進級直後の新浜国立大学経営学部4年（21歳）の水野遥。県名・大学名・社名に共通する「新浜」の読みは「ニイハマ」。企業・大学・人物は評価用の架空設定。"
+  },
+  "summary": {
+    "total_turns": 84,
+    "raw_chunk_count": 142,
+    "refined_unit_count": 120,
+    "raw_cer": 0.0424,
+    "refined_cer": 0.0424,
+    "cer_delta": 0.0,
+    "raw_proper_noun_recall": 0.8462,
+    "refined_proper_noun_recall": 0.8462,
+    "proper_noun_delta": 0.0,
+    "proper_noun_total": 13,
+    "raw_numeric_recall": 0.9677,
+    "refined_numeric_recall": 0.9677,
+    "numeric_total": 31,
+    "raw_fragmentation": 1.69,
+    "refined_fragmentation": 1.429,
+    "boundary_f1": 0.3353,
+    "over_merge_count": 4,
+    "fabrication_warning_count": 3,
+    "latency_avg_ms": 0.0,
+    "latency_p50_ms": 0.0,
+    "latency_p95_ms": 0.0,
+    "llm_calls": 0
+  }
+}

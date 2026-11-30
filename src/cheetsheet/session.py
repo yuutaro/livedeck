@@ -13,9 +13,11 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 from .audio import REPLAY_EOF_ID
 from .core import AnswerModel, AnswerPlanner, Cutoff, Interview, InterviewSettings, Proposal, Search, Speaker, Utterance
 from .cue_card_eval import evaluate_cue_card
-from .dialogue import DialogueAnalyzer, DialogueState, TurnAction, TurnAnalysis
+from .dialogue import DialogueAnalyzer, DialogueState, RefinementResult, TurnAction, TurnAnalysis
 from .generation import Timing, analyze_and_generate, generate_answer
 from .llm import LLMConfig, extract_spoken_points_llm
+from .refiners import TranscriptRefiner
+from .scheduler import TurnPipelineScheduler
 from .stt_engine import FRAME_NS
 
 
@@ -77,10 +79,11 @@ class AnswerGeneration(QThread):
 
 
 class DialogueAnswerGeneration(QThread):
-    analysis_ready = Signal(object)
-    question_ready = Signal(str)
-    update = Signal(object)
-    outcome = Signal(object, str)
+    refinement_ready = Signal(int, object)
+    analysis_ready = Signal(int, object)
+    question_ready = Signal(int, str)
+    update = Signal(int, object)
+    outcome = Signal(int, object, str)
 
     def __init__(
         self,
@@ -94,6 +97,8 @@ class DialogueAnswerGeneration(QThread):
         started_ns: int,
         parent,
         *,
+        revision: int = 0,
+        refiner: TranscriptRefiner | None = None,
         force: bool = False,
         avoid_repetition: bool = True,
     ):
@@ -107,6 +112,8 @@ class DialogueAnswerGeneration(QThread):
         self.planner = planner
         self.started_ns = started_ns
         self.flush_ns = monotonic_ns()
+        self.revision = revision
+        self.refiner = refiner
         self.force = force
         self.avoid_repetition = avoid_repetition
         self._loop = None
@@ -134,17 +141,24 @@ class DialogueAnswerGeneration(QThread):
         if self.isInterruptionRequested():
             return
 
+        def on_refinement(result: RefinementResult):
+            if not self.isInterruptionRequested():
+                self.refinement_ready.emit(self.revision, result)
+
         def on_analysis(analysis: TurnAnalysis):
             self.analysis = analysis
-            self.analysis_ready.emit(analysis)
+            if not self.isInterruptionRequested():
+                self.analysis_ready.emit(self.revision, analysis)
 
         def on_question(question: str):
-            self.question_ready.emit(question)
+            if not self.isInterruptionRequested():
+                self.question_ready.emit(self.revision, question)
 
         def update(proposal):
             self.has_answer |= bool(proposal.text.strip())
             self.resolved_cutoff = proposal.cutoff
-            self.update.emit(proposal)
+            if not self.isInterruptionRequested():
+                self.update.emit(self.revision, proposal)
 
         _, timing, error = await analyze_and_generate(
             self.interview,
@@ -159,10 +173,13 @@ class DialogueAnswerGeneration(QThread):
             update,
             force=self.force,
             avoid_repetition=self.avoid_repetition,
+            refiner=self.refiner,
+            on_refinement=on_refinement,
             on_analysis=on_analysis,
             on_question=on_question,
         )
-        self.outcome.emit(timing, error)
+        if not self.isInterruptionRequested():
+            self.outcome.emit(self.revision, timing, error)
 
     def run(self):
         try:
@@ -262,6 +279,9 @@ class Session(QObject):
         self._search: Search | None = None
         self._model: AnswerModel | None = None
         self._analyzer: DialogueAnalyzer | None = None
+        self._refiner: TranscriptRefiner | None = None
+        self.scheduler = TurnPipelineScheduler(self)
+        self.scheduler.applicant_refined.connect(self._on_applicant_refined)
         stt.ready.connect(self._stt_ready)
         stt.failed.connect(self._input_failed)
         stt.transcript.connect(self._transcript)
@@ -305,7 +325,8 @@ class Session(QObject):
 
     def start(self, monitor: str, microphone: str, settings: InterviewSettings, search: Search,
               model: AnswerModel | AnswerPlanner, *, auto_answer: bool = False,
-              avoid_repetition: bool = True, analyzer: DialogueAnalyzer | None = None):
+              avoid_repetition: bool = True, analyzer: DialogueAnalyzer | None = None,
+              refiner: TranscriptRefiner | None = None):
         if not self.can_start:
             return
         self._replay_mode = False
@@ -317,6 +338,7 @@ class Session(QObject):
         self._e2e_last_proposal = None
         self._reset_transcript()
         self._settings, self._search, self._model, self._analyzer = settings, search, model, analyzer
+        self._refiner = refiner
         self._auto_answer = auto_answer
         self._avoid_repetition = avoid_repetition
         self._status("音声入力を開始しています…")
@@ -336,6 +358,7 @@ class Session(QObject):
         auto_answer: bool = True,
         avoid_repetition: bool = True,
         analyzer: DialogueAnalyzer | None = None,
+        refiner: TranscriptRefiner | None = None,
         speed: float = 1.0,
         monitor_audio: Path | None = None,
         snapshot_path: Path | None = None,
@@ -353,6 +376,7 @@ class Session(QObject):
         self._e2e_last_proposal = None
         self._reset_transcript()
         self._settings, self._search, self._model, self._analyzer = settings, search, model, analyzer
+        self._refiner = refiner
         self._auto_answer = auto_answer
         self._avoid_repetition = avoid_repetition
         try:
@@ -363,6 +387,7 @@ class Session(QObject):
         self.capabilities_changed.emit()
 
     def _reset_transcript(self):
+        self.scheduler.reset(wait=False)
         self.interview = Interview()
         self.dialogue = DialogueState()
         self._turn_seq = 0
@@ -447,9 +472,21 @@ class Session(QObject):
                                       event["end_frame"] * FRAME_NS, text)
                 self.interview.record(utterance)
                 self._turn_seq += 1
-                recorded = self.dialogue.record(f"t{self._turn_seq:04d}", utterance)
+                unit_id = f"t{self._turn_seq:04d}"
+                recorded = self.dialogue.record(unit_id, utterance)
+                glossary = self._search.glossary_hints() if (self._search is not None and hasattr(self._search, 'glossary_hints')) else ()
+                self.scheduler.handle_final_unit(
+                    self.dialogue,
+                    speaker,
+                    unit_id,
+                    backchannel=recorded.backchannel,
+                    refiner=self._refiner,
+                    glossary=glossary,
+                )
                 if self._avoid_repetition and speaker is Speaker.USER and not recorded.backchannel:
-                    self._schedule_spoken_points(text)
+                    # When LLM refiner is active, spoken_points will also be refreshed after refinement completes.
+                    if self._refiner is None or not self._refiner.spec.requires_llm:
+                        self._schedule_spoken_points(text)
                 self.topics_changed.emit()
         self.transcript_changed.emit()
         if (self._auto_answer and speaker is Speaker.INTERVIEWER
@@ -484,6 +521,12 @@ class Session(QObject):
             if not self.dialogue.pending_interviewer_ids and cutoff is None:
                 self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
                 return
+            rev = self.scheduler.next_interviewer_revision()
+            inline_refiner = (
+                self._refiner
+                if (self._refiner is not None and self._refiner.spec.requires_llm)
+                else None
+            )
             generation = DialogueAnswerGeneration(
                 self.interview,
                 self.dialogue,
@@ -494,10 +537,13 @@ class Session(QObject):
                 self._model,
                 pending.started_ns,
                 self,
+                revision=rev,
+                refiner=inline_refiner,
                 force=pending.force,
                 avoid_repetition=self._avoid_repetition,
             )
             self._generation = generation
+            generation.refinement_ready.connect(self._refinement_ready)
             generation.analysis_ready.connect(self._analysis_ready)
             generation.question_ready.connect(self._question_ready)
             generation.update.connect(self._proposal)
@@ -512,35 +558,72 @@ class Session(QObject):
         self.question_changed.emit(cutoff.question)
         generation = AnswerGeneration(self.interview, cutoff, self._settings, self._search, self._model, pending.started_ns, self)
         self._generation = generation
-        generation.update.connect(self._proposal)
-        generation.outcome.connect(self._outcome)
+        generation.update.connect(self._proposal_unrev)
+        generation.outcome.connect(self._outcome_unrev)
         generation.finished.connect(self._finished)
         self._status("回答案を生成しています…")
         generation.start()
 
     @Slot(object)
-    def _analysis_ready(self, analysis: TurnAnalysis):
+    def _on_applicant_refined(self, result: RefinementResult):
         if self._closing or not self._capture_ready:
+            return
+        updated = self.dialogue.apply_refinement(result)
+        if not updated:
+            return
+        self.transcript_changed.emit()
+        self.topics_changed.emit()
+        if self._avoid_repetition:
+            combined = ' '.join(u.text for u in updated if u.speaker is Speaker.USER and not u.backchannel).strip()
+            if combined:
+                self._schedule_spoken_points(combined)
+
+    @Slot(int, object)
+    def _refinement_ready(self, rev: int, result: RefinementResult):
+        if self._closing or not self._capture_ready or not self.scheduler.is_current_interviewer_revision(rev):
+            return
+        if self.dialogue.apply_refinement(result):
+            self.transcript_changed.emit()
+            self.topics_changed.emit()
+
+    @Slot(int, object)
+    def _analysis_ready(self, rev: int, analysis: TurnAnalysis):
+        if self._closing or not self._capture_ready or not self.scheduler.is_current_interviewer_revision(rev):
             return
         if analysis.action != TurnAction.WAIT:
             self.dialogue.apply_analysis(analysis)
         self.topics_changed.emit()
 
-    @Slot(str)
-    def _question_ready(self, question: str):
-        if self._closing or not self._capture_ready:
+    @Slot(int, str)
+    def _question_ready(self, rev: int, question: str):
+        if self._closing or not self._capture_ready or not self.scheduler.is_current_interviewer_revision(rev):
             return
         self.question_changed.emit(question)
         self._status("回答案を生成しています…")
 
     @Slot(object)
-    def _proposal(self, proposal):
+    def _proposal_unrev(self, proposal):
         if not self._closing and self._capture_ready:
             self._e2e_last_proposal = proposal
             self.proposal_changed.emit(proposal)
 
+    @Slot(int, object)
+    def _proposal(self, rev: int, proposal):
+        if not self._closing and self._capture_ready and self.scheduler.is_current_interviewer_revision(rev):
+            self._e2e_last_proposal = proposal
+            self.proposal_changed.emit(proposal)
+
     @Slot(object, str)
-    def _outcome(self, timing, error):
+    def _outcome_unrev(self, timing, error):
+        self._handle_outcome(timing, error)
+
+    @Slot(int, object, str)
+    def _outcome(self, rev: int, timing, error):
+        if not self.scheduler.is_current_interviewer_revision(rev):
+            return
+        self._handle_outcome(timing, error)
+
+    def _handle_outcome(self, timing, error):
         if not self._closing and self._capture_ready:
             gen = self._generation
             waited = (isinstance(gen, DialogueAnswerGeneration)
@@ -649,10 +732,12 @@ class Session(QObject):
                 'workspace': self._e2e_meta.get('workspace', ''),
                 'audio_set': self._e2e_meta.get('audio_set', ''),
                 'model': self._e2e_meta.get('model', ''),
+                'refiner': self._e2e_meta.get('refiner', getattr(getattr(self._refiner, 'spec', None), 'id', 'passthrough')),
                 'analyzer': self._e2e_meta.get('analyzer', ''),
                 'stt_initial_prompt': self._e2e_meta.get('stt_initial_prompt', ''),
                 'summary': {
                     'utterance_count': len(self.interview.history),
+                    'speech_unit_count': len(self.dialogue.units),
                     'trigger_count': len(self._e2e_turns),
                     'wait_count': sum(1 for t in self._e2e_turns if t['waited']),
                     'answer_count': len(answered),
@@ -671,6 +756,19 @@ class Session(QObject):
                         'text': u.text,
                     }
                     for u in self.interview.history
+                ],
+                'speech_units': [
+                    {
+                        'unit_id': u.unit_id,
+                        'speaker': u.speaker.value,
+                        'start_ms': u.start_ns // 1_000_000,
+                        'end_ms': u.end_ns // 1_000_000,
+                        'text': u.text,
+                        'source_chunk_ids': list(u.source_chunk_ids),
+                        'backchannel': u.backchannel,
+                        'refined': u.refined,
+                    }
+                    for u in self.dialogue.units
                 ],
                 'turns': self._e2e_turns,
             }
@@ -728,6 +826,7 @@ class Session(QObject):
         self.stt.stop()
         if self._generation is not None:
             self._generation.cancel()
+        self.scheduler.reset(wait=False)
         self._cancel_spoken_workers(wait=False)
         self.interims.clear()
         self.interim_starts.clear()
@@ -753,4 +852,5 @@ class Session(QObject):
         if self._generation is not None:
             self._generation.cancel()
             self._generation.wait()
+        self.scheduler.reset(wait=True)
         self._cancel_spoken_workers(wait=True)
