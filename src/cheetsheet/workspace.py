@@ -47,6 +47,7 @@ class GlossaryEntry(Strict):
     term: str = Field(min_length=1)
     reading: str = ''
     category: GlossaryCategory = 'term'
+    aliases: list[str] = Field(default_factory=list)
 
 
 class GlossaryFile(Strict):

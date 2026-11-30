@@ -602,3 +602,58 @@ def test_qwen3_asr_helpers_and_model_resolution(tmp_path):
     resolved = _resolve_qwen3_model_id(ASRConfig(model_dir=kotoba_dir))
     assert 'kotoba' not in resolved.lower()
     assert 'qwen3-asr' in resolved.lower()
+
+
+def test_normalize_kanji_numerals_and_term_aliases(tmp_path):
+    from cheetsheet.stt_eval import load_workspace_term_aliases, normalize_stt_text
+
+    assert normalize_stt_text('十二分から七分') == normalize_stt_text('12分から7分')
+    assert normalize_stt_text('百十八件・二ヶ月・四年') == normalize_stt_text('118件・2か月・4年')
+    # Ordinary idioms without counters remain untouched
+    assert '一通り' in normalize_stt_text('一通りお伺いできました')
+    assert '一貫' in normalize_stt_text('一貫して見ている')
+
+    ws = tmp_path / 'ws'
+    ws.mkdir()
+    (ws / 'glossary.json').write_text(
+        json.dumps({'version': 1, 'entries': [{'term': '澄み茶', 'aliases': ['すみちゃ']}]}),
+        encoding='utf-8',
+    )
+    (ws / 'tts_pronunciation.json').write_text(
+        json.dumps({'version': 1, 'replacements': {'PB': 'プライベートブランド', '新浜飲料': 'にいはま飲料'}}),
+        encoding='utf-8',
+    )
+    aliases = load_workspace_term_aliases(ws)
+    assert aliases['澄み茶'] == ('すみちゃ',)
+    assert aliases['PB'] == ('プライベートブランド',)
+    assert '新浜飲料' not in aliases
+
+    timeline = {
+        'workspace': 'ws',
+        'session_id': 's1',
+        'turns': [{
+            'id': 't1',
+            'speaker': 'u',
+            'text': '新浜飲料のPB商品と12分の件で2ヶ月取り組みました。',
+            'start_ns': 0,
+            'end_ns': 2_000_000_000,
+        }],
+    }
+    chunks = [
+        STTChunk(
+            chunk_index=1,
+            speaker='u',
+            start_ns=0,
+            end_ns=2_000_000_000,
+            duration_ms=2000,
+            text='新浜飲料のプライベートブランド商品と十二分の件で二か月取り組みました。',
+            pause=True,
+            reason='pause',
+        )
+    ]
+    report = score_stt_events(timeline, chunks, glossary=('新浜飲料', 'PB'), term_aliases=aliases)
+    s = report.summary
+    assert s.proper_noun_total == 2 and s.proper_noun_hits == 2 and s.proper_noun_recall == 1.0
+    assert s.numeric_total == 2 and s.numeric_hits == 2 and s.numeric_recall == 1.0
+    assert s.term_recall == 1.0
+    assert report.turns[0].missed_terms == []

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from array import array
 import base64
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 import json
 import os
@@ -32,11 +32,55 @@ from .workspace import Strict
 _NUMBER_UNIT_RE = re.compile(
     r'\d+(?:\.\d+)?(?:\s*(?:%|％|円|万円|億円|人|名|回|件|秒|分|時間|日|週間|か月|ヶ月|カ月|年|年半|歳|割|倍|店舗|社))'
 )
+_KANJI_NUMERAL_UNIT_RE = re.compile(
+    r'([〇零一二三四五六七八九十百千万]+)'
+    r'(?=(?:%|％|円|万円|億円|人|名|回|件|秒|分|時間|日|週間|か月|ヶ月|カ月|ケ月|箇月|年|歳|割|倍|店舗|社|つ|時))'
+)
+_KANJI_DIGITS = {'〇': 0, '零': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
+_KANJI_SMALL_UNITS = {'十': 10, '百': 100, '千': 1000}
+
+
+def _kanji_numeral_to_int(text: str) -> int | None:
+    if not text:
+        return None
+    # Pure positional kanji digits (e.g. 二〇二七 -> 2027)
+    if all(ch in _KANJI_DIGITS for ch in text):
+        val = 0
+        for ch in text:
+            val = val * 10 + _KANJI_DIGITS[ch]
+        return val
+    total = 0
+    section = 0
+    current = 0
+    has_digit = False
+    for ch in text:
+        if ch in _KANJI_DIGITS:
+            current = _KANJI_DIGITS[ch]
+            has_digit = True
+        elif ch in _KANJI_SMALL_UNITS:
+            unit = _KANJI_SMALL_UNITS[ch]
+            section += (current if has_digit else 1) * unit
+            current = 0
+            has_digit = False
+        elif ch == '万':
+            section += current if has_digit else 0
+            total += (section if section > 0 else 1) * 10_000
+            section = 0
+            current = 0
+            has_digit = False
+        else:
+            return None
+    return total + section + (current if has_digit else 0)
 
 
 def normalize_stt_text(text: str) -> str:
-    """Normalize Japanese text for CER calculation (NFKC, lowercase, strip spaces and punctuation)."""
+    """Normalize Japanese text for CER/term matching (NFKC, kanji numerals before units, lowercase, strip spaces/punct)."""
     norm = unicodedata.normalize('NFKC', text).casefold()
+    norm = _KANJI_NUMERAL_UNIT_RE.sub(
+        lambda m: str(v) if (v := _kanji_numeral_to_int(m.group(1))) is not None else m.group(1),
+        norm,
+    )
+    norm = re.sub(r'[ヶカケ箇]月', 'か月', norm)
     return ''.join(ch for ch in norm if not ch.isspace() and unicodedata.category(ch)[0] != 'P')
 
 
@@ -145,6 +189,57 @@ def load_workspace_glossary(workspace_dir: Path | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys(terms))
 
 
+def load_workspace_term_aliases(workspace_dir: Path | None) -> dict[str, tuple[str, ...]]:
+    """Load accepted alias/expansion forms for glossary terms (from glossary.json aliases & ASCII tts_pronunciation)."""
+    if workspace_dir is None or not workspace_dir.is_dir():
+        return {}
+    aliases: dict[str, list[str]] = {}
+
+    def _add(term: str, alias: str) -> None:
+        t = term.strip()
+        a = alias.strip()
+        if not t or not a or t == a:
+            return
+        bucket = aliases.setdefault(t, [])
+        if a not in bucket:
+            bucket.append(a)
+
+    glossary_path = workspace_dir / 'glossary.json'
+    if glossary_path.is_file():
+        try:
+            gdoc = json.loads(glossary_path.read_text(encoding='utf-8'))
+            entries = gdoc.get('entries') if isinstance(gdoc, dict) else None
+            if isinstance(entries, list):
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    term = str(entry.get('term') or '').strip()
+                    raw_aliases = entry.get('aliases')
+                    if term and isinstance(raw_aliases, list):
+                        for item in raw_aliases:
+                            _add(term, str(item))
+        except (ValueError, OSError):
+            pass
+
+    pmap_path = workspace_dir / 'tts_pronunciation.json'
+    if pmap_path.is_file():
+        try:
+            pdoc = json.loads(pmap_path.read_text(encoding='utf-8'))
+            replacements = pdoc.get('replacements') if isinstance(pdoc, dict) else None
+            if isinstance(replacements, dict):
+                for key, spoken in replacements.items():
+                    k = str(key).strip()
+                    v = str(spoken).strip()
+                    # Only treat ASCII/acronym keys (e.g. PB -> プライベートブランド, POP -> ポップ) as spoken aliases,
+                    # so kanji proper nouns (e.g. 新浜飲料 -> にいはま飲料) still require kanji recognition.
+                    if k and v and k.isascii() and any(ch.isalpha() for ch in k):
+                        _add(k, v)
+        except (ValueError, OSError):
+            pass
+
+    return {k: tuple(v) for k, v in aliases.items()}
+
+
 def load_workspace_initial_prompt(
     workspace_dir: Path | None,
     *,
@@ -231,17 +326,35 @@ def load_expected_trigger_turns(
     return expected
 
 
-def extract_key_terms(reference: str, glossary: Sequence[str] = ()) -> list[str]:
-    """Identify key proper nouns and concrete numbers present in a reference utterance."""
-    found: list[str] = []
+def extract_key_term_groups(reference: str, glossary: Sequence[str] = ()) -> tuple[list[str], list[str]]:
+    """Return `(proper_nouns, numeric_terms)` present in a reference utterance."""
+    proper_nouns: list[str] = []
     for term in glossary:
-        if term and term in reference and term not in found:
-            found.append(term)
+        if term and term in reference and term not in proper_nouns:
+            proper_nouns.append(term)
+    numeric_terms: list[str] = []
     for m in _NUMBER_UNIT_RE.finditer(unicodedata.normalize('NFKC', reference)):
         tok = re.sub(r'\s+', '', m.group(0))
-        if tok and tok not in found:
-            found.append(tok)
-    return found
+        if tok and tok not in proper_nouns and tok not in numeric_terms:
+            numeric_terms.append(tok)
+    return proper_nouns, numeric_terms
+
+
+def extract_key_terms(reference: str, glossary: Sequence[str] = ()) -> list[str]:
+    """Identify key proper nouns and concrete numbers present in a reference utterance."""
+    proper_nouns, numeric_terms = extract_key_term_groups(reference, glossary)
+    return [*proper_nouns, *numeric_terms]
+
+
+def _term_matched_in_hyp(
+    term: str,
+    norm_hyp: str,
+    term_aliases: Mapping[str, Sequence[str]] | None = None,
+) -> bool:
+    candidates = [term]
+    if term_aliases:
+        candidates.extend(term_aliases.get(term, ()))
+    return any((nt := normalize_stt_text(cand)) and nt in norm_hyp for cand in candidates)
 
 
 class STTChunk(Strict):
@@ -317,6 +430,12 @@ class STTEvalSummary(Strict):
     key_term_total: int = 0
     key_term_hits: int = 0
     term_recall: float | None = None
+    proper_noun_total: int = 0
+    proper_noun_hits: int = 0
+    proper_noun_recall: float | None = None
+    numeric_total: int = 0
+    numeric_hits: int = 0
+    numeric_recall: float | None = None
     hallucination_count: int = 0
     end_to_final_p50_ms: int | None = None
     end_to_final_p95_ms: int | None = None
@@ -362,6 +481,7 @@ def score_stt_events(
     chunks: Sequence[STTChunk],
     *,
     glossary: Sequence[str] = (),
+    term_aliases: Mapping[str, Sequence[str]] | None = None,
     expected_trigger_turns: set[str] | None = None,
     backend: str = DEFAULT_ASR_BACKEND,
     segmenter: str = DEFAULT_SEGMENTER,
@@ -410,6 +530,8 @@ def score_stt_events(
     i_err = i_ref = 0
     u_err = u_ref = 0
     key_total = key_hits = 0
+    pn_total = pn_hits = 0
+    num_total = num_hits = 0
     end_to_final_values: list[int] = []
 
     for idx, t in enumerate(raw_turns, 1):
@@ -436,8 +558,15 @@ def score_stt_events(
             u_err += dist
             u_ref += ref_len
 
-        key_terms = extract_key_terms(ref_text, glossary)
-        missed_terms = [term for term in key_terms if normalize_stt_text(term) not in norm_hyp]
+        proper_nouns, numeric_terms = extract_key_term_groups(ref_text, glossary)
+        key_terms = [*proper_nouns, *numeric_terms]
+        missed_pn = [term for term in proper_nouns if not _term_matched_in_hyp(term, norm_hyp, term_aliases)]
+        missed_num = [term for term in numeric_terms if not _term_matched_in_hyp(term, norm_hyp)]
+        missed_terms = [*missed_pn, *missed_num]
+        pn_total += len(proper_nouns)
+        pn_hits += len(proper_nouns) - len(missed_pn)
+        num_total += len(numeric_terms)
+        num_hits += len(numeric_terms) - len(missed_num)
         key_total += len(key_terms)
         key_hits += len(key_terms) - len(missed_terms)
 
@@ -515,6 +644,12 @@ def score_stt_events(
         key_term_total=key_total,
         key_term_hits=key_hits,
         term_recall=round(key_hits / key_total, 4) if key_total else None,
+        proper_noun_total=pn_total,
+        proper_noun_hits=pn_hits,
+        proper_noun_recall=round(pn_hits / pn_total, 4) if pn_total else None,
+        numeric_total=num_total,
+        numeric_hits=num_hits,
+        numeric_recall=round(num_hits / num_total, 4) if num_total else None,
         hallucination_count=len(hallucinations),
         end_to_final_p50_ms=_percentile_int(end_to_final_values, 0.50),
         end_to_final_p95_ms=_percentile_int(end_to_final_values, 0.95),
@@ -770,10 +905,12 @@ def run_stt_session_eval(
                 proc.wait()
 
     model_label = model or (str(model_dir.name) if model_dir else ('kotoba-whisper-v2.0' if backend == 'kotoba' else ''))
+    term_aliases = load_workspace_term_aliases(workspace_dir)
     return score_stt_events(
         timeline,
         chunks,
         glossary=glossary,
+        term_aliases=term_aliases,
         expected_trigger_turns=expected_triggers,
         backend=backend,
         segmenter=segmenter,
@@ -850,6 +987,8 @@ def compare_stt_reports(baseline: STTEvalReport, current: STTEvalReport) -> dict
 def format_stt_markdown(report: STTEvalReport) -> str:
     s = report.summary
     term_str = '—' if s.term_recall is None else f'{s.term_recall:.1%} ({s.key_term_hits}/{s.key_term_total})'
+    pn_str = '—' if s.proper_noun_recall is None else f'{s.proper_noun_recall:.1%} ({s.proper_noun_hits}/{s.proper_noun_total})'
+    num_str = '—' if s.numeric_recall is None else f'{s.numeric_recall:.1%} ({s.numeric_hits}/{s.numeric_total})'
     trig_str = (
         '—'
         if s.trigger_recall is None
@@ -868,7 +1007,8 @@ def format_stt_markdown(report: STTEvalReport) -> str:
         '| Metric | Value |',
         '| --- | --- |',
         f'| Overall CER (Interviewer / Applicant) | {s.cer:.1%} ({s.interviewer_cer:.1%} / {s.applicant_cer:.1%}) |',
-        f'| Key Term / Proper Noun Recall | {term_str} |',
+        f'| Key Term Recall (Overall) | {term_str} |',
+        f'| Proper Noun / Numeric Recall | {pn_str} / {num_str} |',
         f'| Answer Trigger Recall (Pause) | {trig_str} |',
         f'| Final Chunks / Reference Turns | {s.total_final_chunks} / {s.total_turns} |',
         f'| Fragmentation Ratio (chunks/turn) | {s.fragmentation_ratio:.2f} |',
