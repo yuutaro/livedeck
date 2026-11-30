@@ -38,6 +38,25 @@ def test_build_topic_rows_pairs_backchannels_beside_primary_speaker():
     assert rows[-1].is_topic_end is True
 
 
+def test_interim_interviewer_fragment_stays_in_previous_topic():
+    frags = [
+        Fragment(Speaker.INTERVIEWER, 0, 100, '自己紹介をお願いします。', final=True),
+        Fragment(Speaker.USER, 100, 200, '水野遥と申します。', final=True),
+        # Unfinalized (interim) interviewer utterance whose end_ns is not yet in topic_map
+        Fragment(Speaker.INTERVIEWER, 200, 250, 'ありがとうございます、では次に', final=False),
+    ]
+    tmap = {
+        100: TopicMeta('topic-001', '自己紹介', ('self_intro',)),
+        200: TopicMeta('topic-001', '自己紹介', ('self_intro',)),
+    }
+    rows = build_topic_rows(frags, topic_map=tmap)
+    assert len(rows) == 3
+    assert rows[-1].topic.topic_id == 'topic-001'
+    assert rows[-1].topic.label == '自己紹介'
+    assert rows[-1].is_topic_start is False
+    assert rows[-1].is_topic_end is True
+
+
 def test_replay_page_defaults_to_topic_chat_a_and_renders_live_session():
     app = QApplication.instance() or QApplication([])
     ws = Workspace(Path('examples/workspaces/niihama-beverage'))

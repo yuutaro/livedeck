@@ -254,20 +254,37 @@ def build_topic_rows(
     info_by_topic: dict[str, TopicInfo] = {}
     fallback_topic_num = 0
     current_fallback_id = 'topic-01'
+    last_meta: TopicMeta | None = None
 
     def resolve_meta(turn_num: int, frag: Fragment) -> TopicMeta:
-        nonlocal fallback_topic_num, current_fallback_id
+        nonlocal fallback_topic_num, current_fallback_id, last_meta
         # Try matching by fragment.end_ns (replay uses 1-based end_ns == turn_num) or turn_num.
         meta = tmap.get(frag.end_ns) or tmap.get(turn_num)
         if meta is not None:
+            last_meta = meta
             return meta
+        # Unfinalized (interim) fragments or utterances arriving while topic_map is active
+        # always stay inside the preceding topic rather than spawning a spurious new topic.
+        if not frag.final or tmap:
+            if last_meta is not None:
+                return TopicMeta(
+                    topic_id=last_meta.topic_id,
+                    label=last_meta.label,
+                    intents=last_meta.intents,
+                    waiting=False,
+                )
+            setup = TopicMeta(topic_id='setup', label='挨拶・準備', intents=(), waiting=False)
+            last_meta = setup
+            return setup
         if frag.speaker == Speaker.INTERVIEWER and not is_backchannel(frag.text):
             fallback_topic_num += 1
             current_fallback_id = f'topic-{fallback_topic_num:02d}'
         elif fallback_topic_num == 0:
             fallback_topic_num = 1
             current_fallback_id = 'topic-01'
-        return TopicMeta(topic_id=current_fallback_id, label=f'話題 {fallback_topic_num}')
+        fb = TopicMeta(topic_id=current_fallback_id, label=f'話題 {fallback_topic_num}')
+        last_meta = fb
+        return fb
 
     def get_info(meta: TopicMeta) -> TopicInfo:
         if meta.topic_id not in info_by_topic:
