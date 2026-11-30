@@ -76,6 +76,7 @@ class Segmenter:
         self.vad = vad
         self.tracks = {speaker: _Track() for speaker in SPEAKERS}
         self.flushed_through = 0
+        self.should_skip_interim: Callable[[], bool] | None = None
 
     def _recognize(self, track: _Track, count: int) -> str:
         if count < self.min_frames:
@@ -93,6 +94,8 @@ class Segmenter:
 
     def _result(self, speaker: str, track: _Track, count: int, *, final: bool, pause: bool = False,
                 reason: str = "") -> None:
+        if not final and self.should_skip_interim is not None and self.should_skip_interim():
+            return
         text = self._recognize(track, count)
         end = track.start + count
         if final:

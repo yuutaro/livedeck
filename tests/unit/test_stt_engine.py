@@ -115,3 +115,22 @@ def test_cannot_flush_behind_already_finalized_speech():
     engine.audio("u", 0, pcm(800, 2))
     with pytest.raises(ValueError, match="committed"):
         engine.flush(1, 1)
+
+
+def test_skip_interim_under_backlog_preserves_final_output():
+    events = []
+    calls = []
+    engine = Segmenter(
+        lambda data: calls.append(len(data)) or f"n={len(data) // 2}",
+        events.append,
+        min_frames=2,
+        silence_frames=2,
+        interim_frames=3,
+    )
+    engine.should_skip_interim = lambda: True
+    engine.audio("u", 0, pcm(600, 3))  # would emit interim, skipped
+    engine.audio("u", 3, pcm(600, 3))  # would emit interim, skipped
+    engine.audio("u", 6, pcm(0, 2))    # pause -> final must still run
+    assert [e["type"] for e in events] == ["final"]
+    assert events[0]["text"] == "n=8"
+    assert len(calls) == 1

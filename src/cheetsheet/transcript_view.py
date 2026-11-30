@@ -387,8 +387,10 @@ class TranscriptView(QTextEdit):
         return turn.text[:limit]
 
     def _body(self, cursor, run):
-        confirmed = ''.join(self._display_text(turn) for turn in run if turn.final)
-        breaks = set(sentence_offsets(confirmed, self._splitter))
+        # Compute sentence boundaries against the full finalized text so streaming
+        # partial reveals never re-run morphological analysis per character.
+        full_confirmed = ''.join(turn.text for turn in run if turn.final)
+        breaks = set(sentence_offsets(full_confirmed, self._splitter)) if full_confirmed else set()
         position = 0
         for turn in run:
             txt = self._display_text(turn)
@@ -396,12 +398,14 @@ class TranscriptView(QTextEdit):
             fmt.setFontItalic(not turn.final)
             end = position + len(txt)
             left = position
-            for boundary in sorted(b for b in breaks if position <= b < end):
-                cursor.insertText(txt[left - position:boundary - position], fmt)
-                cursor.insertBlock()
-                left = boundary
+            if turn.final and breaks:
+                for boundary in sorted(b for b in breaks if position <= b < end):
+                    cursor.insertText(txt[left - position:boundary - position], fmt)
+                    cursor.insertBlock()
+                    left = boundary
             cursor.insertText(txt[left - position:], fmt)
-            position = end
+            if turn.final:
+                position += len(turn.text)
         if not run[-1].final:
             anchor = QTextCursor(cursor)
             anchor.setKeepPositionOnInsert(True)

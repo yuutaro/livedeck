@@ -9,8 +9,10 @@ import io
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import sys
+import threading
 import traceback
 from typing import TextIO
 import wave
@@ -425,8 +427,23 @@ def run_worker(
             emit({"type": "error", "code": "setup",
                   "message": f"文字起こしエンジンを起動できません: {exc}"})
             return 1
+        cmd_queue: queue.Queue[str | None] = queue.Queue()
+        segmenter.should_skip_interim = lambda: cmd_queue.qsize() >= 12
+
+        def _stdin_reader() -> None:
+            try:
+                for raw_line in stdin:
+                    cmd_queue.put(raw_line)
+            finally:
+                cmd_queue.put(None)
+
+        reader = threading.Thread(target=_stdin_reader, name="stt-stdin-reader", daemon=True)
+        reader.start()
         emit({"type": "ready"})
-        for line in stdin:
+        while True:
+            line = cmd_queue.get()
+            if line is None:
+                break
             try:
                 if len(line) > 16_384:
                     raise ValueError("oversize JSON line")

@@ -148,7 +148,7 @@ class LocalSTT(QObject):
             raise ValueError("unexpected STT event")
 
     def _write(self, event: Event) -> bool:
-        if self.process.bytesToWrite() > 384 * 1024:
+        if self.process.bytesToWrite() > 2 * 1024 * 1024:
             self._fail("文字起こしの処理が音声入力に追いつきません。")
             return False
         data = (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8")

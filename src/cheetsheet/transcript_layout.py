@@ -1,6 +1,7 @@
 """Transcript display boundaries; never modify recognized content."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 import re
 
 from bunkai import Bunkai
@@ -46,7 +47,8 @@ def layout(fragments: list[Fragment]):
         previous[turn.speaker] = i
 
 
-def sentence_offsets(text: str, splitter: Bunkai) -> tuple[int, ...]:
+@lru_cache(maxsize=2048)
+def _sentence_offsets_cached(text: str, splitter: Bunkai) -> tuple[int, ...]:
     parts = list(splitter(text))
     # Some splitter inputs can normalize whitespace. Never lose or change text.
     if ''.join(parts) != text:
@@ -58,6 +60,24 @@ def sentence_offsets(text: str, splitter: Bunkai) -> tuple[int, ...]:
         if 0 < position < len(text) and (not offsets or offsets[-1] != position):
             offsets.append(position)
     return tuple(offsets)
+
+
+def sentence_offsets(text: str, splitter: Bunkai) -> tuple[int, ...]:
+    if len(text) < 2:
+        return ()
+    try:
+        return _sentence_offsets_cached(text, splitter)
+    except TypeError:
+        parts = list(splitter(text))
+        if ''.join(parts) != text:
+            return ()
+        offsets = []
+        position = 0
+        for part in parts[:-1]:
+            position += len(part)
+            if 0 < position < len(text) and (not offsets or offsets[-1] != position):
+                offsets.append(position)
+        return tuple(offsets)
 
 
 def display_runs(fragments: list[Fragment]):

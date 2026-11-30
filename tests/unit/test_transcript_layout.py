@@ -29,3 +29,21 @@ def test_sentence_breaks_do_not_correct_misrecognized_words():
     (boundary,) = sentence_offsets(text, Bunkai())
     assert (text[:boundary], text[boundary:]) == ('前回冷房です。', '新住区です。')
     assert sentence_offsets('原文', lambda _: ['改稿']) == ()
+
+
+def test_sentence_offsets_caches_repeated_calls():
+    calls = 0
+
+    class FakeSplitter:
+        def __call__(self, text):
+            nonlocal calls
+            calls += 1
+            return ['一文目。', '二文目。'] if text == '一文目。二文目。' else [text]
+
+    splitter = FakeSplitter()
+    assert sentence_offsets('', splitter) == ()
+    assert sentence_offsets('あ', splitter) == ()
+    assert calls == 0
+    assert sentence_offsets('一文目。二文目。', splitter) == (4,)
+    assert sentence_offsets('一文目。二文目。', splitter) == (4,)
+    assert calls == 1
