@@ -10,7 +10,7 @@ from typing import Any, Protocol, runtime_checkable
 from ..stt_engine import AUTO_PAUSE_FRAMES, Event, SAMPLE_RATE
 
 DEFAULT_SEGMENTER = 'soft_pause_6s_cap18_relax_v1'
-DEFAULT_ASR_BACKEND = 'kotoba'
+DEFAULT_ASR_BACKEND = 'qwen3_asr'
 
 
 @dataclass(frozen=True, slots=True)

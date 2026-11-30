@@ -51,10 +51,17 @@ class LocalSTT(QObject):
     def _build_command(self) -> tuple[str, ...]:
         if self._custom_command is not None:
             return self._custom_command
+        qwen_dir = self.root / "models/Qwen3-ASR-1.7B"
+        kotoba_dir = self.root / "models/kotoba-whisper-v2.0"
         cmd: list[str] = [
             str(self.root / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
-            "--model-dir", str(self.root / "models/kotoba-whisper-v2.0"),
         ]
+        if qwen_dir.is_dir():
+            cmd.extend(["--backend", "qwen3_asr", "--model", str(qwen_dir)])
+        elif kotoba_dir.is_dir():
+            cmd.extend(["--backend", "kotoba", "--model-dir", str(kotoba_dir)])
+        else:
+            cmd.extend(["--backend", "qwen3_asr", "--model", "Qwen/Qwen3-ASR-1.7B"])
         if self._initial_prompt:
             cmd.extend(["--initial-prompt", self._initial_prompt])
         return tuple(cmd)
