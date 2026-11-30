@@ -27,7 +27,6 @@ from .generation import _StaticPlanner, dialogue_analyzer, routed_model
 from .intent import IntentPlanner
 from .intent_badges import IntentBadges
 from .replay import cutoff_at, gold_labels, replay_turns
-from .attempts import Attempt, AttemptStore, Conditions
 from .responders import DEFAULT_RESPONDER, get_responder
 from .session import AnswerGeneration, DialogueAnswerGeneration
 from .single_turn_view import SingleTurnTestPage
@@ -94,7 +93,6 @@ QScrollBar::handle:vertical:hover { background: #647186; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 """
-_INGCROWD = Path(__file__).resolve().parents[2] / "artifacts" / "ingcrowd"
 
 
 def label(text=""):
@@ -323,17 +321,15 @@ class InterviewPage(QWidget):
         self.start = QPushButton("面接を開始")
         self.start.setProperty("primary", True)
         self.end = QPushButton("面接を終了")
-        self.test = QPushButton("テスト（IngCrowd）")
         self.ask = QPushButton("今すぐ回答案を生成")
         self.ask.setObjectName("ask")
         buttons.addWidget(self.start)
         buttons.addWidget(self.end)
-        buttons.addWidget(self.test)
         buttons.addStretch()
         buttons.addWidget(self.ask)
         layout.addLayout(buttons)
         if review:
-            for widget in (self.start, self.end, self.test, self.ask):
+            for widget in (self.start, self.end, self.ask):
                 widget.hide()
         self.controls = QHBoxLayout()
         layout.addLayout(self.controls)
@@ -597,15 +593,6 @@ class ReplayPage(InterviewPage):
         self.gen_controls.addStretch()
         self.layout().insertLayout(self.layout().indexOf(self.session_splitter), self.gen_controls)
         self.controls.addStretch()
-        self.attempts = QComboBox()
-        self.attempts.setAccessibleName('選択中の発言の試行履歴')
-        self.attempts.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.attempts.setMinimumContentsLength(12)
-        self.attempts.currentIndexChanged.connect(self._choose_attempt)
-        self.answer_header.insertWidget(2, self.attempts)
-        self.attempt_store = None
-        self._history = {}
-        self._chosen = {}
         self.history.set_inline_generate(True)
         self.history.generate_requested.connect(self.generate_row)
         self.clear_conversation()
@@ -641,9 +628,9 @@ class ReplayPage(InterviewPage):
             self.analyzer_changed.emit(name)
 
     def clear_conversation(self):
-        self.workspace = self.conversation = self.attempt_store = None
+        self.workspace = self.conversation = None
         self.turns = ()
-        self.gold, self._history, self._chosen, self._answers = {}, {}, {}, {}
+        self.gold, self._answers = {}, {}
         self._selected = None
         self._replay_dialogue = DialogueState()
         self._replay_recorded_upto = 0
@@ -660,9 +647,6 @@ class ReplayPage(InterviewPage):
         self.workspace, self.conversation = workspace, conversation
         self.turns = replay_turns(conversation)
         self.gold = {i: gold[t.id] for i, t in enumerate(conversation.turns, 1) if t.id in gold}
-        self.attempt_store = AttemptStore(workspace, conversation)
-        self._history = {}
-        self._chosen = {}
         self._answers = {i: (t.text, None, None) for i, t in enumerate(self.turns, 1)
                          if t.speaker == Speaker.INTERVIEWER}
         self._topic_map = load_session_topic_map(workspace.root, conversation)
@@ -670,65 +654,7 @@ class ReplayPage(InterviewPage):
         self.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in self.turns))
         self._selected = next(iter(self._answers), None)
         self.status.setText(conversation.info.name)
-        try:
-            self._history = self.attempt_store.load()
-            for key in self._answers:
-                rows = self._history.get(self._turn_id(key))
-                if rows:
-                    self._show_attempt(key, rows[-1])
-        except (ValueError, OSError, TypeError):
-            self.status.setText('試行履歴を読み込めません。')
         self._refresh_answer()
-
-    def _turn_id(self, key):
-        return self.conversation.turns[key - 1].id
-
-    @staticmethod
-    def _result_label(row):
-        if row.status == 'failed':
-            return row.error or '生成失敗'
-        message = '応答不要' if row.status == 'no_action' else '生成完了'
-        return f'{message}：{row.completion_ms / 1000:.2f} 秒' if row.completion_ms is not None else message
-
-    def _show_attempt(self, key, row):
-        self._chosen[key] = row.id
-        cutoff = cutoff_at(self.turns, key)
-        fmt = row.format_id or row.conditions.responder
-        self._answers[key] = (cutoff.question, Proposal(cutoff, row.answer, row.sources(),
-                              tuple(str(i) for i in row.predicted_intents),
-                              format_id=fmt), self._result_label(row))
-
-    def _choose_attempt(self, _index=None):
-        if self._selected not in self._answers or self.job is not None:
-            return
-        attempt_id = self.attempts.currentData()
-        for row in self._history.get(self._turn_id(self._selected), ()):
-            if row.id == attempt_id:
-                self._show_attempt(self._selected, row)
-                self._refresh_answer()
-                break
-
-    def _refresh_attempts(self, available):
-        self.attempts.blockSignals(True)
-        try:
-            self.attempts.clear()
-            if self._selected in self._answers:
-                rows = self._history.get(self._turn_id(self._selected), ())
-                for number, row in reversed(list(enumerate(rows, 1))):
-                    conditions = row.conditions
-                    temp = 'API 既定' if conditions.temperature is None else f'T={conditions.temperature:g}'
-                    title = f'試行 {number} · {temp}'
-                    self.attempts.addItem(title, row.id)
-                    self.attempts.setItemData(self.attempts.count() - 1,
-                                              f'{conditions.model} · 判定器: {conditions.classifier} · 形式: {conditions.responder}\n'
-                                              f'生成ロジック版: {conditions.logic_sha256[:12]}'
-                                              f'\n資料版: {conditions.records_sha256[:12]}',
-                                              Qt.ItemDataRole.ToolTipRole)
-                self.attempts.setCurrentIndex(self.attempts.findData(self._chosen.get(self._selected)))
-            self.attempts.setVisible(self.attempts.count() > 0)
-            self.attempts.setEnabled(available and self.attempts.count() > 1)
-        finally:
-            self.attempts.blockSignals(False)
 
     def _refresh_answer(self):
         super()._refresh_answer()
@@ -739,8 +665,6 @@ class ReplayPage(InterviewPage):
         self.analyzer.setEnabled(available and bool(self._answers) and is_e2e)
         self.temperature.setEnabled(available and bool(self._answers))
         self.avoid_repetition.setEnabled(available and bool(self._answers))
-        self._refresh_attempts(available)
-        self.attempts.setVisible(self.attempts.count() > 0)
         self.history.set_inline_generate(True, available)
         proposal = self._answers.get(self._selected, ('', None, None))[1]
         predicted = proposal.intents if proposal else ()
@@ -809,11 +733,6 @@ class ReplayPage(InterviewPage):
             )
             self._replay_dialogue = DialogueState()
             self._replay_recorded_upto = 0
-            self._conditions = Conditions.capture(
-                config, llm_config, records,
-                classifier=analyzer_name,
-                responder=responder_name,
-            )
             self._model = (
                 None if is_isolated else (
                     routed_model(llm_config, analyzer_name=analyzer_name, responder_name=responder_name, tags=ws_tags)
@@ -823,7 +742,6 @@ class ReplayPage(InterviewPage):
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return
-        self._batch_id = uuid4().hex if batch else None
         self.batch_size = len(keys) if batch else 0
         self.batch_errors = 0
         self.queue = keys
@@ -907,14 +825,12 @@ class ReplayPage(InterviewPage):
 
     def _outcome(self, timing, error):
         question, proposal, _ = self._answers[self._job_key]
-        try:
-            row = Attempt.from_proposal(self._conditions, self._batch_id, proposal, timing, error)
-            self._history = self.attempt_store.append(self._turn_id(self._job_key), row)
-            self._show_attempt(self._job_key, row)
-        except (ValueError, OSError, TypeError):
-            message = '試行履歴に保存できませんでした。'
-            error = f'{error} ／ {message}' if error else message
-            self._answers[self._job_key] = (question, proposal, error)
+        if error:
+            label_text = error
+        else:
+            kind_text = '生成完了' if self.job.has_answer else '応答不要'
+            label_text = f'{kind_text}：{timing.completion_ms / 1000:.2f} 秒' if timing is not None else kind_text
+        self._answers[self._job_key] = (question, proposal, label_text)
         self._refresh_marks()
         if self.batch_size:
             self.batch_errors += bool(error)
@@ -974,7 +890,6 @@ class MainWindow(QMainWindow):
         view = self.interview
         view.start.clicked.connect(self._start)
         view.end.clicked.connect(session.end)
-        view.test.clicked.connect(self._start_test)
         view.ask.clicked.connect(session.ask)
         session.status_changed.connect(self._show_status)
         session.capabilities_changed.connect(self._buttons)
@@ -1137,8 +1052,7 @@ class MainWindow(QMainWindow):
     def _buttons(self):
         self.interview.start.setEnabled(self.session.can_start)
         self.interview.end.setEnabled(self.session.capture.running)
-        self.interview.end.setText("停止" if self.session.test_running else "面接を終了")
-        self.interview.test.setEnabled(self.session.can_start)
+        self.interview.end.setText("面接を終了")
         self.interview.ask.setEnabled(self.session.can_ask)
         self.settings.setEnabled(not self.session.capture.running)
         workspace_available = (not self.session.capture.running and self.replay.job is None
@@ -1150,10 +1064,6 @@ class MainWindow(QMainWindow):
             button.setEnabled(workspace_available)
         self.replay_sessions.setEnabled(self.replay.job is None and self.replay_sessions.count() > 0)
         self.replay_open.setEnabled(self.replay_sessions.isEnabled())
-
-    def _start_test(self):
-        paths = tuple(_INGCROWD / f"japanese-themed-dialogue01_individual_audio{i}.wav" for i in (1, 2))
-        self.session.start_test(paths)
 
     def _start(self):
         try:

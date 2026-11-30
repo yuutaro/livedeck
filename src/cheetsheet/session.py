@@ -237,8 +237,6 @@ class Session(QObject):
         self._capture_ready = False
         self._auto_answer = False
         self._avoid_repetition = True
-        self._test_mode = False
-        self._test_finished = False
         self._closing = False
         self._previous_cut_ns = None
         self._pending = None
@@ -262,12 +260,8 @@ class Session(QObject):
         return not self._closing and self.stt.is_ready and not self.capture.running and self._generation is None
 
     @property
-    def test_running(self):
-        return self._test_mode and self.capture.running
-
-    @property
     def can_ask(self):
-        return (not self._closing and not self._test_mode and self._capture_ready and self._pending is None
+        return (not self._closing and self._capture_ready and self._pending is None
                 and self._generation is None)
 
     def _status(self, label, severity="normal"):
@@ -289,8 +283,6 @@ class Session(QObject):
               avoid_repetition: bool = True, analyzer: DialogueAnalyzer | None = None):
         if not self.can_start:
             return
-        self._test_mode = False
-        self._test_finished = False
         self._reset_transcript()
         self._settings, self._search, self._model, self._analyzer = settings, search, model, analyzer
         self._auto_answer = auto_answer
@@ -301,21 +293,6 @@ class Session(QObject):
         except (ValueError, RuntimeError) as exc:
             self._status(str(exc), "error")
         self.capabilities_changed.emit()
-
-    def start_test(self, paths):
-        if not self.can_start:
-            return
-        self._test_mode = True
-        self._test_finished = False
-        self._auto_answer = False
-        self._analyzer = None
-        try:
-            self.capture.start_replay(paths)
-        except (FileNotFoundError, EOFError, OSError, ValueError, RuntimeError) as exc:
-            self._test_mode = False
-            self._status(f"テストを開始できません: {exc}", "error")
-        else:
-            self._reset_transcript()
 
     def _reset_transcript(self):
         self.interview = Interview()
@@ -352,14 +329,11 @@ class Session(QObject):
 
     @Slot()
     def _stt_ready(self):
-        self._status("IngCrowd テスト完了" if self._test_finished else "文字起こしの準備完了。")
+        self._status("文字起こしの準備完了。")
 
     @Slot()
     def _audio_ready(self):
         self._capture_ready = True
-        if self._test_mode:
-            self._status("IngCrowd テスト中")
-            return
         self._status("聞き取り中。相手の発話が止まると自動生成します。" if self._auto_answer
                      else "聞き取り中。質問が終わったら生成ボタンを押してください。")
 
@@ -415,10 +389,6 @@ class Session(QObject):
 
     @Slot(object)
     def _flushed(self, event):
-        if not self._closing and self._test_mode and event['request_id'] == REPLAY_EOF_ID:
-            self._test_finished = True
-            self.end()
-            return
         pending = self._pending
         if self._closing or pending is None or (event["request_id"], event["end_frame"]) != (pending.id, pending.frame):
             return
@@ -566,8 +536,7 @@ class Session(QObject):
         self.interims.clear()
         self.interim_starts.clear()
         self.transcript_changed.emit()
-        self._status("IngCrowd テスト完了" if self._test_finished else
-                     "IngCrowd テストを停止しました。" if self._test_mode else "面接を終了しました。")
+        self._status("面接を終了しました。")
         self.boot()  # the new worker uses a fresh capture time base, but opens no devices
 
     def close(self):

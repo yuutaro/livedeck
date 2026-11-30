@@ -102,9 +102,9 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     assert {'価値観・判断軸', '! 不一致'} <= {w.text() for w in view.intent_badges.dynamic}
     assert view.history._intent_marks[3] == ('values',)
     assert 'テストAの提案' in view.answer.toPlainText()
-    turn_id = saved.turns[2].id
-    first, = view.attempt_store.load()[turn_id]
-    assert first.batch_id is None and first.conditions.temperature is None
+    assert not hasattr(view, 'attempts')
+    assert not hasattr(view, 'attempt_store')
+
     view.temperature.setValue(0.3)
     def wait_for_generation():
         for _ in range(3):
@@ -120,33 +120,17 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     wait_for_generation()
     assert [len(history) for _, history in classifier_input] == [3, 1, 3, 5]
     assert '一括生成完了：3件（失敗 0件）' == view.status.text()
-    history = view.attempt_store.load()
-    batch = {key: rows[-1] for key, rows in history.items()}
-    batch_ids = {row.batch_id for row in batch.values()}
-    assert len(batch_ids) == 1 and None not in batch_ids
-    assert all(row.conditions.temperature == 0.3 for row in batch.values())
+    assert set(view.history._intent_marks) == {1, 3, 5}
 
     view.temperature.setValue(0.8)
     view.generate_row(3)
     wait_for_generation()
-    history = view.attempt_store.load()
-    assert history[turn_id][:2] == [first, batch[turn_id]]
-    assert history[turn_id][-1].batch_id is None
-    assert history[turn_id][-1].conditions.temperature == 0.8
-    assert all(history[key] == [row] for key, row in batch.items() if key != turn_id)
     assert set(view.history._intent_marks) == {1, 3, 5}
-    assert view.attempts.count() == 3
-
-    view.attempts.setCurrentIndex(view.attempts.findData(first.id))
-    assert 'テストAの提案' in view.answer.toPlainText()
-    assert set(view.history._intent_marks) == {1, 3, 5}
-    session_dir = view.attempt_store.path.parent
-    assert {p.name for p in session_dir.iterdir()} == {'session.json', 'conversation.jsonl', 'attempts.json'}
-    view.load_conversation(ws, saved)
-    view.select_answer(3)
     assert 'テストBへの言及' in view.answer.toPlainText()
-    assert view.attempts.currentData() == history[turn_id][-1].id
-    assert len(classifier_input) == 5  # No API activity on restore.
+
+    # Session directory stays clean (no attempts.json written)
+    session_dir = ws.root / 'sessions' / saved.id
+    assert {p.name for p in session_dir.iterdir()} == {'session.json', 'conversation.jsonl'}
     assert (ws.root / 'checkpoints.json').read_bytes() == (example / 'checkpoints.json').read_bytes()
     relative = Path('sessions') / saved.id / 'conversation.jsonl'
     assert (ws.root / relative).read_bytes() == (example / relative).read_bytes()

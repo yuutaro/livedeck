@@ -118,7 +118,6 @@ def test_replay_checkpoints_fallback_to_dialogue_checkpoints():
 
 
 def test_self_intro_fixed_script_zero_llm_and_fallback():
-    from cheetsheet.attempts import Attempt, Conditions
     from cheetsheet.core import Cutoff, Interview, InterviewSettings, Source
     from cheetsheet.intent import IntentPart, IntentPlanner
     from cheetsheet.search import DocumentIndex
@@ -152,11 +151,6 @@ def test_self_intro_fixed_script_zero_llm_and_fallback():
     assert '水野 遥と申します' in final.text
     assert not final.text.startswith('#')
     assert len(final.citations) == 1 and final.citations[0].path == 'cues/self_intro.md'
-
-    # Attempt preserves format_id='fixed_script'
-    cond = Conditions.capture(config, LLMConfig('http://localhost:8000/v1', 'mock'), records)
-    attempt = Attempt.from_proposal(cond, None, final, None, '')
-    assert attempt.format_id == 'fixed_script'
 
     # 2. Without cues/self_intro.md (even if self_intro policy record exists) -> falls back to LLM cue_card
     no_cue_index = DocumentIndex([

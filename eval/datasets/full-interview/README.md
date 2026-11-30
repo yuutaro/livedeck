@@ -15,4 +15,4 @@
   --base-url http://127.0.0.1:8000/v1 --model YOUR_MODEL
 ```
 
-CLI の出力は集計のみ。GUI と同様に `attempts.json` と `evaluations.json` をセッション内に作成・追記する。CLI 実行後にGUIで当該会話を開き直すと、評価履歴から個別の生成と採点結果を確認できる。GUI と CLI の同一セッションへの同時書き込みは避ける。
+CLI の出力は集計スコア JSON として `eval/results/answer/` に保存される。セッションディレクトリ（`sessions/<session-id>/`）には不変の入力データ（`session.json`, `conversation.jsonl`）のみを保持する。
