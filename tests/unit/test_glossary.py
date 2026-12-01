@@ -71,7 +71,7 @@ def test_niihama_workspace_hybrid_routing_and_full_catalog():
     assert sum(len(s.text) for s in fixed) < 1200
     assert any('競合他社' in s.title for s in ranked)
 
-    # Logistics route searches constraints & job records by relevance (avoiding unrelated constraint noise)
+    # Logistics route searches constraints, profile, and job records with relative-score cutoff
     log_spec = DEFAULT_TAG_REGISTRY.get('logistics')
     log_cutoff = Cutoff(2, (), '地方配属になった場合の社宅制度や転勤についてはどう考えていますか？')
     log_fixed, log_ranked = index.route_sources(log_cutoff, log_spec.fixed, log_spec.searchable, config.target_id)
@@ -79,6 +79,23 @@ def test_niihama_workspace_hybrid_routing_and_full_catalog():
     assert any('社宅制度' in s.title for s in log_ranked)
     assert any('転勤' in s.title or '地方' in s.title for s in log_ranked)
     assert not any('他社選考' in s.title for s in log_ranked)
+
+    # Other-company logistics question drops low-scoring relocation/license noise via relative cutoff
+    other_cutoff = Cutoff(3, (), '今、他にどんな業界や企業を受けられていますか？他社と比べて見ている軸は？')
+    _, other_ranked = index.route_sources(other_cutoff, log_spec.fixed, log_spec.searchable, config.target_id)
+    assert any('他社選考' in s.title for s in other_ranked)
+    assert not any('転勤' in s.title for s in other_ranked)
+
+    # Choice cards parser tolerates missing "候補1:" prefix and strips leaked char-count metadata
+    from cheetsheet.responders.choice_cards import parse_choice_cards
+    parsed_choices = parse_choice_cards(
+        'PB商品が強い地域スーパーで価格以外の提案ポイントを教えてください。 | 提案の具体性（22文字）\n'
+        'ペーパードライバー向けの研修体制を具体的に教えてください。 | 研修への期待 (18字)\n'
+    )
+    assert parsed_choices is not None
+    assert len(parsed_choices['choices']) == 2
+    assert parsed_choices['choices'][0]['aim'] == '提案の具体性'
+    assert parsed_choices['choices'][1]['aim'] == '研修への期待'
 
     # STT eval glossary loader prioritizes records/index.json glossary
     stt_terms = load_workspace_glossary(ws.root)

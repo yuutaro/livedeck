@@ -352,7 +352,7 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             'Yes/Noや事実確認には「はい、〜です」など質問への直接の即答を第一声にし、'
             'この質問に関係する条件・事実だけを1〜2点簡潔に示す。資料にない条件は本人の予定を答えるよう促す。'
         ),
-        searchable=('constraints', 'job'),
+        searchable=('constraints', 'profile', 'job'),
     ),
     IntentTagSpec(
         id='no_action',

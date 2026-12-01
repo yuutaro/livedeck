@@ -241,11 +241,13 @@ class DocumentIndex:
             use_history='knowledge' not in searchable,
             searchable_only=bool(searchable_only_kinds) and set(searchable) <= searchable_only_kinds,
             exclude_ids=exclude_ids,
+            min_relative_score=0.30,
         )
         return selected, ranked
 
     def search(self, cutoff: Cutoff, limit: int = 4, *, kinds=None, target_id='',
-               use_history=True, searchable_only=False, exclude_ids: set[str] | None = None) -> tuple[Source, ...]:
+               use_history=True, searchable_only=False, exclude_ids: set[str] | None = None,
+               min_relative_score: float = 0.0) -> tuple[Source, ...]:
         if limit <= 0:
             return ()
         weights = _query_weights(cutoff.question, cutoff.history, use_history=use_history)
@@ -265,8 +267,11 @@ class DocumentIndex:
             if score > 0:
                 scored.append((score / (1 + len(terms) / 200), source))
         scored.sort(key=lambda pair: -pair[0])
+        threshold = (scored[0][0] * min_relative_score) if (scored and min_relative_score > 0.0) else 0.0
         found = {}
-        for _, source in scored:
+        for score, source in scored:
+            if found and score < threshold:
+                break
             found.setdefault(source.document_id or source.id, source)
             if len(found) == limit:
                 break
