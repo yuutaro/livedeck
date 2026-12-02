@@ -316,6 +316,21 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert view.sources.count() == 1 and "実績.md" in view.sources.item(0).text()
         assert "演習と手順書" in view.excerpt.toPlainText()
         assert "区切りから" in view.timing.text()
+        # Verify live keyboard navigation: Up steps to previous answer, Down returns to latest, Esc clears selection
+        # Also verify manual Enter (ask(force=True) emitting question="") never wipes previous answers!
+        prev_answer_count = len(view._answers)
+        assert prev_answer_count >= 2
+        view.live_question("")
+        assert len(view._answers) == prev_answer_count
+        view._handle_live_shortcut('prev')
+        assert view._selected is not None and view.latest_button.isVisible()
+        view._handle_live_shortcut('latest')
+        assert view._selected is None and not view.latest_button.isVisible()
+        view._handle_live_shortcut('prev')
+        assert view._selected is not None
+        view._handle_live_shortcut('next')
+        view._handle_live_shortcut('next')
+        assert view._selected is None
         assert window.grab().save(str(target / "interview.png"))
         QTest.mouseClick(view.end, Qt.MouseButton.LeftButton)
         assert not capture.running and not view.ask.isEnabled()

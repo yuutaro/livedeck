@@ -9,9 +9,9 @@ from time import monotonic_ns
 from uuid import uuid4
 
 from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QCloseEvent, QPalette
+from PySide6.QtGui import QColor, QCloseEvent, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
     QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
     QVBoxLayout, QWidget,
@@ -91,7 +91,10 @@ QPlainTextEdit, QTextEdit#transcript { background: #191e24; border: 0; selection
 QGroupBox#answerPanel { background: #151a21; border: 1px solid #424d62; }
 QGroupBox#conversationPanel { background: #171c24; border: 1px solid #424d62; }
 QGroupBox#conversationPanel QTextEdit#transcript {
-    background: #191f28; border: 1px solid #343f50; border-radius: 7px; padding: 3px;
+    background: #191e24; border: 1px solid #343f50; border-radius: 7px; padding: 3px;
+}
+QGroupBox#conversationPanel QTextEdit#transcript[followLatest="true"] {
+    border: 1px solid #5c6e8f;
 }
 QFrame#intentCard, QGroupBox#answerCard, QGroupBox#questionCard, QGroupBox#sourceCard {
     background: #1d242e; border: 1px solid #3b4658; border-radius: 8px;
@@ -883,19 +886,24 @@ class PipelineStatusPanel(QWidget):
 class InterviewPage(QWidget):
     def __init__(self, *, review=False, title_text=None, compare_intents=False):
         super().__init__()
+        self._review = review
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 18)
-        layout.setSpacing(12)
+        layout.setContentsMargins(18, 12, 18, 14)
+        layout.setSpacing(8)
+        header_row = QHBoxLayout()
+        header_row.setSpacing(12)
         self.heading = label(title_text or ("回答の評価結果" if review else "面接セッション"))
         self.heading.setObjectName("headline")
-        layout.addWidget(self.heading)
         self.status = label()
         self.status.setObjectName("status")
-        layout.addWidget(self.status)
+        header_row.addWidget(self.heading)
+        header_row.addWidget(self.status, 1)
+        layout.addLayout(header_row)
         self.pipeline_panel = PipelineStatusPanel()
         self.pipeline_panel.hide()
         layout.addWidget(self.pipeline_panel)
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         self.start = QPushButton("面接を開始")
         self.start.setProperty("primary", True)
         self.end = QPushButton("面接を終了")
@@ -903,17 +911,24 @@ class InterviewPage(QWidget):
         self.replay_progress_label = label()
         self.replay_progress_label.setProperty("muted", True)
         self.replay_progress_label.hide()
+        self.shortcut_hint = label("Enter: 今すぐ生成 · ↑↓: 回答切替 · Esc: 最新")
+        self.shortcut_hint.setWordWrap(False)
+        self.shortcut_hint.setProperty("muted", True)
+        self.shortcut_hint.setStyleSheet("color: #7d8a9c; font-size: 11px;")
         self.ask = QPushButton("今すぐ回答案を生成")
         self.ask.setObjectName("ask")
+        for btn in (self.start, self.end, self.replay_e2e, self.ask):
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         buttons.addWidget(self.start)
         buttons.addWidget(self.end)
         buttons.addWidget(self.replay_e2e)
         buttons.addWidget(self.replay_progress_label)
         buttons.addStretch()
+        buttons.addWidget(self.shortcut_hint)
         buttons.addWidget(self.ask)
         layout.addLayout(buttons)
         if review:
-            for widget in (self.start, self.end, self.replay_e2e, self.replay_progress_label, self.ask):
+            for widget in (self.start, self.end, self.replay_e2e, self.replay_progress_label, self.shortcut_hint, self.ask):
                 widget.hide()
         self.controls = QHBoxLayout()
         layout.addLayout(self.controls)
@@ -963,6 +978,7 @@ class InterviewPage(QWidget):
         for index in range(splitter.count()):
             splitter.setStretchFactor(index, 1)
         conversation.setObjectName('conversationPanel')
+        self.conversation_panel = conversation
         history_layout = QVBoxLayout(conversation)
         history_layout.setContentsMargins(16, 14, 16, 14)
         history_title = label("会話")
@@ -977,6 +993,7 @@ class InterviewPage(QWidget):
         self.history = TranscriptView(turn_numbers=review)
         if not review:
             self.history.set_stream_animation(True)
+            tone(self.history, 'followLatest', 'true')
         history_layout.addWidget(self.history, 1)
         answer.setObjectName('answerPanel')
         answer_layout = QVBoxLayout(answer)
@@ -988,6 +1005,7 @@ class InterviewPage(QWidget):
         answer_header.addWidget(answer_title)
         answer_header.addStretch()
         self.latest_button = QPushButton("最新に戻る")
+        self.latest_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.latest_button.hide()
         self.latest_button.clicked.connect(self.clear_answer_selection)
         answer_header.addWidget(self.latest_button)
@@ -1066,6 +1084,62 @@ class InterviewPage(QWidget):
         self.history.selection_cleared.connect(self.clear_answer_selection)
         self.history.set_initial_topic_placeholder(True)
         splitter.setSizes([DESIGN_WINDOW_SIZE[0] * weight // 100 for weight in INTERVIEW_PANE_WEIGHTS])
+        self._shortcuts: list[QShortcut] = []
+        if not review:
+            for seq, action in (
+                (Qt.Key.Key_Return, 'ask'),
+                (Qt.Key.Key_Enter, 'ask'),
+                (Qt.Key.Key_Up, 'prev'),
+                (Qt.Key.Key_Down, 'next'),
+                (Qt.Key.Key_Escape, 'latest'),
+            ):
+                sc = QShortcut(QKeySequence(seq), self)
+                sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                sc.activated.connect(lambda act=action: self._handle_live_shortcut(act))
+                self._shortcuts.append(sc)
+
+    def _is_text_or_combo_focused(self) -> bool:
+        fw = QApplication.focusWidget()
+        return isinstance(fw, (QLineEdit, QComboBox))
+
+    def _handle_live_shortcut(self, action: str):
+        if self._is_text_or_combo_focused():
+            return
+        if action == 'ask':
+            if self.ask.isEnabled():
+                self.ask.click()
+        elif action == 'prev':
+            self.navigate_answer(-1)
+        elif action == 'next':
+            self.navigate_answer(1)
+        elif action == 'latest':
+            if self._selected is not None:
+                self.clear_answer_selection()
+
+    def navigate_answer(self, delta: int):
+        """Move answer focus backward (delta < 0) or forward (delta > 0); stepping past latest returns to follow mode."""
+        keys = sorted(self._answers)
+        if not keys:
+            return
+        if self._selected is None:
+            if delta < 0:
+                target = keys[-2] if len(keys) >= 2 else keys[-1]
+                self.select_answer(target)
+                self.history.scroll_to_turn(target)
+            return
+        if self._selected not in keys:
+            self.select_answer(keys[-1])
+            self.history.scroll_to_turn(keys[-1])
+            return
+        new_idx = keys.index(self._selected) + delta
+        if new_idx < 0:
+            new_idx = 0
+        if new_idx >= len(keys):
+            self.clear_answer_selection()
+            return
+        target = keys[new_idx]
+        self.select_answer(target)
+        self.history.scroll_to_turn(target)
 
     def set_tags(self, tags: TagRegistry):
         self.intent_badges.set_tags(tags)
@@ -1087,6 +1161,8 @@ class InterviewPage(QWidget):
     def _refresh_answer(self):
         self._refresh_marks()
         self.latest_button.setVisible(self._selected is not None)
+        if not self._review:
+            tone(self.history, 'followLatest', 'true' if self._selected is None else 'false')
         question, proposal, timing = self._answers.get(self._selected, self._latest)
         self.show_question(question)
         self.show_proposal(proposal)
@@ -1096,10 +1172,14 @@ class InterviewPage(QWidget):
         else:
             self.show_timing(timing)
 
+    def reset_live_session(self):
+        self._answers.clear()
+        self._selected = None
+        self._latest = ("", None, None)
+        self._latest_key = None
+        self._refresh_answer()
+
     def live_question(self, question):
-        if not question:
-            self._answers.clear()
-            self._selected = None
         self._latest = (question, None, None)
         self._latest_key = None
         if self._selected is None:
@@ -1684,7 +1764,7 @@ class MainWindow(QMainWindow):
                         state = '資料準備済み'
                 except (ValueError, OSError) as exc:
                     state = str(exc)
-                summary = f'{config.name} · {state}'
+                summary = state
             except (ValueError, OSError):
                 summary = 'ワークスペースの設定を読み込めません。'
         for switcher in self.workspace_switchers:
@@ -1733,6 +1813,9 @@ class MainWindow(QMainWindow):
         self.tabs.setTabVisible(self.tabs.indexOf(self.dialogue_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
         self.interview.pipeline_panel.setVisible(enabled)
+        self.interview.replay_e2e.setVisible(enabled)
+        if not enabled:
+            self.interview.replay_progress_label.hide()
         self._apply_stt_options(
             self.settings.selected_stt_backend(),
             self.settings.selected_stt_segmenter(),
@@ -1875,6 +1958,7 @@ class MainWindow(QMainWindow):
             paths = (audio_dir / 'interviewer.wav', audio_dir / 'applicant.wav')
             snap = snapshot_path if snapshot_path is not None else (self.repo_root / 'eval/results/e2e-latest.json')
             self.interview.save_session_bar.hide()
+            self.interview.reset_live_session()
             self._session_started_at = datetime.now().astimezone()
             self.session.start_replay_e2e(
                 paths,
@@ -1927,6 +2011,7 @@ class MainWindow(QMainWindow):
             except ValueError:
                 refiner = build_refiner('merge_bubbles_v1')
             self.interview.save_session_bar.hide()
+            self.interview.reset_live_session()
             self._session_started_at = datetime.now().astimezone()
             self.session.start(monitor, mic, settings, search, model,
                                auto_answer=self.settings.auto.isChecked(),

@@ -56,10 +56,11 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
             '会話リプレイ', '単発テスト', 'レポート',
         ]
 
-        # Developer mode OFF: dev tabs hidden, while model/segmenter/refiner/analyzer settings stay visible.
+        # Developer mode OFF: dev tabs and E2E replay button hidden, while model/segmenter/refiner/analyzer settings stay visible.
         assert not window.tabs.isTabVisible(stt_index)
         assert not window.tabs.isTabVisible(dialogue_index)
         assert not window.tabs.isTabVisible(review_index)
+        assert window.interview.replay_e2e.isHidden()
         assert not window.settings.stt_backend.isHidden()
         assert not window.settings.stt_segmenter.isHidden()
         assert not window.settings.refiner.isHidden()
@@ -89,6 +90,7 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
         assert window.tabs.isTabVisible(stt_index)
         assert window.tabs.isTabVisible(dialogue_index)
         assert window.tabs.isTabVisible(review_index)
+        assert not window.interview.replay_e2e.isHidden()
         assert not window.settings.analyzer.isHidden()
 
         idx = window.settings.analyzer.findData('gui-test-analyzer')
