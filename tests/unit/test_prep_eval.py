@@ -134,3 +134,64 @@ def test_audit_pi_jsonl_detects_repo_leakage(tmp_path):
     assert audit.skill_read is True
     assert audit.isolation_ok is False
     assert len(audit.violations) >= 1
+
+
+def test_skill_script_supports_reverse_question_and_preserves_glossary_json(tmp_path):
+    ws = Workspace.create(tmp_path / "ws", WorkspaceConfig(name="新浜テスト", target_id="niihama"))
+    (ws.documents / "対策.md").write_text(
+        "# 対策メモ\n\n## 逆質問候補\n新浜飲料株式会社の営業現場で1年目に求められる役割を伺いたいです。\n",
+        encoding="utf-8",
+    )
+
+    inspect_res = run_script("inspect", str(ws.root))
+    assert inspect_res.returncode == 0, inspect_res.stderr
+    inspected = json.loads(inspect_res.stdout)
+    assert "sha256" not in inspected["documents"][0]
+    assert inspected["glossary_file_exists"] is False
+    assert "opening.md" in inspected["cue_files"]
+
+    spec = {
+        "files": [
+            {
+                "path": "対策.md",
+                "ignored_lines": [1],
+                "spans": [
+                    {
+                        "first_line": 3,
+                        "last_line": 4,
+                        "kind": "reverse_question",
+                        "title": "逆質問候補",
+                        "summary": "1年目の営業現場で求められる役割についての逆質問。",
+                    }
+                ],
+            }
+        ],
+        "glossary": [
+            {"term": "新浜飲料株式会社", "reading": "にいはまいんりょう", "category": "company"},
+        ],
+    }
+    build1 = run_script("build", str(ws.root), "--spec", "-", input_text=json.dumps(spec))
+    assert build1.returncode == 0, build1.stderr
+    summary1 = json.loads(build1.stdout)
+    assert summary1["glossary_file"] == "written"
+
+    rec = ws.records().records[0]
+    assert rec.kind == "reverse_question"
+    assert rec.mode == "fixed"
+    assert rec.target_id == ""
+    assert ws.glossary_path.is_file()
+    assert [e.term for e in ws.glossary()] == ["新浜飲料株式会社"]
+
+    # Hand-edited glossary.json is preserved on rebuild unless --overwrite-glossary is passed
+    ws.save_glossary([{"term": "手修正用語", "reading": "てしゅうせい", "category": "term"}])
+    build2 = run_script("build", str(ws.root), "--spec", "-", input_text=json.dumps(spec))
+    assert build2.returncode == 0, build2.stderr
+    assert json.loads(build2.stdout)["glossary_file"] == "preserved"
+    assert [e.term for e in ws.glossary()] == ["手修正用語"]
+
+    build3 = run_script(
+        "build", str(ws.root), "--spec", "-", "--overwrite-glossary", input_text=json.dumps(spec)
+    )
+    assert build3.returncode == 0, build3.stderr
+    assert json.loads(build3.stdout)["glossary_file"] == "written"
+    assert [e.term for e in ws.glossary()] == ["新浜飲料株式会社"]

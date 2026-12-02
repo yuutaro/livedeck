@@ -51,6 +51,8 @@ def test_live_history_not_overwritten_by_incoming_stream(qt_app):
     view.select_answer(None)
     assert view.answer.toPlainText() == '次の案'
     view.live_question('')
+    assert len(view._answers) == 2
+    view.reset_live_session()
     assert not view._answers and not view.answer.toPlainText()
     assert view.intent_badges.isHidden()
     assert view.intent_badges.dynamic == []

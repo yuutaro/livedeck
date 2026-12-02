@@ -162,7 +162,10 @@ def evaluate_workspace_output(
     """Score `records/index.json` produced inside `ws` against `case` gold labels."""
     after_snapshot = _snapshot_tree(ws.root)
     expected_Input_files = set(before_snapshot)
-    after_non_record_files = {k: v for k, v in after_snapshot.items() if k != "records/index.json"}
+    after_non_record_files = {
+        k: v for k, v in after_snapshot.items()
+        if k not in ("records/index.json", "glossary.json")
+    }
     originals_untouched = (after_non_record_files == before_snapshot)
     extra_files = sorted(set(after_non_record_files) - expected_Input_files)
     modified_files = sorted(

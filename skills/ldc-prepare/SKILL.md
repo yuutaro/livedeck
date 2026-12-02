@@ -11,7 +11,7 @@ description: >-
 ## 鉄則
 
 1. **原本（`documents/`）は読み取り専用**：`documents/` 内のファイルを編集・作成・削除してはならない。ワークスペース内に一時ファイルや作業用スクリプトを残さないこと。
-2. **`records/index.json` を手書きしない**：SHA-256 ハッシュ・原文抜粋・見出し階層・未処理行の検査は、必ず本スキル同梱の `scripts/ldc_records.py` に実行させる。
+2. **`records/index.json` を手書きしない**：原文抜粋・見出し階層・未処理行の検査・`glossary.json` 出力は、必ず本スキル同梱の `scripts/ldc_records.py` に実行させる。
 3. **検索ハックをしない**：`summary` に検索用の単語リストを羅列したり、原文にない事実・数値を補ったりしない。
 
 ---
@@ -60,13 +60,14 @@ python3 "<SKILL_DIR>/scripts/ldc_records.py" inspect .
 | `es` | `searchable` | 他の詳細メモと重複しない、提出済みES固有の経験エピソード |
 | `motivation` | `searchable` | 応募先企業・職種への志望動機、応募先商品への印象、応募先の業務実態への理解や接点（※応募先固有。中核となる志望動機1件のみ明示的に `mode: "fixed"` を指定してよい） |
 | `company` | `searchable` | 応募先企業の会社概要、主要ブランド・事業、販売チャネル、経営計画、説明会で得た企業・社員情報、競合比較（※応募先固有。会社概要など骨格1件のみ `mode: "fixed"` を指定してよい） |
-| `job` | `searchable` | 応募先求人の募集コース・キャリアパス・業務内容・勤務条件・社宅や研修制度、その求人への逆質問候補（※応募先固有。逆質問候補など常時必要な1件のみ `mode: "fixed"` を指定してよい） |
+| `job` | `searchable` | 応募先求人の募集コース・キャリアパス・業務内容・勤務条件・社宅や研修制度（※応募先固有） |
+| `reverse_question` | `fixed` | 面接終盤の逆質問候補（複数案・聞く意図・確認したいポイント） |
 | `values` | `fixed` | 特定の応募先1社に限らない本人の仕事上の判断軸、強み（行動特性）、弱みと対処法 |
 | `constraints` | `fixed` | 他社選考状況・志望順位の伝え方、全国転勤・勤務地、運転免許や運転頻度など条件確認への回答方針 |
 | `knowledge` | `searchable` | 応募者個人や特定企業に依存しない一般的な技術・専門知識メモ |
 
 - `mode` は省略すれば上記の既定値が自動設定される。`fixed` の合計は原則 **3,500字以内** に抑え、骨格となるコアレコード以外は `searchable` にする。
-- `company`・`job`・`motivation` にはスクリプトが `workspace.json` の `target_id` を自動付与し、それ以外の `kind` には空文字列を設定する。
+- `company`・`job`・`motivation` にはスクリプトが `workspace.json` の `target_id` を自動付与し、それ以外の `kind`（`reverse_question` を含む）には空文字列を設定する。
 
 #### `id`・`title`・`summary`・`cautions`・`glossary` の書き方
 - `id`：省略可能（省略時はファイルパスと行範囲から決定論的IDが自動採番される）。指定する場合は半角英数字と `._-` のみで一意にする。
@@ -74,6 +75,12 @@ python3 "<SKILL_DIR>/scripts/ldc_records.py" inspect .
 - `summary`：そのレコードに何が書かれているかを**原文の事実のみに基づいて1文の自然な日本語で要約**する。検索用のキーワード羅列（スペース区切りの単語群など）や、原文にない推測・補足は書かない。
 - `cautions`（配列・任意）：そのレコード本文に含まれる**「事実の境界線・未測定事項・言い過ぎNG・聞かれたときだけ出す条件」**を短い箇条書き（0〜3件）で構造化抽出する（例：`["売上への影響は未測定", "棚割り変更ではない"]`）。原文にない制約は作らない。
 - `glossary`（トップレベル配列・任意）：`inspect` が出力した `glossary_candidates` をベースにノイズを除き、STT 音声認識や中段アナライザで誤変換されやすい固有名詞・社名・人名・商品名・略語を20〜35件厳選して `{"term": "...", "reading": "...", "category": "company|person|organization|product|place|term|other"}` 形式で指定する（省略時はルールベース抽出結果が自動保存される）。
+  - `build` 実行時、辞書は `records/index.json` だけでなく単独ファイル `<ws>/glossary.json`（`{"version": 1, "entries": [...]}`）にも出力される。
+  - **既存の `<ws>/glossary.json` がある場合**は GUI 等での手修正を保護するため既定では上書きしない（上書きしたい場合のみ `--overwrite-glossary` を付ける）。
+
+#### 固定台本（`<ws>/cues/<tag_id>.md`）について
+- `response_mode: "fixed_script"` が設定された意図タグ（既定：`opening`, `self_intro`, `closing`）では、面接本番で LLM を呼ばず `<ws>/cues/<tag_id>.md` の本文を 0ms で即時表示する（ワークスペース新規作成時に `opening.md`・`closing.md` は自動シードされる）。
+- ユーザーから自己紹介台本や挨拶台本の作成・更新を明示的に依頼された場合のみ、`cues/<tag_id>.md`（例：`cues/self_intro.md`）を作成する。通常のレコード変換依頼（`records/index.json` 作成）では `cues/` を無断変更しない。
 
 ---
 

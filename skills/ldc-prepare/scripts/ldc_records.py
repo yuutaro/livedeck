@@ -15,9 +15,10 @@ import unicodedata
 KINDS = frozenset((
     "profile", "self_intro", "experience", "research", "es",
     "motivation", "company", "job", "values", "constraints", "knowledge",
+    "reverse_question",
 ))
 TARGET_KINDS = frozenset(("motivation", "company", "job"))
-FIXED_KINDS = frozenset(("profile", "self_intro", "values", "constraints"))
+FIXED_KINDS = frozenset(("profile", "self_intro", "values", "constraints", "reverse_question"))
 GLOSSARY_CATEGORIES = ("company", "person", "organization", "product", "place", "term", "other")
 _GLOSSARY_CAT_RANK = {c: i for i, c in enumerate(GLOSSARY_CATEGORIES)}
 ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
@@ -131,7 +132,6 @@ def read_originals(ws_root: Path) -> dict:
         lines = tuple(raw.decode("utf-8-sig").splitlines())
         originals[rel] = {
             "path": rel,
-            "sha256": hashlib.sha256(raw).hexdigest(),
             "lines": lines,
         }
     return originals
@@ -271,7 +271,6 @@ def cmd_inspect(ws_root: Path) -> int:
             numbered.append(f"{idx}: {line}")
         docs_out.append({
             "path": path,
-            "sha256": doc["sha256"],
             "line_count": len(doc["lines"]),
             "char_count": sum(len(line) for line in doc["lines"]),
             "headings": headings,
@@ -281,9 +280,13 @@ def cmd_inspect(ws_root: Path) -> int:
     candidates = extract_glossary_candidates(
         [config["name"], config["situation"]] + ["\n".join(d["lines"]) for d in originals.values()]
     )
+    cues_dir = ws_root / "cues"
+    cue_files = sorted(p.name for p in cues_dir.glob("*.md") if p.is_file() and not p.is_symlink()) if cues_dir.is_dir() else []
     print(json.dumps({
         "config": config,
         "existing_records": existing_info,
+        "glossary_file_exists": (ws_root / "glossary.json").is_file(),
+        "cue_files": cue_files,
         "glossary_candidates": candidates,
         "documents": docs_out,
     }, ensure_ascii=False, indent=2))
@@ -377,7 +380,7 @@ def materialize_file(row: dict, doc: dict, config: dict, used_ids: set[str]) -> 
     return built
 
 
-def cmd_build(ws_root: Path, spec_arg: str, keep_unchanged: bool) -> int:
+def cmd_build(ws_root: Path, spec_arg: str, keep_unchanged: bool, overwrite_glossary: bool = False) -> int:
     config = read_config(ws_root)
     originals = read_originals(ws_root)
     rec_path = ws_root / "records" / "index.json"
@@ -469,7 +472,19 @@ def cmd_build(ws_root: Path, spec_arg: str, keep_unchanged: bool) -> int:
         raise ValueError("ビルド中に records/index.json が変更されました。再実行してください。")
 
     atomic_write_json(rec_path, payload)
-    print(json.dumps(_summary_report(payload, originals, warnings), ensure_ascii=False, indent=2))
+
+    glossary_path = ws_root / "glossary.json"
+    if glossary_path.is_symlink():
+        raise ValueError(f"glossary.json にシンボリックリンクは使用できません: {glossary_path}")
+    if overwrite_glossary or not glossary_path.exists():
+        atomic_write_json(glossary_path, {"version": 1, "entries": glossary_out})
+        glossary_status = "written"
+    else:
+        glossary_status = "preserved"
+
+    report = _summary_report(payload, originals, warnings)
+    report["glossary_file"] = glossary_status
+    print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -516,10 +531,15 @@ def main(argv: list[str] | None = None) -> int:
     p_inspect = sub.add_parser("inspect", help="Inspect workspace config, line numbers, and headings.")
     p_inspect.add_argument("workspace", type=Path, nargs="?", default=Path("."))
 
-    p_build = sub.add_parser("build", help="Materialize and validate records/index.json from a span spec.")
+    p_build = sub.add_parser("build", help="Materialize and validate records/index.json and glossary.json from a span spec.")
     p_build.add_argument("workspace", type=Path, nargs="?", default=Path("."))
     p_build.add_argument("--spec", required=True, help="Path to JSON spec file, or '-' to read from stdin.")
     p_build.add_argument("--keep-unchanged", action="store_true", help="Keep existing records for unchanged omitted files.")
+    p_build.add_argument(
+        "--overwrite-glossary",
+        action="store_true",
+        help="Overwrite existing standalone glossary.json (default preserves hand-edited glossary.json).",
+    )
 
     p_lint = sub.add_parser("lint", help="Validate existing records/index.json against originals.")
     p_lint.add_argument("workspace", type=Path, nargs="?", default=Path("."))
@@ -530,7 +550,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "inspect":
             return cmd_inspect(ws_root)
         if args.command == "build":
-            return cmd_build(ws_root, args.spec, args.keep_unchanged)
+            return cmd_build(ws_root, args.spec, args.keep_unchanged, args.overwrite_glossary)
         if args.command == "lint":
             return cmd_lint(ws_root)
     except (ValueError, OSError, json.JSONDecodeError) as exc:
