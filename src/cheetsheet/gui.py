@@ -427,12 +427,12 @@ class SettingsPage(QWidget):
     def refresh_sources(self):
         try:
             sources = self.sources()
-        except (ValueError, OSError, SubprocessError):
+        except (ValueError, OSError, RuntimeError, SubprocessError):
             self.show_notice(tr('settings.audio_list_error'), "warning")
             return
         try:
             streams = self.playback_streams()
-        except (ValueError, OSError, SubprocessError):
+        except (ValueError, OSError, RuntimeError, SubprocessError):
             streams = []
         for combo, monitor, key, default in [
             (self.monitor, True, "audio/monitor", "@DEFAULT_MONITOR@"),

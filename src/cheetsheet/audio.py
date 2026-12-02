@@ -1,9 +1,10 @@
-"""Dual-source PulseAudio/PipeWire capture and the STT flush barrier."""
+"""Cross-platform dual-source audio capture (Linux PulseAudio/PipeWire & Windows WASAPI) and STT flush barrier."""
 
 from array import array
 import json
 import subprocess
 import sys
+import threading
 import wave
 from contextlib import ExitStack
 from pathlib import Path
@@ -14,6 +15,15 @@ from time import monotonic_ns
 
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 
+from .audio_wasapi import (
+    DEFAULT_MONITOR_ID,
+    DEFAULT_SOURCE_ID,
+    WasapiCapture,
+    list_wasapi_sources,
+    normalize_pcm_to_16k_mono,
+    pcm_rms_level,
+    resolve_wasapi_device,
+)
 from .stt_engine import FRAME_NS, MAX_CHUNK, SAMPLE_RATE, SPEAKERS
 
 REPLAY_EOF_ID = 0
@@ -21,6 +31,10 @@ REPLAY_EOF_ID = 0
 _BLOCK = 640  # 40 ms
 _HOLDBACK = 1_600  # 100 ms
 _STALL = 2 * SAMPLE_RATE
+
+
+def is_windows() -> bool:
+    return sys.platform == "win32"
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +52,8 @@ class PlaybackStream:
 
 
 def list_playback_streams() -> list[PlaybackStream]:
+    if is_windows():
+        return []
     raw = subprocess.check_output(["pactl", "--format=json", "list", "sink-inputs"],
                                   timeout=2, stderr=subprocess.DEVNULL)
     sinks = subprocess.check_output(["pactl", "--format=json", "list", "sinks"],
@@ -55,10 +71,19 @@ def list_playback_streams() -> list[PlaybackStream]:
 
 
 def list_sources() -> list[AudioSource]:
+    if is_windows():
+        return list_wasapi_sources()
     raw = subprocess.check_output(["pactl", "--format=json", "list", "sources"],
                                   timeout=2, stderr=subprocess.DEVNULL)
     return [AudioSource(source["name"], source.get("description", source["name"]),
                         source["name"].endswith(".monitor")) for source in json.loads(raw)]
+
+
+def create_audio_capture(send, flush, parent=None):
+    """Instantiate the OS-appropriate dual-source audio capture backend."""
+    if is_windows():
+        return WasapiCapture(send, flush, parent=parent)
+    return PulseCapture(send, flush, parent=parent)
 
 
 @dataclass(slots=True)
@@ -326,3 +351,160 @@ class PulseCapture(QObject):
             if process.state() != QProcess.ProcessState.NotRunning:
                 process.kill()
                 process.waitForFinished(250)
+
+
+class AudioLevelMonitor(QObject):
+    """Lightweight pre-interview audio level meter for Settings and Setup Wizard (Linux & Windows)."""
+
+    levels = Signal(float, float)  # (monitor_level, mic_level), each 0.0..1.0
+    failed = Signal(str)
+
+    def __init__(self, parent=None, *, pyaudio_mod=None):
+        super().__init__(parent)
+        self._pyaudio_mod = pyaudio_mod
+        self._running = False
+        self._lock = threading.Lock()
+        self._levels = {"i": 0.0, "u": 0.0}
+        self._processes: dict[str, QProcess] = {}
+        self._pa = None
+        self._streams: dict[str, object] = {}
+        self._timer = QTimer(self, interval=60)
+        self._timer.timeout.connect(self._emit_levels)
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    def start(self, monitor: str | PlaybackStream, microphone: str) -> None:
+        self.stop()
+        with self._lock:
+            self._levels = {"i": 0.0, "u": 0.0}
+        if is_windows() or self._pyaudio_mod is not None:
+            self._start_wasapi(monitor, microphone)
+        else:
+            self._start_pulse(monitor, microphone)
+        self._running = True
+        self._timer.start()
+
+    def _start_pulse(self, monitor: str | PlaybackStream, microphone: str) -> None:
+        stream = monitor if isinstance(monitor, PlaybackStream) else None
+        mon_dev = stream.monitor if stream is not None else monitor
+        targets = [("i", mon_dev, stream), ("u", microphone, None)]
+        for speaker, source, pb_stream in targets:
+            if not source:
+                continue
+            proc = QProcess(self)
+            proc.readyReadStandardOutput.connect(lambda s=speaker, p=proc: self._on_pulse_data(s, p))
+            proc.readyReadStandardError.connect(proc.readAllStandardError)
+            proc.errorOccurred.connect(lambda *_: self._fail("Failed to start audio level monitor."))
+            args = [f"--device={source}", "--raw", "--format=s16le",
+                    "--rate=16000", "--channels=1", "--latency-msec=50"]
+            if speaker == "i" and pb_stream is not None:
+                args.append(f"--monitor-stream={pb_stream.index}")
+            self._processes[speaker] = proc
+            proc.start("parecord", args)
+
+    def _on_pulse_data(self, speaker: str, proc: QProcess) -> None:
+        if not self._running:
+            return
+        data = bytes(proc.readAllStandardOutput())
+        if data:
+            lvl = pcm_rms_level(data)
+            with self._lock:
+                self._levels[speaker] = max(self._levels[speaker], lvl)
+
+    def _start_wasapi(self, monitor: str | PlaybackStream, microphone: str) -> None:
+        from .audio_wasapi import _import_pyaudiowpatch
+
+        mon_id = monitor.monitor if isinstance(monitor, PlaybackStream) else monitor
+        pa_mod = _import_pyaudiowpatch(self._pyaudio_mod)
+        pa = pa_mod.PyAudio()
+        opened: dict[str, object] = {}
+        try:
+            for speaker, dev_id, is_lb in (("i", mon_id or DEFAULT_MONITOR_ID, True),
+                                           ("u", microphone or DEFAULT_SOURCE_ID, False)):
+                if not dev_id:
+                    continue
+                dev = resolve_wasapi_device(pa, pa_mod, dev_id, loopback=is_lb)
+                channels = max(1, int(dev.get("maxInputChannels", 1)))
+                rate = max(8000, int(round(float(dev.get("defaultSampleRate", SAMPLE_RATE)))))
+                frames_per_buffer = max(256, int(rate * 0.04))
+
+                def _make_cb(spk: str, ch: int, sr: int):
+                    def _cb(in_data, _frame_count, _time_info, _status):
+                        pcm = normalize_pcm_to_16k_mono(in_data, channels=ch, sample_rate=sr)
+                        if pcm:
+                            lvl = pcm_rms_level(pcm)
+                            with self._lock:
+                                self._levels[spk] = max(self._levels[spk], lvl)
+                        return (None, pa_mod.paContinue)
+                    return _cb
+
+                stream = pa.open(
+                    format=pa_mod.paInt16,
+                    channels=channels,
+                    rate=rate,
+                    input=True,
+                    input_device_index=int(dev["index"]),
+                    frames_per_buffer=frames_per_buffer,
+                    stream_callback=_make_cb(speaker, channels, rate),
+                )
+                opened[speaker] = stream
+            for stream in opened.values():
+                if hasattr(stream, "start_stream"):
+                    stream.start_stream()
+        except Exception as exc:
+            for stream in opened.values():
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    pass
+            try:
+                pa.terminate()
+            except Exception:
+                pass
+            raise RuntimeError(f"Failed to start WASAPI audio level monitor: {exc}") from exc
+        self._pa = pa
+        self._streams = opened
+
+    def _emit_levels(self) -> None:
+        if not self._running:
+            return
+        with self._lock:
+            mon = self._levels["i"]
+            mic = self._levels["u"]
+            # Smooth decay so meters fall naturally between packets.
+            self._levels["i"] = 0.0 if mon < 0.01 else mon * 0.72
+            self._levels["u"] = 0.0 if mic < 0.01 else mic * 0.72
+        self.levels.emit(mon, mic)
+
+    def _fail(self, message: str) -> None:
+        if self._running:
+            self.stop()
+            self.failed.emit(message)
+
+    def stop(self) -> None:
+        self._running = False
+        self._timer.stop()
+        for proc in self._processes.values():
+            if proc.state() != QProcess.ProcessState.NotRunning:
+                proc.kill()
+                proc.waitForFinished(200)
+        self._processes.clear()
+        for stream in self._streams.values():
+            try:
+                if hasattr(stream, "stop_stream"):
+                    stream.stop_stream()
+                if hasattr(stream, "close"):
+                    stream.close()
+            except Exception:
+                pass
+        self._streams.clear()
+        if self._pa is not None:
+            try:
+                self._pa.terminate()
+            except Exception:
+                pass
+            self._pa = None
+

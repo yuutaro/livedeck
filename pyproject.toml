@@ -6,7 +6,16 @@ build-backend = "setuptools.build_meta"
 name = "llm-dynamic-cheetsheet"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["bunkai>=1.5.7,<2", "openai>=1.70,<3", "httpx>=0.27,<1", "pydantic>=2,<3", "PySide6>=6.8,<7", "matplotlib>=3.9,<4", "PyYAML>=6.0,<7"]
+dependencies = [
+    "bunkai>=1.5.7,<2",
+    "openai>=1.70,<3",
+    "httpx>=0.27,<1",
+    "pydantic>=2,<3",
+    "PySide6>=6.8,<7",
+    "matplotlib>=3.9,<4",
+    "PyYAML>=6.0,<7",
+    "PyAudioWPatch>=0.2.12; sys_platform == 'win32'",
+]
 
 [project.scripts]
 ldc = "cheetsheet.__main__:main"

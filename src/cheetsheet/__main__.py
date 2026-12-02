@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from .audio import PulseCapture
+from .audio import create_audio_capture
 from .gui import MainWindow
 from .session import Session
 from .stt_client import LocalSTT
@@ -80,7 +80,7 @@ def main():
     from .paths import TomlSettings, config_file
     set_language(str(TomlSettings(config_file()).value('ui/language', 'auto') or 'auto'))
     stt = LocalSTT(root)
-    capture = PulseCapture(stt.audio, stt.flush)
+    capture = create_audio_capture(stt.audio, stt.flush)
     session = Session(stt, capture)
     window = MainWindow(session, workspace_path=args.workspace)
     app.aboutToQuit.connect(session.close)
