@@ -29,6 +29,7 @@ from .generation import _StaticPlanner, dialogue_analyzer, routed_model
 from .i18n import STT_LANGUAGE_CHOICES, UI_LANGUAGE_CHOICES, set_language, tr
 from .intent import IntentPlanner
 from .intent_badges import IntentBadges
+from .model_manager_view import ModelManagerWidget
 from .paths import TomlSettings, config_file
 from .refiner_eval_view import RefinerEvalPage
 from .refiners import DEFAULT_REFINER, build_refiner, list_refiners
@@ -386,6 +387,11 @@ class SettingsPage(QWidget):
         self.analyzer.currentIndexChanged.connect(self._on_analyzer_changed)
         _add_tip_row(tr('settings.analyzer_label'), self.analyzer, tr('settings.analyzer_tooltip'))
         self.refresh_analyzers(selected=storage.value('dev/analyzer', DEFAULT_ANALYZER))
+
+        # --- Section 3.5: ローカル STT モデル管理 ---
+        form.addRow(_settings_section_header(tr('models.section_title')))
+        self.model_manager = ModelManagerWidget(self)
+        form.addRow(self.model_manager)
 
         # --- Section 4: 動作オプション ---
         form.addRow(_settings_section_header(tr('settings.section_options')))

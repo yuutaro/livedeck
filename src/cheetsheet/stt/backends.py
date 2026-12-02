@@ -6,14 +6,26 @@ import os
 from pathlib import Path
 
 from . import ASRConfig, ASRSpec, register_asr_backend
+from ..paths import models_dir
+
+
+def _find_local_model_dir(name: str) -> Path | None:
+    for root in (models_dir(), Path(__file__).resolve().parents[3] / 'models'):
+        candidate = root / name
+        if candidate.is_dir():
+            return candidate.resolve()
+    return None
 
 
 def _build_kotoba(cfg: ASRConfig):
     from ..stt_worker import load_kotoba
 
-    if cfg.model_dir is None:
+    model_dir = cfg.model_dir
+    if model_dir is None:
+        model_dir = _find_local_model_dir('kotoba-whisper-v2.0')
+    if model_dir is None:
         raise ValueError('kotoba backend requires model_dir.')
-    return load_kotoba(cfg.model_dir.resolve(), device=cfg.device, initial_prompt=cfg.initial_prompt)
+    return load_kotoba(model_dir.resolve(), device=cfg.device, initial_prompt=cfg.initial_prompt)
 
 
 def _build_faster_whisper(cfg: ASRConfig):
@@ -24,8 +36,8 @@ def _build_faster_whisper(cfg: ASRConfig):
         if cfg.model_dir is not None and cfg.model_dir.is_dir():
             model_id = str(cfg.model_dir.resolve())
         else:
-            local_default = Path(__file__).resolve().parents[3] / 'models' / 'kotoba-whisper-v2.0-faster'
-            model_id = str(local_default) if local_default.is_dir() else 'kotoba-tech/kotoba-whisper-v2.0-faster'
+            local_default = _find_local_model_dir('kotoba-whisper-v2.0-faster')
+            model_id = str(local_default) if local_default is not None else 'kotoba-tech/kotoba-whisper-v2.0-faster'
     return load_faster_whisper(
         model_id,
         device=cfg.device,
@@ -36,27 +48,26 @@ def _build_faster_whisper(cfg: ASRConfig):
 
 
 def _resolve_qwen3_model_id(cfg: ASRConfig) -> str:
-    models_root = Path(__file__).resolve().parents[3] / 'models'
     raw = cfg.model.strip()
     if raw:
         candidate = Path(raw)
         if candidate.is_dir():
             return str(candidate.resolve())
-        local_by_name = models_root / raw
-        if local_by_name.is_dir():
-            return str(local_by_name.resolve())
+        local_by_name = _find_local_model_dir(raw)
+        if local_by_name is not None:
+            return str(local_by_name)
         tail = raw.rsplit('/', 1)[-1]
         if tail.lower() in {'0.6b', '1.7b'}:
             tail = f'Qwen3-ASR-{tail.upper()}'
             raw = f'Qwen/{tail}'
-        local_by_tail = models_root / tail
-        if local_by_tail.is_dir():
-            return str(local_by_tail.resolve())
+        local_by_tail = _find_local_model_dir(tail)
+        if local_by_tail is not None:
+            return str(local_by_tail)
         return raw
     if cfg.model_dir is not None and cfg.model_dir.is_dir() and 'qwen' in cfg.model_dir.name.lower():
         return str(cfg.model_dir.resolve())
-    local_default = models_root / 'Qwen3-ASR-1.7B'
-    return str(local_default.resolve()) if local_default.is_dir() else 'Qwen/Qwen3-ASR-1.7B'
+    local_default = _find_local_model_dir('Qwen3-ASR-1.7B')
+    return str(local_default) if local_default is not None else 'Qwen/Qwen3-ASR-1.7B'
 
 
 def _build_qwen3_asr(cfg: ASRConfig):
