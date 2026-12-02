@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 
 from cheetsheet.analyzers import (
     DEFAULT_ANALYZER,
@@ -56,11 +56,20 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
             '会話リプレイ', '単発テスト', 'レポート',
         ]
 
-        # Developer mode OFF: all 3 dev tabs and settings analyzer selector hidden.
+        # Developer mode OFF: dev tabs hidden, while model/segmenter/refiner/analyzer settings stay visible.
         assert not window.tabs.isTabVisible(stt_index)
         assert not window.tabs.isTabVisible(dialogue_index)
         assert not window.tabs.isTabVisible(review_index)
-        assert window.settings.analyzer.isHidden()
+        assert not window.settings.stt_backend.isHidden()
+        assert not window.settings.stt_segmenter.isHidden()
+        assert not window.settings.refiner.isHidden()
+        assert not window.settings.analyzer.isHidden()
+        # STT segmenter dropdown uses system IDs (with default suffix and descriptions in tooltips)
+        seg_texts = [window.settings.stt_segmenter.itemText(i) for i in range(window.settings.stt_segmenter.count())]
+        assert seg_texts[0].startswith('auto (')
+        assert 'vad_region_v1（既定）' in seg_texts
+        vad_idx = window.settings.stt_segmenter.findData('vad_region_v1')
+        assert window.settings.stt_segmenter.itemData(vad_idx, Qt.ItemDataRole.ToolTipRole)
         assert window.settings.selected_analyzer() == DEFAULT_ANALYZER
 
         # Developer mode ON: all 3 dev tabs appear and all 3 analyzer selectors sync.
@@ -83,12 +92,13 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
         assert window.settings.analyzer.currentData() == DEFAULT_ANALYZER
         assert window.dialogue_eval_page.analyzer_combo.currentData() == DEFAULT_ANALYZER
 
-        # Developer mode OFF again: hidden and falls back to default analyzer.
+        # Developer mode OFF again: dev tabs hidden, selected analyzer preserved.
         window.settings.analyzer.setCurrentIndex(idx)
         window.settings.developer_mode.setChecked(False)
         qt_app.processEvents()
         assert not window.tabs.isTabVisible(review_index)
-        assert window.settings.selected_analyzer() == DEFAULT_ANALYZER
+        assert not window.settings.analyzer.isHidden()
+        assert window.settings.selected_analyzer() == 'gui-test-analyzer'
 
         # Regression guard: MainWindow minimum width must stay compact (never balloon to 3000+px).
         assert window.minimumSizeHint().width() <= 1280

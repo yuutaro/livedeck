@@ -790,11 +790,14 @@ class STTEvalPage(QWidget):
         target = selected or self.segmenter_combo.currentData() or model_default
         self.segmenter_combo.clear()
         for spec in list_segmenters_for(backend, include_incompatible=include_all):
-            prefix = '[既定] ' if spec.id == model_default else (
-                '' if is_segmenter_compatible(backend, spec.id) else '[他モデル向け] '
+            text = f'{spec.id}（既定）' if spec.id == model_default else spec.id
+            self.segmenter_combo.addItem(text, spec.id)
+            prefix = '' if is_segmenter_compatible(backend, spec.id) else '[他モデル向け] '
+            self.segmenter_combo.setItemData(
+                self.segmenter_combo.count() - 1,
+                f'{prefix}{spec.description}',
+                Qt.ItemDataRole.ToolTipRole,
             )
-            self.segmenter_combo.addItem(f'{prefix}{spec.label}', spec.id)
-            self.segmenter_combo.setItemData(self.segmenter_combo.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
         idx = self.segmenter_combo.findData(target)
         if idx < 0:
             idx = self.segmenter_combo.findData(model_default)

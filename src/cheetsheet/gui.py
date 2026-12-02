@@ -186,10 +186,6 @@ class SettingsPage(QWidget):
         self.avoid_repetition = QCheckBox("同じ話題で既に話した内容の重複提案を抑える")
         self.avoid_repetition.setChecked(storage.value("interview/avoid_repetition", True, type=bool))
         form.addRow("重複防止", self.avoid_repetition)
-        self.developer_mode = QCheckBox()
-        self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
-        self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
-        form.addRow('開発者モード', self.developer_mode)
         self.stt_backend = QComboBox()
         self.stt_backend.setAccessibleName('STT モデル')
         self.stt_backend.currentIndexChanged.connect(self._on_stt_backend_changed)
@@ -210,8 +206,10 @@ class SettingsPage(QWidget):
         self.analyzer.currentIndexChanged.connect(self._on_analyzer_changed)
         form.addRow('中段アナライザ', self.analyzer)
         self.refresh_analyzers(selected=storage.value('dev/analyzer', DEFAULT_ANALYZER))
-        self.developer_mode.toggled.connect(self._update_developer_rows)
-        self._update_developer_rows(self.developer_mode.isChecked())
+        self.developer_mode = QCheckBox()
+        self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
+        self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
+        form.addRow('開発者モード', self.developer_mode)
         save = QPushButton("設定を保存")
         save.setProperty("primary", True)
         save.clicked.connect(self.save)
@@ -283,7 +281,8 @@ class SettingsPage(QWidget):
         try:
             self.analyzer.clear()
             for spec in list_analyzers():
-                self.analyzer.addItem(spec.id, spec.id)
+                text = f'{spec.id}（既定）' if spec.id == DEFAULT_ANALYZER else spec.id
+                self.analyzer.addItem(text, spec.id)
                 self.analyzer.setItemData(self.analyzer.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.analyzer.findData(target)
             self.analyzer.setCurrentIndex(max(0, idx))
@@ -315,7 +314,8 @@ class SettingsPage(QWidget):
         try:
             self.refiner.clear()
             for spec in list_refiners():
-                self.refiner.addItem(spec.id, spec.id)
+                text = f'{spec.id}（既定）' if spec.id == DEFAULT_REFINER else spec.id
+                self.refiner.addItem(text, spec.id)
                 self.refiner.setItemData(self.refiner.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.refiner.findData(target)
             self.refiner.setCurrentIndex(max(0, idx))
@@ -349,7 +349,8 @@ class SettingsPage(QWidget):
             for spec in list_asr_backends():
                 if spec.id == 'openai_api':
                     continue
-                self.stt_backend.addItem(spec.label, spec.id)
+                text = f'{spec.label}（既定）' if spec.id == DEFAULT_ASR_BACKEND else spec.label
+                self.stt_backend.addItem(text, spec.id)
                 self.stt_backend.setItemData(self.stt_backend.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.stt_backend.findData(target)
             self.stt_backend.setCurrentIndex(max(0, idx))
@@ -363,10 +364,15 @@ class SettingsPage(QWidget):
         self.stt_segmenter.blockSignals(True)
         try:
             self.stt_segmenter.clear()
-            self.stt_segmenter.addItem(f'モデル既定におまかせ ({model_default})', 'auto')
+            self.stt_segmenter.addItem(f'auto ({model_default})', 'auto')
+            self.stt_segmenter.setItemData(
+                0,
+                f'選択中の STT モデル既定のセグメンタ（{model_default}）を自動選択します。',
+                Qt.ItemDataRole.ToolTipRole,
+            )
             for spec in list_segmenters_for(backend):
-                prefix = '[既定] ' if spec.id == model_default else ''
-                self.stt_segmenter.addItem(f'{prefix}{spec.label}', spec.id)
+                text = f'{spec.id}（既定）' if spec.id == model_default else spec.id
+                self.stt_segmenter.addItem(text, spec.id)
                 self.stt_segmenter.setItemData(self.stt_segmenter.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.stt_segmenter.findData(target)
             self.stt_segmenter.setCurrentIndex(max(0, idx))
@@ -387,29 +393,15 @@ class SettingsPage(QWidget):
         self.stt_options_changed.emit(backend, seg)
 
     def selected_stt_backend(self) -> str:
-        if not self.developer_mode.isChecked():
-            return DEFAULT_ASR_BACKEND
         return self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
 
     def selected_stt_segmenter(self) -> str:
-        if not self.developer_mode.isChecked():
-            return 'auto'
         return self.stt_segmenter.currentData() or 'auto'
 
-    def _update_developer_rows(self, enabled: bool):
-        self.form.setRowVisible(self.stt_backend, enabled)
-        self.form.setRowVisible(self.stt_segmenter, enabled)
-        self.form.setRowVisible(self.refiner, enabled)
-        self.form.setRowVisible(self.analyzer, enabled)
-
     def selected_refiner(self) -> str:
-        if not self.developer_mode.isChecked():
-            return DEFAULT_REFINER
         return self.refiner.currentData() or DEFAULT_REFINER
 
     def selected_analyzer(self) -> str:
-        if not self.developer_mode.isChecked():
-            return DEFAULT_ANALYZER
         return self.analyzer.currentData() or DEFAULT_ANALYZER
 
     def selected_responder(self) -> str:
@@ -955,7 +947,8 @@ class ReplayPage(InterviewPage):
         try:
             self.analyzer.clear()
             for spec in list_analyzers():
-                self.analyzer.addItem(spec.id, spec.id)
+                text = f'{spec.id}（既定）' if spec.id == DEFAULT_ANALYZER else spec.id
+                self.analyzer.addItem(text, spec.id)
                 self.analyzer.setItemData(self.analyzer.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.analyzer.findData(target)
             self.analyzer.setCurrentIndex(max(0, idx))
