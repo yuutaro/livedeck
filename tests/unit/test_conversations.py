@@ -27,12 +27,12 @@ def test_import_requires_valid_turn_ids_and_plain_conversation(tmp_path):
     path = tmp_path / 'conversation.jsonl'
     path.write_text('{"id":"t0001","speaker":"i","text":"質問"}\n'
                     '{"id":"t0001","speaker":"u","text":"回答"}\n', encoding='utf-8')
-    with pytest.raises(ValueError, match='重複'):
+    with pytest.raises(ValueError, match='strictly ascending'):
         c.read_turns(path)
     path.write_text('{"id":"t0001","speaker":"i","text":"質問","expected_intent":"experience"}\n', encoding='utf-8')
-    with pytest.raises(ValueError, match='1 行目'):
+    with pytest.raises(ValueError, match='line 1'):
         c.read_turns(path)
-    with pytest.raises(ValueError, match='セッション ID'):
+    with pytest.raises(ValueError, match='Invalid session ID'):
         c.ConversationStore(tmp_path).load('../private')
 
 

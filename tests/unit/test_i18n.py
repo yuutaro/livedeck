@@ -32,6 +32,10 @@ from cheetsheet.taxonomy import DEFAULT_TAG_REGISTRY, IntentTagSpec, localized_t
 _FORMATTER = string.Formatter()
 
 REQUIRED_PROMPTS = (
+    'answer_default_v1',
+    'spoken_points_v1',
+    'preparation_v1',
+    'product_fidelity_v1',
     'refiner_v1',
     'analyzer_v1',
     'responder_strategy_card',
@@ -94,6 +98,13 @@ def test_tr_fallback_and_formatting():
         assert tr('settings.ui_language_label') == '表示言語'
     finally:
         set_language(prev)
+
+
+def test_prompt_directories_match_between_en_and_ja():
+    en_files = {p.name for p in (LOCALES_DIR / 'en' / 'prompts').glob('*.md')}
+    ja_files = {p.name for p in (LOCALES_DIR / 'ja' / 'prompts').glob('*.md')}
+    assert en_files == ja_files
+    assert {f'{name}.md' for name in REQUIRED_PROMPTS} <= en_files
 
 
 @pytest.mark.parametrize('name', REQUIRED_PROMPTS)

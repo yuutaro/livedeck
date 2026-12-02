@@ -18,8 +18,8 @@ _CLOSING_RE = re.compile(r'(?:本日は|お時間になりました|ありがと
 
 HEURISTIC_ANALYZER_SPEC = AnalyzerSpec(
     id='heuristic_offline',
-    label='オフライン簡易アナライザ (テスト・CI用)',
-    description='LLM 不要で wait/continue/shift と pending 発話統合を簡易判定するオフラインベースライン。',
+    label='Offline Heuristic Analyzer (test/CI)',
+    description='Lightweight offline baseline that classifies wait/continue/shift and merges pending utterances without an LLM.',
     requires_llm=False,
     timeout_s=2.0,
 )

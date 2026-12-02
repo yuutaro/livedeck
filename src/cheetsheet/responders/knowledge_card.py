@@ -9,8 +9,8 @@ from . import ResponderSpec, register_responder
 
 KNOWLEDGE_CARD_SPEC = ResponderSpec(
     id='knowledge_card',
-    label='専門解説カード (図解・比較)',
-    description='「結論」「流れ（矢印フロー図）」「比較（対比テーブル）」「補足」で構造的に理解できる専門質問向けカード。',
+    label='Knowledge Card (flow / comparison)',
+    description='Structured card for technical/domain questions with Conclusion, Flow diagram or Comparison table, and Note.',
     format_id='knowledge_card',
 )
 

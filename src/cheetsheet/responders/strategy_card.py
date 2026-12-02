@@ -9,8 +9,8 @@ from . import ResponderSpec, register_responder
 
 STRATEGY_CARD_SPEC = ResponderSpec(
     id='strategy_card',
-    label='回答骨子カード (Strategy Card)',
-    description='「方針（回答の軸）」＋「要素（最大3点の具体ファクト）」＋任意の「注意」で、自分の言葉で話すための設計図を一瞥表示。',
+    label='Strategy Card',
+    description='Glanceable answer blueprint with Strategy (angle), up to 3 concrete Points, and an optional Caution.',
     format_id='strategy_card',
 )
 

@@ -195,8 +195,8 @@ class TranscriptView(QTextEdit):
             if self._generate_enabled:
                 fmt.setAnchor(True)
                 fmt.setAnchorHref(f'generate:{key}')
-                fmt.setToolTip('この発言で生成')
-            cursor.insertText(' 生成 ', fmt)
+                fmt.setToolTip(tr('transcript.btn_generate_tip'))
+            cursor.insertText(f' {tr("transcript.btn_generate")} ', fmt)
         elif not self._intent_marks.get(key):
             cursor.insertText(' ↗', _ink(accent, small=True, bold=True))
 
@@ -538,7 +538,7 @@ class TranscriptView(QTextEdit):
                     font.setPointSize(9)
                     font.setBold(True)
                     painter.setFont(font)
-                    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, '生成')
+                    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, tr('transcript.btn_generate'))
         # Paint instead of inserting a glyph: no extra wrapping or copied text.
         if self._caret_visible:
             for anchor in self._interim_ends:
@@ -757,13 +757,13 @@ class TranscriptView(QTextEdit):
             mc.insertText(f'{_speaker_label(frag.speaker)} ', _ink(accent, small=True, bold=True))
             mc.insertText(f'{time_txt} ', _ink('#8f9baa', small=True))
             if stage == 'stt_interim':
-                mc.insertText('[認識中] ', _ink('#8f9baa', small=True))
+                mc.insertText(f'{tr("transcript.state_recognizing")} ', _ink('#8f9baa', small=True))
             elif stage == 'refining':
-                mc.insertText('[整形中] ', _ink(accent, small=True, bold=True))
+                mc.insertText(f'{tr("transcript.state_refining")} ', _ink(accent, small=True, bold=True))
             elif is_i and item.waiting:
-                mc.insertText('[待機] ', _ink('#8f9baa', small=True))
+                mc.insertText(f'{tr("transcript.state_waiting")} ', _ink('#8f9baa', small=True))
             if mismatch:
-                mc.insertText('[差分] ', _ink('#ff627d', small=True, bold=True))
+                mc.insertText(f'{tr("transcript.state_diff")} ', _ink('#ff627d', small=True, bold=True))
             if item.answer_key is not None:
                 self._bubble_answer_badge(mc, item.answer_key, selected=(item.answer_key == self._selected_key))
             mc.insertBlock(QTextBlockFormat())

@@ -11,8 +11,8 @@ from . import RefinerSpec, register_refiner
 
 MERGE_BUBBLES_REFINER_SPEC = RefinerSpec(
     id='merge_bubbles_v1',
-    label='連続発話結合 (0ms / LLM不使用)',
-    description='同一話題・同一話者で連続する非相づちチャンク（相手相づち挟み込み含む）を 0ms で 1 吹き出しへ結合する。',
+    label='Merge Bubbles (0ms / no LLM)',
+    description='Deterministically merges consecutive same-speaker non-backchannel chunks into a single SpeechUnit in 0ms.',
     requires_llm=False,
     timeout_s=1.0,
 )

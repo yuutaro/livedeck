@@ -432,7 +432,7 @@ def run_worker(
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
             emit({"type": "error", "code": "setup",
-                  "message": f"文字起こしエンジンを起動できません: {exc}"})
+                  "message": f"Failed to start transcription engine: {exc}"})
             return 1
         cmd_queue: queue.Queue[str | None] = queue.Queue()
         segmenter.should_skip_interim = lambda: cmd_queue.qsize() >= 12
@@ -463,7 +463,7 @@ def run_worker(
             except Exception:
                 traceback.print_exc(file=sys.stderr)
                 # Stop rather than accept a flush for a range with missing or invalid audio.
-                emit({"type": "error", "code": "stream", "message": "音声の文字起こしを続行できません。"})
+                emit({"type": "error", "code": "stream", "message": "Unable to continue audio transcription."})
                 return 1
     return 0
 

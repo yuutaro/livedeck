@@ -12,7 +12,7 @@ def _build_kotoba(cfg: ASRConfig):
     from ..stt_worker import load_kotoba
 
     if cfg.model_dir is None:
-        raise ValueError('kotoba バックエンドには model_dir が必要です。')
+        raise ValueError('kotoba backend requires model_dir.')
     return load_kotoba(cfg.model_dir.resolve(), device=cfg.device, initial_prompt=cfg.initial_prompt)
 
 
@@ -75,7 +75,7 @@ def _build_openai_api(cfg: ASRConfig):
     from ..stt_worker import load_openai_api
 
     if not cfg.base_url:
-        raise ValueError('openai_api バックエンドには base_url が必要です。')
+        raise ValueError('openai_api backend requires base_url.')
     model_id = cfg.model or 'whisper-1'
     key = cfg.api_key or os.getenv('OPENAI_API_KEY', '')
     return load_openai_api(
@@ -92,7 +92,7 @@ register_asr_backend(
     ASRSpec(
         id='kotoba',
         label='Kotoba-Whisper v2.0 (Transformers)',
-        description='ローカル HuggingFace Transformers 版 Kotoba-Whisper v2.0（CUDA / CPU 両対応・日本語専用）。',
+        description='Local HuggingFace Transformers Kotoba-Whisper v2.0 (CUDA/CPU, Japanese-only).',
         requires_network=False,
         supports_cpu=True,
         default_segmenter='soft_pause_6s_cap18_relax_v1',
@@ -106,7 +106,7 @@ register_asr_backend(
     ASRSpec(
         id='faster_whisper',
         label='faster-whisper (CTranslate2 INT8/FP16)',
-        description='CTranslate2 量子化による高速ローカル推論。CPU INT8 でも実用的に動作（既定: kotoba-whisper-v2.0-faster）。',
+        description='Fast local CTranslate2 quantized inference; practical even on CPU INT8 (default: kotoba-whisper-v2.0-faster).',
         requires_network=False,
         supports_cpu=True,
         default_segmenter='soft_pause_6s_cap18_relax_v1',
@@ -119,7 +119,7 @@ register_asr_backend(
     ASRSpec(
         id='qwen3_asr',
         label='Qwen3-ASR (Transformers 0.6B / 1.7B)',
-        description='ローカル Qwen3-ASR（既定: Qwen3-ASR-1.7B）。48トークン上限なしで固有名詞 context を注入可能。',
+        description='Local Qwen3-ASR (default: Qwen3-ASR-1.7B) with unlimited glossary context injection.',
         requires_network=False,
         supports_cpu=True,
         default_segmenter='vad_region_v1',
@@ -131,8 +131,8 @@ register_asr_backend(
 register_asr_backend(
     ASRSpec(
         id='openai_api',
-        label='OpenAI互換 外部 STT サーバー',
-        description='外部 /v1/audio/transcriptions エンドポイント（大学 GPU サーバ・Whisper API 等）へ委譲。',
+        label='OpenAI-compatible External STT Server',
+        description='Delegates transcription to an external /v1/audio/transcriptions endpoint (GPU server, Whisper API, etc.).',
         requires_network=True,
         supports_cpu=True,
         default_segmenter='soft_pause_6s_cap18_relax_v1',

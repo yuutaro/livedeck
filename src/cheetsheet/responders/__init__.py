@@ -31,9 +31,9 @@ _REGISTRY: dict[str, Responder] = {}
 def register_responder(responder: Responder, *, replace: bool = False) -> None:
     rid = responder.spec.id
     if not rid.strip():
-        raise ValueError('回答戦略 ID は空にできません。')
+        raise ValueError('Responder ID must not be empty.')
     if rid in _REGISTRY and not replace:
-        raise ValueError(f'回答戦略 ID が重複しています: {rid}')
+        raise ValueError(f'Duplicate responder ID: {rid}')
     _REGISTRY[rid] = responder
 
 
@@ -52,7 +52,7 @@ def get_responder_spec(name: str) -> ResponderSpec:
 def get_responder(name: str = DEFAULT_RESPONDER) -> Responder:
     if name not in _REGISTRY:
         available = ', '.join(_REGISTRY) or '(none)'
-        raise ValueError(f'未知の回答戦略です: {name}（利用可能: {available}）')
+        raise ValueError(f'Unknown responder: {name} (available: {available})')
     return _REGISTRY[name]
 
 

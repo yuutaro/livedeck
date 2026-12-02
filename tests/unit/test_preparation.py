@@ -36,7 +36,7 @@ def test_only_invalid_document_is_retried_and_evidence_is_original(ws):
     result = asyncio.run(prepare_workspace(ws, backend))
     assert len(backend.calls) == 2
     assert backend.calls[1][0] == {'基本.md', '実績.md'}
-    assert backend.calls[1][1] == ('基本.md',) and '範囲' in backend.calls[1][2]['基本.md']
+    assert backend.calls[1][1] == ('基本.md',) and 'line range' in backend.calls[1][2]['基本.md']
     assert result.records[1].text == '### 学園祭\n受付を改善した。'
     assert result.records[1].headings == ['学園祭']
     index = ws.load_index()
@@ -50,14 +50,14 @@ def test_bad_reprepare_keeps_previous_and_stale_original_is_rejected(ws):
     asyncio.run(prepare_workspace(ws, Fake([row('基本.md'), row('実績.md')])))
     before = ws.record_path.read_bytes()
     bad = Fake(*[[row('基本.md'), row('実績.md', end=60)]] * 3)
-    with pytest.raises(ValueError, match='準備に失敗'):
+    with pytest.raises(ValueError, match='preparation failed'):
         asyncio.run(prepare_workspace(ws, bad))
     assert ws.record_path.read_bytes() == before
     (ws.documents / '実績.md').write_text('変更した本文', encoding='utf-8')
     # Independent records remain usable after document edits; strict validation still detects drift.
     assert len(ws.load_index().sources) == 2
     assert ws.originals_in_sync(ws.records()) is False
-    with pytest.raises(ValueError, match='原本が変更'):
+    with pytest.raises(ValueError, match='Original document changed'):
         ws.validate(ws.records(), strict_originals=True)
 
 
@@ -70,7 +70,7 @@ def test_hand_edit_preserved_on_reprepare(ws):
     assert backend.calls[0][1] == ('基本.md',)
     assert result.records[1].title == '手修正'
     (ws.documents / '実績.md').write_text('変更', encoding='utf-8')
-    with pytest.raises(ValueError, match='手修正したレコード'):
+    with pytest.raises(ValueError, match='Protected record'):
         asyncio.run(prepare_workspace(ws, Fake()))
 
 
@@ -81,6 +81,6 @@ def test_cannot_publish_if_original_changes_in_flight(ws):
             (ws.documents / '基本.md').write_text('更新後', encoding='utf-8')
             return proposed
 
-    with pytest.raises(ValueError, match='準備中に'):
+    with pytest.raises(ValueError, match='during preparation'):
         asyncio.run(prepare_workspace(ws, ChangingBackend([row('基本.md'), row('実績.md')])))
     assert not ws.record_path.exists()

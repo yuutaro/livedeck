@@ -26,7 +26,7 @@ def test_builtin_analyzers_registered_and_llm_config_enforced():
     assert DEFAULT_ANALYZER == 'llm_stateful_v1'
     spec = get_analyzer_spec(DEFAULT_ANALYZER)
     assert spec.requires_llm is True
-    with pytest.raises(ValueError, match='LLM 設定が必要'):
+    with pytest.raises(ValueError, match='requires an LLM config'):
         build_analyzer(DEFAULT_ANALYZER, None)
     assert run_eval_cli(['--list-analyzers']) == 0
 
@@ -62,7 +62,7 @@ def test_custom_analyzer_registration_and_parallel_execution():
 
     register_analyzer(spec, lambda _cfg, _tags: CustomAnalyzer(), replace=True)
     try:
-        with pytest.raises(ValueError, match='重複'):
+        with pytest.raises(ValueError, match='Duplicate'):
             register_analyzer(spec, lambda _cfg, _tags: CustomAnalyzer(), replace=False)
 
         state = DialogueState()

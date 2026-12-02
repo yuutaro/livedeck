@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from .core import Proposal
 from .i18n import tr
 from .responders import DEFAULT_RESPONDER, get_responder
-from .taxonomy import DEFAULT_TAG_REGISTRY, HEX_COLOR_RE, TagRegistry
+from .taxonomy import DEFAULT_TAG_REGISTRY, HEX_COLOR_RE, TagRegistry, localized_tag_label
 
 _DEFAULT_ACCENT = '#8f8dff'
 
@@ -31,9 +31,9 @@ def _render_no_action_html() -> str:
         'border-right:1px solid #2c3543;border-bottom:1px solid #2c3543;">'
         '<tr><td>'
         '<div style="font-size:12px;color:#aab3bf;font-weight:bold;margin-bottom:4px;">'
-        '応答不要（カンペ生成スキップ · 0ms）</div>'
+        f'{escape(tr("answer.no_action_title"))}</div>'
         '<div style="font-size:14px;color:#8c96a6;">'
-        '接続確認・感想・面接官の説明など、応募者への新しい質問を含まない発話です。</div>'
+        f'{escape(tr("answer.no_action_body"))}</div>'
         '</td></tr></table>'
     )
 
@@ -99,7 +99,7 @@ def _render_strategy_card_html(payload: dict, accent: str = _DEFAULT_ACCENT) -> 
             '<table width="100%" cellspacing="0" cellpadding="13" '
             f'style="background:#212936;border:1px solid #2c3647;border-left:4px solid {col};margin-bottom:12px;">'
             '<tr><td>'
-            f'<div style="font-size:11px;color:{col};font-weight:bold;letter-spacing:0.4px;">回答の軸（コア方針）</div>'
+            f'<div style="font-size:11px;color:{col};font-weight:bold;letter-spacing:0.4px;">{escape(tr("answer.strategy_heading"))}</div>'
             f'<div style="font-size:20px;font-weight:bold;line-height:1.45;color:#ffffff;margin-top:6px;">{escape(strategy)}</div>'
             '</td></tr></table>'
         )
@@ -118,7 +118,7 @@ def _render_strategy_card_html(payload: dict, accent: str = _DEFAULT_ACCENT) -> 
                 '</tr>'
             )
         blocks.append(
-            '<div style="font-size:11px;color:#8b97a8;font-weight:bold;margin-top:2px;margin-bottom:5px;letter-spacing:0.3px;">話す要素</div>'
+            f'<div style="font-size:11px;color:#8b97a8;font-weight:bold;margin-top:2px;margin-bottom:5px;letter-spacing:0.3px;">{escape(tr("answer.strategy_points_heading"))}</div>'
             '<table width="100%" cellspacing="0" cellpadding="0" '
             'style="background:#1a2029;border:1px solid #293241;border-collapse:collapse;margin-bottom:6px;">'
             + ''.join(rows)
@@ -126,7 +126,7 @@ def _render_strategy_card_html(payload: dict, accent: str = _DEFAULT_ACCENT) -> 
         )
     caution = payload.get('caution', '')
     if caution:
-        blocks.append(_render_caution_box(caution, '注意'))
+        blocks.append(_render_caution_box(caution))
     extras = payload.get('extras') or []
     if extras:
         extra_html = '<br>'.join(escape(line) for line in extras)
@@ -143,7 +143,7 @@ def _render_cue_card_html(payload: dict, accent: str = _DEFAULT_ACCENT) -> str:
             '<table width="100%" cellspacing="0" cellpadding="13" '
             f'style="background:#212936;border:1px solid #2c3647;border-left:4px solid {col};margin-bottom:12px;">'
             '<tr><td>'
-            f'<div style="font-size:11px;color:{col};font-weight:bold;letter-spacing:0.4px;">一言目（話し出し）</div>'
+            f'<div style="font-size:11px;color:{col};font-weight:bold;letter-spacing:0.4px;">{escape(tr("answer.cue_hook_heading"))}</div>'
             f'<div style="font-size:21px;font-weight:bold;line-height:1.45;color:#ffffff;margin-top:6px;">{escape(hook)}</div>'
             '</td></tr></table>'
         )
@@ -162,7 +162,7 @@ def _render_cue_card_html(payload: dict, accent: str = _DEFAULT_ACCENT) -> str:
                 '</tr>'
             )
         blocks.append(
-            '<div style="font-size:11px;color:#8b97a8;font-weight:bold;margin-top:2px;margin-bottom:5px;letter-spacing:0.3px;">話す順</div>'
+            f'<div style="font-size:11px;color:#8b97a8;font-weight:bold;margin-top:2px;margin-bottom:5px;letter-spacing:0.3px;">{escape(tr("answer.cue_steps_heading"))}</div>'
             '<table width="100%" cellspacing="0" cellpadding="0" '
             'style="background:#1a2029;border:1px solid #293241;border-collapse:collapse;margin-bottom:6px;">'
             + ''.join(rows)
@@ -170,7 +170,7 @@ def _render_cue_card_html(payload: dict, accent: str = _DEFAULT_ACCENT) -> str:
         )
     caution = payload.get('caution', '')
     if caution:
-        blocks.append(_render_caution_box(caution, '注意'))
+        blocks.append(_render_caution_box(caution))
     extras = payload.get('extras') or []
     if extras:
         extra_html = '<br>'.join(escape(line) for line in extras)
@@ -269,7 +269,7 @@ def _render_knowledge_card_html(payload: dict, accent: str = '#c9a7ff') -> str:
             for pt in points
         )
         blocks.append(
-            '<div style="font-size:11px;color:#aab3bf;font-weight:bold;margin-top:8px;margin-bottom:4px;">要点</div>'
+            f'<div style="font-size:11px;color:#aab3bf;font-weight:bold;margin-top:8px;margin-bottom:4px;">{escape(tr("answer.knowledge_points_heading"))}</div>'
             '<table width="100%" cellspacing="0" cellpadding="0" '
             'style="background:#19202a;border:1px solid #323e50;margin-bottom:6px;">'
             + rows
@@ -361,7 +361,7 @@ class AnswerViewHost(QWidget):
         for intent_id in proposal.intents:
             if self._tags.has(intent_id):
                 spec = self._tags.get(intent_id)
-                return spec.label, spec.color
+                return localized_tag_label(spec), spec.color
         return '', _DEFAULT_ACCENT
 
     def clear(self):

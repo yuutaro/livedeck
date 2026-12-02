@@ -34,7 +34,7 @@ def list_transcript_layouts() -> tuple[TranscriptLayoutSpec, ...]:
 
 def get_transcript_layout(layout_id: str) -> TranscriptLayoutSpec:
     if layout_id not in _LAYOUT_REGISTRY:
-        raise ValueError(f'不明な会話表示レイアウトです: {layout_id}')
+        raise ValueError(f'Unknown transcript layout: {layout_id}')
     return _LAYOUT_REGISTRY[layout_id]
 
 

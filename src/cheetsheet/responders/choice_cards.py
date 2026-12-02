@@ -9,8 +9,8 @@ from . import ResponderSpec, register_responder
 
 CHOICE_CARDS_SPEC = ResponderSpec(
     id='choice_cards',
-    label='選択候補カード (Choice Cards)',
-    description='逆質問などで「そのまま聞ける候補」と「ねらい」を独立したカードとして1〜3件並べる形式。',
+    label='Choice Cards',
+    description='Presents 1–3 selectable options with intent/aim, suited for reverse questions and open choices.',
     format_id='choice_cards',
 )
 

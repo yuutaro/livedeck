@@ -221,8 +221,8 @@ class VadRegionSegmenter(Segmenter):
 register_segmenter(
     SegmenterSpec(
         id='fixed_cap_v1',
-        label='固定上限 v1 (旧ベースライン)',
-        description='無音しきい値（面接官 900ms / 応募者 550ms）と固定秒数キャップで切断する旧セグメンタ。',
+        label='Fixed Cap v1 (legacy baseline)',
+        description='Legacy segmenter splitting on silence threshold (900ms interviewer / 550ms candidate) and a fixed duration cap.',
         max_segment_sec=24,
     ),
     lambda decode, emit, cfg: Segmenter(
@@ -260,8 +260,8 @@ def _build_soft_pause(
 register_segmenter(
     SegmenterSpec(
         id='soft_pause_v1',
-        label='息継ぎソフト分割 v1 (Soft Pause)',
-        description='一定秒数超過後に短い無音（約280msの息継ぎ）を探して自然な切れ目で分割し、文途中ブツ切りを抑える。',
+        label='Soft Pause v1',
+        description='Looks for a brief breath/clause pause (~280ms) after the soft cap to split cleanly without cutting mid-sentence.',
         max_segment_sec=24,
     ),
     _build_soft_pause,
@@ -270,8 +270,8 @@ register_segmenter(
 register_segmenter(
     SegmenterSpec(
         id='soft_pause_6s_v1',
-        label='息継ぎソフト分割 v1 (6秒から探索)',
-        description='soft_pause_v1 と同じ短い無音分割を、発話の蓄積6秒から試す比較用設定。',
+        label='Soft Pause v1 (search from 6s)',
+        description='Comparison preset that starts searching for a brief pause after 6s of accumulated speech.',
         max_segment_sec=24,
     ),
     lambda decode, emit, cfg: _build_soft_pause(
@@ -282,8 +282,8 @@ register_segmenter(
 register_segmenter(
     SegmenterSpec(
         id='soft_pause_6s_cap18_v1',
-        label='息継ぎソフト分割 v1 (6秒から探索 / 18秒上限)',
-        description='6秒版の短い無音分割は維持し、強制分割の既定上限を18秒にした比較用設定。',
+        label='Soft Pause v1 (6s search / 18s cap)',
+        description='Keeps the 6s soft-pause search while lowering the forced split cap to 18s.',
         max_segment_sec=18,
     ),
     lambda decode, emit, cfg: _build_soft_pause(
@@ -294,8 +294,8 @@ register_segmenter(
 register_segmenter(
     SegmenterSpec(
         id='soft_pause_6s_cap18_relax_v1',
-        label='息継ぎソフト分割 v1 (長尺時のみ短い間を許容)',
-        description='6秒・18秒上限版を基に、バッファ16秒以降だけ192msの短い無音を区切り候補にする Whisper 互換セグメンタ。',
+        label='Soft Pause v1 (relaxed pause on long speech)',
+        description='Whisper-compatible segmenter based on 6s/18s that accepts a 192ms pause once the buffer exceeds 16s.',
         max_segment_sec=18,
     ),
     lambda decode, emit, cfg: _build_soft_pause(
@@ -307,8 +307,8 @@ register_segmenter(
 register_segmenter(
     SegmenterSpec(
         id='overlap_cap_v1',
-        label='境界オーバーラップ v1 (Overlap Cap)',
-        description='強制上限切断時に末尾 0.6 秒を次チャンクへ重ねて引き継ぎ、境界での単語欠損を軽減する。',
+        label='Overlap Cap v1',
+        description='Carries over the trailing 0.6s into the next chunk on forced cap splits to reduce boundary word loss.',
         max_segment_sec=24,
     ),
     lambda decode, emit, cfg: OverlapCapSegmenter(
@@ -327,8 +327,8 @@ register_segmenter(
 register_segmenter(
     SegmenterSpec(
         id='vad_region_v1',
-        label='純粋 VAD 区間 v1 (長尺 interim 緩和)',
-        description='6秒途中切断を廃し、無音（pause）のみで発話区間を確定（安全上限 45秒）。12秒超は interim 間隔を 2.4秒へ緩和してフルデコード。',
+        label='Pure VAD Region v1 (relaxed long interim)',
+        description='Commits utterances strictly on VAD silence (45s safety cap); relaxes interim interval to 2.4s past 12s.',
         supported_backends=('qwen3_asr',),
         max_segment_sec=45,
     ),
@@ -349,8 +349,8 @@ register_segmenter(
 register_segmenter(
     SegmenterSpec(
         id='vad_region_window_v1',
-        label='純粋 VAD 区間 v1 (interim 末尾 8 秒窓)',
-        description='6秒途中切断を廃し、無音（pause）のみで発話区間を確定（安全上限 45秒）。interim は末尾 8 秒のみ軽量デコードし、final 時に区間全体をフルデコード。',
+        label='Pure VAD Region v1 (8s trailing interim window)',
+        description='Commits utterances strictly on VAD silence (45s safety cap); decodes only the trailing 8s for interim and full region on final.',
         supported_backends=('qwen3_asr',),
         max_segment_sec=45,
     ),

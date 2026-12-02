@@ -51,9 +51,9 @@ def register_analyzer(
     replace: bool = False,
 ) -> None:
     if not spec.id.strip():
-        raise ValueError('中段アナライザ ID は空にできません。')
+        raise ValueError('Analyzer ID must not be empty.')
     if spec.id in _ANALYZER_REGISTRY and not replace:
-        raise ValueError(f'中段アナライザ ID が重複しています: {spec.id}')
+        raise ValueError(f'Duplicate analyzer ID: {spec.id}')
     _ANALYZER_REGISTRY[spec.id] = (spec, factory)
 
 
@@ -68,7 +68,7 @@ def list_analyzers() -> tuple[AnalyzerSpec, ...]:
 def get_analyzer_spec(analyzer_id: str) -> AnalyzerSpec:
     if analyzer_id not in _ANALYZER_REGISTRY:
         available = ', '.join(_ANALYZER_REGISTRY) or '(none)'
-        raise ValueError(f'不明な中段アナライザです: {analyzer_id}（利用可能: {available}）')
+        raise ValueError(f'Unknown analyzer: {analyzer_id} (available: {available})')
     return _ANALYZER_REGISTRY[analyzer_id][0]
 
 
@@ -80,9 +80,9 @@ def build_analyzer(
 ) -> DialogueAnalyzer:
     spec, factory = _ANALYZER_REGISTRY.get(analyzer_id, (None, None))
     if spec is None or factory is None:
-        raise ValueError(f'不明な中段アナライザです: {analyzer_id}')
+        raise ValueError(f'Unknown analyzer: {analyzer_id}')
     if spec.requires_llm and config is None:
-        raise ValueError(f'中段アナライザ {analyzer_id} には LLM 設定が必要です。')
+        raise ValueError(f'Analyzer {analyzer_id} requires an LLM config.')
     return factory(config, tags or DEFAULT_TAG_REGISTRY)
 
 

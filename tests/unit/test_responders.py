@@ -17,7 +17,7 @@ def test_builtin_responders_and_default(capsys):
     ids = {spec.id for spec in list_responders()}
     assert ids == {'strategy_card', 'cue_card', 'knowledge_card', 'choice_cards'}
     assert DEFAULT_RESPONDER == 'strategy_card'
-    with pytest.raises(ValueError, match='未知の回答戦略'):
+    with pytest.raises(ValueError, match='Unknown responder'):
         get_responder('nonexistent-responder')
     assert run_eval_cli(['--list-responders']) == 0
     out = capsys.readouterr().out

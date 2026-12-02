@@ -308,7 +308,7 @@ def _record_row_widget(rec: Record, link_status: RecordLinkStatus | None = None)
 
     if link_status is not None and link_status.has_warning:
         w_col = '#ff627d' if link_status.kind == 'missing_doc' else '#fcb700'
-        drift = QLabel(f'⚠ {link_status.short_label}')
+        drift = QLabel(f'⚠ {tr(f"workspace.link_status_{link_status.kind}")}')
         drift.setTextFormat(Qt.TextFormat.PlainText)
         drift.setStyleSheet(
             f'background: {_hex_to_rgba(w_col, 0.16)}; color: {w_col}; '
@@ -1717,7 +1717,12 @@ class WorkspacePage(QWidget):
         self.rec_del_btn.setEnabled(has_ws)
 
         st = self._link_statuses.get(rec.id) or evaluate_record_link(rec, self._originals)
-        self.detail_meta.setText(f'ID: {rec.id}  ·  {len(rec.text):,}字  ·  {st.short_label}')
+        self.detail_meta.setText(tr(
+            'workspace.records_detail_meta',
+            id=rec.id,
+            chars=f'{len(rec.text):,}',
+            status=tr(f'workspace.link_status_{st.kind}'),
+        ))
         if rec.path and rec.path in self._originals:
             self.rec_source_link_btn.setText(
                 tr('workspace.records_source_link', path=rec.path, first=rec.first_line, last=rec.last_line)

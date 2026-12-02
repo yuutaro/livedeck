@@ -329,7 +329,7 @@ def stage_clean_workspace(source_ws: Path, dest_ws: Path) -> None:
     """Copy ONLY `workspace.json` and `documents/` into `dest_ws` (no meta-settings or existing records)."""
     src = Workspace(source_ws)
     if not src.config_path.is_file() or not src.documents.is_dir():
-        raise ValueError(f"コピー元ワークスペースが不正です: {source_ws}")
+        raise ValueError(f"Invalid source workspace: {source_ws}")
     dest_ws.mkdir(parents=True, exist_ok=False)
     shutil.copy2(src.config_path, dest_ws / "workspace.json")
     dest_docs = dest_ws / "documents"
@@ -345,7 +345,7 @@ def stage_clean_workspace(source_ws: Path, dest_ws: Path) -> None:
 
 def stage_clean_skill(skill_dir: Path, dest_skill_dir: Path) -> None:
     if not (skill_dir / "SKILL.md").is_file():
-        raise ValueError(f"SKILL.md が見つかりません: {skill_dir}")
+        raise ValueError(f"SKILL.md not found: {skill_dir}")
     shutil.copytree(
         skill_dir,
         dest_skill_dir,
@@ -388,7 +388,7 @@ def build_pi_command(
 
     bwrap_bin = shutil.which("bwrap")
     if not bwrap_bin:
-        raise ValueError("bwrap が見つかりません (--no-bwrap で無効化可能)。")
+        raise ValueError("bwrap not found (disable with --no-bwrap).")
 
     sandbox_root = staged_ws.parent
     home = Path.home()

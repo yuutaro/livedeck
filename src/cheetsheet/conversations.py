@@ -53,9 +53,9 @@ class SessionInfo(Strict):
     @model_validator(mode='after')
     def require_timezone(self) -> Self:
         if self.started_at.utcoffset() is None or not self.name.strip():
-            raise ValueError('セッションには表示名とタイムゾーン付きの日時が必要です。')
+            raise ValueError('Session requires a non-empty name and a timezone-aware timestamp.')
         if self.base_session_id is not None and not _SESSION_ID.fullmatch(self.base_session_id):
-            raise ValueError('派生元のセッション ID が不正です。')
+            raise ValueError('Invalid base_session_id.')
         return self
 
 
@@ -70,7 +70,7 @@ class Turn(Strict):
     def check_turn(self) -> Self:
         if (not self.text.strip() or (self.start_ns is None) != (self.end_ns is None)
                 or (self.start_ns is not None and self.start_ns > self.end_ns)):
-            raise ValueError('発言の本文または開始・終了時刻が不正です。')
+            raise ValueError('Invalid turn text or start/end timestamps.')
         return self
 
 
@@ -88,7 +88,7 @@ class SavedRawChunk(Strict):
     def check_chunk(self) -> Self:
         if (not self.text.strip() or (self.start_ns is None) != (self.end_ns is None)
                 or (self.start_ns is not None and self.start_ns > self.end_ns)):
-            raise ValueError('生チャンクの本文または開始・終了時刻が不正です。')
+            raise ValueError('Invalid raw chunk text or start/end timestamps.')
         return self
 
 
@@ -106,7 +106,7 @@ class SavedSpeechUnit(Strict):
     def check_unit(self) -> Self:
         if (not self.text.strip() or (self.start_ns is None) != (self.end_ns is None)
                 or (self.start_ns is not None and self.start_ns > self.end_ns)):
-            raise ValueError('吹き出しの本文または開始・終了時刻が不正です。')
+            raise ValueError('Invalid speech unit text or start/end timestamps.')
         return self
 
     def to_turn(self) -> Turn:
@@ -182,20 +182,20 @@ def _unit_sort_key(unit_id: str) -> tuple[int, int]:
 def _validate_turns(turns):
     turns = tuple(turns)
     if not turns:
-        raise ValueError('会話に発言がありません。')
+        raise ValueError('Conversation contains no turns.')
     keys = [_unit_sort_key(t.id) for t in turns]
     if keys[0][0] < 1 or any(b <= a for a, b in zip(keys, keys[1:])):
-        raise ValueError('発言 ID は t0001 以降の昇順で、重複なしにしてください。')
+        raise ValueError('Turn IDs must be strictly ascending starting from t0001.')
     return turns
 
 
 def _validate_speech_units(units: Iterable[SavedSpeechUnit]) -> tuple[SavedSpeechUnit, ...]:
     items = tuple(units)
     if not items:
-        raise ValueError('会話に発言がありません。')
+        raise ValueError('Conversation contains no speech units.')
     keys = [_unit_sort_key(u.unit_id) for u in items]
     if keys[0][0] < 1 or any(b <= a for a, b in zip(keys, keys[1:])):
-        raise ValueError('発言 ID は t0001 以降の昇順で、重複なしにしてください。')
+        raise ValueError('Speech unit IDs must be strictly ascending starting from t0001.')
     return items
 
 
@@ -208,7 +208,7 @@ def _read_jsonl(path: Path, model_cls, label: str):
             try:
                 items.append(model_cls.model_validate_json(line))
             except ValueError:
-                raise ValueError(f'{label} の {number} 行目が不正です。') from None
+                raise ValueError(f'Invalid JSONL record in {label} at line {number}.') from None
     return tuple(items)
 
 
@@ -228,7 +228,7 @@ def read_turns(path: Path) -> tuple[Turn, ...]:
                 try:
                     turns.append(Turn.model_validate_json(line))
                 except ValueError:
-                    raise ValueError(f'会話の {number} 行目が不正です。') from None
+                    raise ValueError(f'Invalid conversation record at line {number}.') from None
     return _validate_turns(turns)
 
 
@@ -324,7 +324,7 @@ class ConversationStore:
 
     def list_ids(self) -> tuple[str, ...]:
         if self.root.is_symlink():
-            raise ValueError('sessions/ は通常のフォルダーにしてください。')
+            raise ValueError('sessions/ must be a regular directory.')
         if not self.root.exists():
             return ()
         return tuple(sorted(
@@ -337,10 +337,10 @@ class ConversationStore:
 
     def _session_dir(self, session_id: str) -> Path:
         if not _SESSION_ID.fullmatch(session_id) or self.root.is_symlink():
-            raise ValueError('セッション ID が不正です。')
+            raise ValueError('Invalid session ID.')
         path = self.root / session_id
         if path.is_symlink():
-            raise ValueError('セッションにシンボリックリンクは使用できません。')
+            raise ValueError('Session paths must not be symlinks.')
         return path
 
     def load(self, session_id: str) -> SavedConversation:
@@ -352,10 +352,10 @@ class ConversationStore:
         answers_path = path / ANSWERS_FILE
         for p in (info_path, units_path, raw_path, topics_path, answers_path):
             if p.is_symlink():
-                raise ValueError('セッションにシンボリックリンクは使用できません。')
+                raise ValueError('Session files must not be symlinks.')
         info = SessionInfo.model_validate_json(info_path.read_bytes())
         if not session_id.startswith(f'{_prefix(info.started_at)}-'):
-            raise ValueError('セッション ID と実施日時が一致しません。')
+            raise ValueError('Session ID does not match started_at timestamp.')
         speech_units = _validate_speech_units(_read_jsonl(units_path, SavedSpeechUnit, SPEECH_UNITS_FILE))
         raw_chunks = _read_jsonl(raw_path, SavedRawChunk, RAW_CHUNKS_FILE)
         topics = _read_jsonl(topics_path, SavedTopicSegment, TOPICS_FILE)
@@ -386,7 +386,7 @@ class ConversationStore:
         answers_tuple = tuple(answers)
         self.root.mkdir(exist_ok=True)
         if self.root.is_symlink():
-            raise ValueError('sessions/ は通常のフォルダーにしてください。')
+            raise ValueError('sessions/ must be a regular directory.')
         for _ in range(20):
             session_id = f'{_prefix(info.started_at)}-{_suffix()}'
             path = self.root / session_id
@@ -412,7 +412,7 @@ class ConversationStore:
                 topics=topics_tuple,
                 answers=answers_tuple,
             )
-        raise FileExistsError('重複しないセッション ID を発行できませんでした。')
+        raise FileExistsError('Failed to allocate a unique session ID.')
 
     def create(self, info: SessionInfo, turns) -> SavedConversation:
         """Create a session from plain Turn objects (used by evaluation/STT export)."""
@@ -535,5 +535,5 @@ class ConversationStore:
         if not path.exists():
             return
         if not path.is_dir():
-            raise ValueError('セッションディレクトリが不正です。')
+            raise ValueError('Invalid session directory.')
         shutil.rmtree(path)

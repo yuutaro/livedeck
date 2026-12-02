@@ -25,28 +25,7 @@ class FixedCueSpec:
         return f'{CUES_DIRNAME}/{self.id}.md'
 
 
-_BUILTIN_TEMPLATES: dict[str, tuple[str, str]] = {
-    'self_intro': (
-        (
-            '面接冒頭で自己紹介を求められたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。'
-            '未作成の場合は、資料（profile / self_intro）をもとに AI が回答骨子カードを自動生成します。'
-        ),
-        (
-            '# 自己紹介（45秒〜1分目安）\n\n'
-            '〇〇大学 〇〇学部〇年の氏名と申します。\n\n'
-            '大学では〇〇を専攻し、〇〇に取り組んできました。\n\n'
-            '本日はどうぞよろしくお願いいたします。\n'
-        ),
-    ),
-    'opening': (
-        '面接冒頭の挨拶・接続確認に対して 0ms でそのまま表示する固定台本です。',
-        '# オープニング\n\nよろしくお願いいたします。\n',
-    ),
-    'closing': (
-        '面接終了時の挨拶に対して 0ms でそのまま表示する固定台本です。',
-        '# クロージング\n\n本日は貴重なお時間をいただきありがとうございました。引き続きよろしくお願いいたします。\n',
-    ),
-}
+_BUILTIN_CUE_IDS: frozenset[str] = frozenset({'self_intro', 'opening', 'closing'})
 
 DEFAULT_SEEDED_CUE_IDS: tuple[str, ...] = ('opening', 'closing')
 
@@ -58,15 +37,15 @@ def seed_default_cues(workspace_root: Path, *, lang: str | None = None) -> None:
     for cue_id in DEFAULT_SEEDED_CUE_IDS:
         path = cues_dir / f'{cue_id}.md'
         if not path.exists():
-            tmpl = load_cue_seed(cue_id, lang=lang) or _BUILTIN_TEMPLATES[cue_id][1]
+            tmpl = load_cue_seed(cue_id, lang=lang)
             path.write_text(tmpl, encoding='utf-8')
 
 
 def fixed_cue_spec_for(tag, *, lang: str | None = None) -> FixedCueSpec:
     """Build a FixedCueSpec for any IntentTagSpec (including opening/closing or newly switched tags)."""
-    if tag.id in _BUILTIN_TEMPLATES:
+    if tag.id in _BUILTIN_CUE_IDS:
         desc = tr(f'cues.{tag.id}.description', lang=lang)
-        tmpl = load_cue_seed(tag.id, lang=lang) or _BUILTIN_TEMPLATES[tag.id][1]
+        tmpl = load_cue_seed(tag.id, lang=lang)
     else:
         desc = tr('cues.generic.description', lang=lang, label=tag.label)
         tmpl = tr('cues.generic.template', lang=lang, label=tag.label)
@@ -121,7 +100,7 @@ def load_fixed_cues(workspace_root: Path, tags: TagRegistry = DEFAULT_TAG_REGIST
         if not body:
             continue
         line_count = max(1, len(raw.splitlines()))
-        desc = _BUILTIN_TEMPLATES[tag.id][0] if tag.id in _BUILTIN_TEMPLATES else f'「{tag.label}」の固定台本です。'
+        desc = fixed_cue_spec_for(tag).description
         loaded[tag.id] = Source(
             id=f'C_{tag.id}',
             path=f'{CUES_DIRNAME}/{tag.id}.md',
@@ -132,7 +111,7 @@ def load_fixed_cues(workspace_root: Path, tags: TagRegistry = DEFAULT_TAG_REGIST
             kind=tag.id,
             target_id='',
             headings=(tag.label,),
-            title=f'固定台本：{tag.label}',
+            title=f'Fixed script: {tag.label}',
             summary=desc,
             mode='fixed',
         )

@@ -46,7 +46,7 @@ def list_playback_streams() -> list[PlaybackStream]:
     streams = []
     for stream in json.loads(raw):
         props = stream.get("properties", {})
-        app = props.get("application.name") or props.get("application.process.binary") or "アプリ"
+        app = props.get("application.name") or props.get("application.process.binary") or "App"
         media = props.get("media.name")
         title = f"{app} — {media}" if media and media != app else app
         if (monitor := monitors.get(int(stream["sink"]))) is not None:
@@ -98,7 +98,7 @@ class CaptureBarrier:
         # cutoff include the last partial block received from the capture pipe.
         complete = len(source.raw) & ~1
         if complete > 2 * _STALL:
-            raise RuntimeError("音声キャプチャの処理が追いつきません。")
+            raise RuntimeError("Audio capture processing fell behind.")
         for index in range(0, complete, 2 * _BLOCK):
             pcm = bytes(source.raw[index:min(index + 2 * _BLOCK, complete)])
             source.queue.append((source.cursor, pcm))
@@ -107,14 +107,14 @@ class CaptureBarrier:
 
     def cut(self, frame: int, request_id: int, speakers: tuple[str, ...] | None = None) -> None:
         if not self.ready or self._cut is not None:
-            raise RuntimeError("音声入力はまだ区切れません。")
+            raise RuntimeError("Audio input is not ready for a cutoff yet.")
         self._cut = frame, request_id, speakers
 
     def advance(self, now: int) -> None:
         for source in self._inputs.values():
             arrival = source.last_arrival if source.last_arrival is not None else 0
             if now - arrival > _STALL or (source.queue and source.cursor - source.queue[0][0] > _STALL):
-                raise RuntimeError("音声入力のいずれかが止まったか、処理が追いつきません。")
+                raise RuntimeError("One of the audio inputs stalled or fell behind.")
         limit = now - _HOLDBACK if self._cut is None else self._cut[0]
         if not self.ready:
             return
@@ -123,7 +123,7 @@ class CaptureBarrier:
                 start, pcm = source.queue.popleft()
                 split = min(len(pcm), 2 * (limit - start))
                 if not self._send(speaker, start, pcm[:split]):
-                    raise RuntimeError("音声を文字起こしサービスに送信できませんでした。")
+                    raise RuntimeError("Failed to send audio to the transcription service.")
                 if split < len(pcm):
                     source.queue.appendleft((limit, pcm[split:]))
         if self._cut is not None:
@@ -131,10 +131,10 @@ class CaptureBarrier:
             if all(source.cursor >= cutoff for source in self._inputs.values()):
                 ok = self._flush(cutoff, request_id) if speakers is None else self._flush(cutoff, request_id, speakers)
                 if not ok:
-                    raise RuntimeError("文字起こしの確定を要求できませんでした。")
+                    raise RuntimeError("Failed to request transcription flush.")
                 self._cut = None
             elif now - cutoff > _STALL:
-                raise RuntimeError("区切りまでの音声を両方の入力から受信できませんでした。")
+                raise RuntimeError("Timed out waiting for audio up to the cutoff from both inputs.")
 
 
 class PulseCapture(QObject):
@@ -160,8 +160,8 @@ class PulseCapture(QObject):
         for speaker, process in self._processes.items():
             process.readyReadStandardOutput.connect(lambda s=speaker, p=process: self._receive(s, p))
             process.readyReadStandardError.connect(process.readAllStandardError)
-            process.errorOccurred.connect(lambda *_: self._fail("音声キャプチャを開始または維持できません。入力元と parecord を確認してください。"))
-            process.finished.connect(lambda *_: self._fail("音声キャプチャが停止しました。"))
+            process.errorOccurred.connect(lambda *_: self._fail("Failed to start or maintain audio capture. Check input devices and parecord."))
+            process.finished.connect(lambda *_: self._fail("Audio capture stopped."))
 
     @property
     def running(self) -> bool:
@@ -179,7 +179,7 @@ class PulseCapture(QObject):
             monitor = stream.monitor
         if (self.running or (monitor != "@DEFAULT_MONITOR@" and not monitor.endswith(".monitor"))
                 or not microphone or microphone.endswith(".monitor") or microphone == "@DEFAULT_MONITOR@"):
-            raise ValueError("通話出力モニターとマイクを別々に選んでください。")
+            raise ValueError("Select distinct call output monitor and microphone devices.")
         self._epoch = monotonic_ns()
         self._barrier = CaptureBarrier(self._send, self._flush)
         self._running = True
@@ -225,18 +225,18 @@ class PulseCapture(QObject):
 
     def start_replay(self, paths: tuple[Path, Path], *, speed: float = 1.0, monitor_audio: Path | None = None):
         if self.running:
-            raise RuntimeError("音声入力がすでに動作しています。")
+            raise RuntimeError("Audio input is already running.")
         with ExitStack() as stack:
             try:
                 tracks = [stack.enter_context(wave.open(str(path), "rb")) for path in paths]
             except (wave.Error, EOFError) as exc:
-                raise ValueError("テスト音声の WAV 形式を読み取れません。") from exc
+                raise ValueError("Unable to read test audio WAV format.") from exc
             if any((wav.getnchannels(), wav.getsampwidth()) != (1, 2) or wav.getframerate() <= 0 for wav in tracks):
-                raise ValueError("テスト音声にはモノラル・16 bit の WAV が必要です。")
+                raise ValueError("Test audio must be mono 16-bit WAV.")
             rates = {wav.getframerate() for wav in tracks}
             lengths = {wav.getnframes() for wav in tracks}
             if len(rates) != 1 or len(lengths) != 1 or not next(iter(lengths)):
-                raise ValueError("テスト音声は同じサンプルレート・長さの2トラックが必要です。")
+                raise ValueError("Test audio requires two tracks with identical sample rate and length.")
             src_rate = next(iter(rates))
             src_total = next(iter(lengths))
             total_16k = max(1, int(round(src_total * SAMPLE_RATE / src_rate)))
@@ -259,7 +259,7 @@ class PulseCapture(QObject):
             for speaker, wav in zip(SPEAKERS, tracks, strict=True):
                 pcm = self._read_resampled_chunk(wav, src_rate, src_total, self._replay_frame, count)
                 if len(pcm) != count * 2 or not self._send(speaker, self._replay_frame, pcm):
-                    raise RuntimeError("テスト音声を文字起こしに送信できませんでした。")
+                    raise RuntimeError("Failed to send test audio to transcription.")
             self._replay_frame += count
         cur_ms = int(self._replay_frame * 1000 // SAMPLE_RATE)
         total_ms = int(total * 1000 // SAMPLE_RATE)
@@ -269,16 +269,16 @@ class PulseCapture(QObject):
         if self._running and self._replay_frame == total:
             self._timer.stop()
             if not self._flush(total, REPLAY_EOF_ID):
-                raise RuntimeError("テスト音声の末尾を確定できませんでした。")
+                raise RuntimeError("Failed to flush end of test audio.")
 
     def request_cut(self, request_id: int, *, speakers: tuple[str, ...] | None = None) -> int:
         if not self._running:
-            raise RuntimeError("音声入力を区切れません。")
+            raise RuntimeError("Cannot cut audio input while not running.")
         if self._replay is not None:
             frame = self._replay_frame
             ok = self._flush(frame, request_id) if speakers is None else self._flush(frame, request_id, speakers)
             if not ok:
-                raise RuntimeError("音声入力の区切りを送信できませんでした。")
+                raise RuntimeError("Failed to send audio cutoff.")
             return frame
         frame = self.current_frame()
         self._barrier.cut(frame, request_id, speakers)

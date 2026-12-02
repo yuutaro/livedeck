@@ -10,8 +10,8 @@ from . import RefinerSpec, register_refiner
 
 PASSTHROUGH_REFINER_SPEC = RefinerSpec(
     id='passthrough',
-    label='そのまま表示 (0ms / LLM不使用)',
-    description='STT 確定チャンクを結合・改変せず 1:1 で吹き出し（SpeechUnit）へ投影する最速ベースライン。',
+    label='Passthrough (0ms / no LLM)',
+    description='Projects committed STT chunks 1:1 into SpeechUnits without merging or editing.',
     requires_llm=False,
     timeout_s=1.0,
 )

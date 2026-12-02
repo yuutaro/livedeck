@@ -178,8 +178,8 @@ def test_llm_refiner_merge_typo_fix_and_safe_fallback():
         products=(('澄み茶', 'すみちゃ'), ('無関係飲料', 'むかんけいいんりょう')),
     ))
     assert res_prod.changed is True
-    assert seen_payloads and '商品名表記候補' in seen_payloads[0]
-    assert any(c['商品名'] == '澄み茶' for c in seen_payloads[0]['商品名表記候補'])
+    assert seen_payloads and 'product_candidates' in seen_payloads[0]
+    assert any(c['product_name'] == '澄み茶' for c in seen_payloads[0]['product_candidates'])
 
 
 def test_refiner_eval_results_and_charts(tmp_path: Path):

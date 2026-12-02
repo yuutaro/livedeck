@@ -49,9 +49,9 @@ _SEGMENTER_REGISTRY: dict[str, tuple[SegmenterSpec, SegmenterFactory]] = {}
 
 def register_segmenter(spec: SegmenterSpec, factory: SegmenterFactory, *, replace: bool = False) -> None:
     if not spec.id.strip():
-        raise ValueError('セグメンタ ID は空にできません。')
+        raise ValueError('Segmenter ID must not be empty.')
     if spec.id in _SEGMENTER_REGISTRY and not replace:
-        raise ValueError(f'セグメンタ ID が重複しています: {spec.id}')
+        raise ValueError(f'Duplicate segmenter ID: {spec.id}')
     _SEGMENTER_REGISTRY[spec.id] = (spec, factory)
 
 
@@ -66,7 +66,7 @@ def list_segmenters() -> tuple[SegmenterSpec, ...]:
 def get_segmenter_spec(segmenter_id: str) -> SegmenterSpec:
     if segmenter_id not in _SEGMENTER_REGISTRY:
         available = ', '.join(_SEGMENTER_REGISTRY) or '(none)'
-        raise ValueError(f'不明な STT セグメンタです: {segmenter_id}（利用可能: {available}）')
+        raise ValueError(f'Unknown STT segmenter: {segmenter_id} (available: {available})')
     return _SEGMENTER_REGISTRY[segmenter_id][0]
 
 
@@ -79,7 +79,7 @@ def build_segmenter(
     entry = _SEGMENTER_REGISTRY.get(segmenter_id)
     if entry is None:
         available = ', '.join(_SEGMENTER_REGISTRY) or '(none)'
-        raise ValueError(f'不明な STT セグメンタです: {segmenter_id}（利用可能: {available}）')
+        raise ValueError(f'Unknown STT segmenter: {segmenter_id} (available: {available})')
     _, factory = entry
     return factory(decode, emit, config or SegmenterConfig())
 
@@ -116,9 +116,9 @@ _ASR_REGISTRY: dict[str, tuple[ASRSpec, ASRFactory]] = {}
 
 def register_asr_backend(spec: ASRSpec, factory: ASRFactory, *, replace: bool = False) -> None:
     if not spec.id.strip():
-        raise ValueError('ASR バックエンド ID は空にできません。')
+        raise ValueError('ASR backend ID must not be empty.')
     if spec.id in _ASR_REGISTRY and not replace:
-        raise ValueError(f'ASR バックエンド ID が重複しています: {spec.id}')
+        raise ValueError(f'Duplicate ASR backend ID: {spec.id}')
     _ASR_REGISTRY[spec.id] = (spec, factory)
 
 
@@ -133,7 +133,7 @@ def list_asr_backends() -> tuple[ASRSpec, ...]:
 def get_asr_spec(backend_id: str) -> ASRSpec:
     if backend_id not in _ASR_REGISTRY:
         available = ', '.join(_ASR_REGISTRY) or '(none)'
-        raise ValueError(f'不明な ASR バックエンドです: {backend_id}（利用可能: {available}）')
+        raise ValueError(f'Unknown ASR backend: {backend_id} (available: {available})')
     return _ASR_REGISTRY[backend_id][0]
 
 
@@ -141,7 +141,7 @@ def build_asr_decoder(backend_id: str, config: ASRConfig) -> Callable[[bytes], s
     entry = _ASR_REGISTRY.get(backend_id)
     if entry is None:
         available = ', '.join(_ASR_REGISTRY) or '(none)'
-        raise ValueError(f'不明な ASR バックエンドです: {backend_id}（利用可能: {available}）')
+        raise ValueError(f'Unknown ASR backend: {backend_id} (available: {available})')
     _, factory = entry
     return factory(config)
 

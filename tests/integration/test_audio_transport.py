@@ -31,7 +31,7 @@ def test_capture_stalls_without_claiming_a_flush():
     barrier.feed("i", b"\0\0", 10)
     barrier.feed("u", b"\0\0", 10)
     barrier.cut(20, 1)
-    with pytest.raises(RuntimeError, match="止まった"):
+    with pytest.raises(RuntimeError, match="stalled"):
         barrier.advance(40_000)
 
 

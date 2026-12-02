@@ -21,8 +21,8 @@ _MAX_TARGET_UNITS = 4
 
 LLM_REFINER_SPEC = RefinerSpec(
     id='llm_refiner_v1',
-    label='LLM 文章整形 (結合・分割・誤字修正)',
-    description='文脈と固有名詞辞書を使い、STT チャンクの結合・分割・同音誤字修正を行って自然な吹き出し（SpeechUnit）を生成する。',
+    label='LLM Transcript Refiner (merge/split/typo fix)',
+    description='Uses conversation context and workspace glossary to merge/split STT chunks and fix ASR homophone typos into clean SpeechUnits.',
     requires_llm=True,
     timeout_s=8.0,
 )
@@ -273,12 +273,12 @@ class LLMTranscriptRefiner:
             return RefinementResult(refiner_id=self.spec.id, changed=False, latency_ms=0)
 
         recent = [
-            {'id': u.unit_id, '話者': u.speaker.value, '発言': u.text}
+            {'id': u.unit_id, 'speaker': u.speaker.value, 'text': u.text}
             for u in state.units[-8:]
         ]
         payload: dict[str, object] = {
-            '対象話者': speaker.value,
-            '直近会話': recent,
+            'target_speaker': speaker.value,
+            'recent_dialogue': recent,
             'previous_unit': None if prev_unit is None else {
                 'id': prev_unit.unit_id,
                 'text': prev_unit.text,
@@ -300,7 +300,7 @@ class LLMTranscriptRefiner:
             ],
         }
         if glossary:
-            payload['固有名詞・重要語辞書'] = list(glossary[:32])
+            payload['glossary'] = list(glossary[:32])
         if products:
             from ..analyzers.llm_product_fidelity_v1 import _options, _product_keys
 
@@ -314,8 +314,8 @@ class LLMTranscriptRefiner:
                     pair = (opt.source, opt.name)
                     if pair not in seen_pairs:
                         seen_pairs.add(pair)
-                        cand_rows.append({'原表記': opt.source, '商品名': opt.name})
-                payload['商品名表記候補'] = cand_rows[:12]
+                        cand_rows.append({'source': opt.source, 'product_name': opt.name})
+                payload['product_candidates'] = cand_rows[:12]
 
         t0 = monotonic_ns()
         try:
@@ -361,7 +361,7 @@ class LLMTranscriptRefiner:
                 )
             return json.loads(result.choices[0].message.content)
         except (APIError, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, IndexError):
-            raise LLMError('発話の文章整形に失敗しました。') from None
+            raise LLMError('Failed to refine transcript.') from None
 
 
 register_refiner(LLM_REFINER_SPEC, lambda config: LLMTranscriptRefiner(config))

@@ -77,14 +77,14 @@ async def generate_answer(interview, cutoff, settings, search, model, started_ns
                     first_sentence = elapsed(monotonic_ns())
                 update(_enrich_proposal(proposal, responder))
         if not seen:
-            raise LLMError('回答案が返りませんでした。')
+            raise LLMError('No answer was returned.')
         return Timing(elapsed(flush_ns), first_sentence, elapsed(monotonic_ns())), ''
     except TimeoutError:
-        return None, '回答案の生成がタイムアウトしました。'
+        return None, 'Answer generation timed out.'
     except LLMError as exc:
         return None, str(exc)
     except Exception:
-        return None, '回答案を生成できませんでした。設定と接続先を確認してください。'
+        return None, 'Failed to generate answer. Check LLM settings and connection.'
 
 
 class _StaticPlanner:
@@ -151,11 +151,11 @@ async def analyze_and_generate(
             analysis = await invoke_analyzer(analyzer, working, settings, catalog=catalog, glossary=glossary,
                                              products=products)
     except TimeoutError:
-        return None, None, '対話状態の解析がタイムアウトしました。'
+        return None, None, 'Dialogue state analysis timed out.'
     except LLMError as exc:
         return None, None, str(exc)
     except Exception:
-        return None, None, '対話状態を解析できませんでした。設定と接続先を確認してください。'
+        return None, None, 'Failed to analyze dialogue state. Check LLM settings and connection.'
 
     if on_analysis is not None:
         on_analysis(analysis)
@@ -164,7 +164,7 @@ async def analyze_and_generate(
         if not force:
             return analysis, None, ''
         if cutoff_fallback is None:
-            return analysis, None, '新しい質問が聞き取れませんでした。音声入力を確認してください。'
+            return analysis, None, 'No new question detected. Check audio input.'
         if on_question is not None:
             on_question(cutoff_fallback.question)
         forced = TurnAnalysis(
@@ -209,7 +209,7 @@ async def analyze_and_generate(
         cutoff = working.cutoff_for_active_topic(include_full_history=use_full_history) or cutoff_fallback
         spoken_points = working.active_spoken_points() if avoid_repetition else ()
     if cutoff is None:
-        return analysis, None, '新しい質問が聞き取れませんでした。音声入力を確認してください。'
+        return analysis, None, 'No new question detected. Check audio input.'
     if on_question is not None:
         on_question(cutoff.question)
 

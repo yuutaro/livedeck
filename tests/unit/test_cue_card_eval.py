@@ -134,7 +134,7 @@ def test_dialogue_state_accumulates_spoken_points_and_injects_into_answer_payloa
     assert len(seen_requests) == 1
     assert seen_requests[0].spoken_points == points
     payload = json.loads(_payload(seen_requests[0]))
-    assert payload['この話題で応募者が既に話した要点'] == list(points)
+    assert payload['spoken_points'] == list(points)
 
     # Disabling avoid_repetition omits spoken_points from AnswerRequest and LLM payload.
     seen_requests.clear()
@@ -146,7 +146,7 @@ def test_dialogue_state_accumulates_spoken_points_and_injects_into_answer_payloa
     assert len(seen_requests) == 1
     assert seen_requests[0].spoken_points == ()
     payload_off = json.loads(_payload(seen_requests[0]))
-    assert 'この話題で応募者が既に話した要点' not in payload_off
+    assert 'spoken_points' not in payload_off
 
 
 def test_stage4_e2e_suite_computes_cue_card_metrics_and_gates():

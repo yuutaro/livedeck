@@ -114,10 +114,10 @@ def test_llm_payload_includes_title_and_cautions():
     src_plain = Source('S2', 'other.md', 1, 2, '一般情報。')
     req = AnswerRequest(Cutoff(1, (), 'POPの効果は？'), InterviewSettings(), (src_with, src_plain))
     body = json.loads(_payload(req))
-    ev = body['参照資料']
-    assert ev[0]['見出し'] == '無糖飲料の案内POP提案'
-    assert ev[0]['注意・事実境界'] == ['売上への影響は未測定', '棚割り変更ではない']
-    assert '注意・事実境界' not in ev[1]
+    ev = body['evidence']
+    assert ev[0]['title'] == '無糖飲料の案内POP提案'
+    assert ev[0]['cautions'] == ['売上への影響は未測定', '棚割り変更ではない']
+    assert 'cautions' not in ev[1]
 
 
 def test_standalone_glossary_json_and_manual_reverse_question_record(tmp_path):

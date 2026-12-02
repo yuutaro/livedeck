@@ -205,13 +205,13 @@ class DocumentIndex:
             elif path.is_file() and path.suffix.lower() in _SUFFIXES:
                 files.add(path.resolve())
             else:
-                raise ValueError(f"参照資料が見つからないか、対象外の形式です: {path}")
+                raise ValueError(f"Reference document not found or unsupported format: {path}")
         sources = []
         ids = set()
         for path in sorted(files):
             for start, end, text, key, kind, target in _document_parts(path, path.read_text(encoding='utf-8-sig')):
                 if key and key in ids:
-                    raise ValueError(f'資料IDが重複しています: {key}')
+                    raise ValueError(f'Duplicate document ID: {key}')
                 if key:
                     ids.add(key)
                 sources.append(Source(f'S{len(sources) + 1}', str(path), start, end, text,

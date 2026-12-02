@@ -50,9 +50,9 @@ def register_refiner(
     replace: bool = False,
 ) -> None:
     if not spec.id.strip():
-        raise ValueError('文章整形器 ID は空にできません。')
+        raise ValueError('Refiner ID must not be empty.')
     if spec.id in _REFINER_REGISTRY and not replace:
-        raise ValueError(f'文章整形器 ID が重複しています: {spec.id}')
+        raise ValueError(f'Duplicate refiner ID: {spec.id}')
     _REFINER_REGISTRY[spec.id] = (spec, factory)
 
 
@@ -67,7 +67,7 @@ def list_refiners() -> tuple[RefinerSpec, ...]:
 def get_refiner_spec(refiner_id: str) -> RefinerSpec:
     if refiner_id not in _REFINER_REGISTRY:
         available = ', '.join(_REFINER_REGISTRY) or '(none)'
-        raise ValueError(f'不明な文章整形器です: {refiner_id}（利用可能: {available}）')
+        raise ValueError(f'Unknown refiner: {refiner_id} (available: {available})')
     return _REFINER_REGISTRY[refiner_id][0]
 
 
@@ -77,9 +77,9 @@ def build_refiner(
 ) -> TranscriptRefiner:
     spec, factory = _REFINER_REGISTRY.get(refiner_id, (None, None))
     if spec is None or factory is None:
-        raise ValueError(f'不明な文章整形器です: {refiner_id}')
+        raise ValueError(f'Unknown refiner: {refiner_id}')
     if spec.requires_llm and config is None:
-        raise ValueError(f'文章整形器 {refiner_id} には LLM 設定が必要です。')
+        raise ValueError(f'Refiner {refiner_id} requires an LLM config.')
     return factory(config)
 
 

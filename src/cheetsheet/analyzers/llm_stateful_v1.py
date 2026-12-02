@@ -55,8 +55,8 @@ def _build_llm_schema(tags: TagRegistry) -> dict:
 
 LLM_ANALYZER_SPEC = AnalyzerSpec(
     id='llm_stateful_v1',
-    label='LLM 中段アナライザ v1 (二層話題・意図統合)',
-    description='相づち分断の統合・wait/continue/shift 判定・話題タグ付け・意図分類を 1 回の構造化 JSON 出力で行う中段アナライザ。',
+    label='LLM Stateful Analyzer v1 (topic + intent)',
+    description='Performs backchannel merging, wait/continue/shift classification, topic tagging, and intent classification in one structured JSON call.',
     requires_llm=True,
     timeout_s=12.0,
 )
@@ -90,25 +90,25 @@ class LLMDialogueAnalyzer:
 
         active = state.active_topic
         recent = [
-            {'id': unit.unit_id, '話者': unit.speaker.value, '発言': unit.text}
+            {'id': unit.unit_id, 'speaker': unit.speaker.value, 'text': unit.text}
             for unit in state.units[-8:]
         ]
         pending_payload = [
-            {'id': unit.unit_id, '発言': unit.text}
+            {'id': unit.unit_id, 'text': unit.text}
             for unit in pending
         ]
         payload = {
-            '現在の話題': None if active is None else {
+            'active_topic': None if active is None else {
                 'topic_id': active.topic_id,
                 'label': active.label,
                 'intents': list(active.intents),
-                '直前の質問': active.resolved_question,
+                'previous_question': active.resolved_question,
             },
-            '直近会話': recent,
-            '未確定の面接官発話': pending_payload,
+            'recent_dialogue': recent,
+            'pending_interviewer_utterances': pending_payload,
         }
         if catalog:
-            payload['応募者資料の話題カタログ'] = list(catalog[:48])
+            payload['topic_catalog'] = list(catalog[:48])
         try:
             raw = await self._complete(self._instructions(), payload, _build_llm_schema(self.tags))
             return _normalize_analysis(
@@ -121,7 +121,7 @@ class LLMDialogueAnalyzer:
                 active_topic_intents=() if active is None else active.intents,
             )
         except (ValueError, TypeError, AttributeError, KeyError, IndexError):
-            raise LLMError('対話状態の解析に失敗しました。') from None
+            raise LLMError('Failed to analyze dialogue state.') from None
 
     async def _complete(self, instructions: str, payload: dict, schema: dict) -> dict:
         try:
@@ -146,7 +146,7 @@ class LLMDialogueAnalyzer:
                 )
             return json.loads(result.choices[0].message.content)
         except (APIError, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, IndexError):
-            raise LLMError('対話状態の解析に失敗しました。') from None
+            raise LLMError('Failed to analyze dialogue state.') from None
 
 
 register_analyzer(LLM_ANALYZER_SPEC, lambda config, tags: LLMDialogueAnalyzer(config, tags))

@@ -29,7 +29,7 @@ def checkpoints_for(workspace, conversation):
             if point.session_id != conversation.id:
                 continue
             if point.turn_id not in valid or point.turn_id in result or not point.intents:
-                raise ValueError('チェックポイントの発言 ID または種別を確認してください。')
+                raise ValueError('Invalid checkpoint turn ID or kind.')
             result[point.turn_id] = point
         if result:
             return result
@@ -75,6 +75,6 @@ def replay_turns(conversation):
 
 def cutoff_at(turns, position):
     if not 1 <= position <= len(turns) or turns[position - 1].speaker != Speaker.INTERVIEWER:
-        raise ValueError('面接官の発言を選んでください。')
+        raise ValueError('Select an interviewer turn.')
     question = turns[position - 1]
     return Cutoff(question.end_ns, turns[:position], question.text)

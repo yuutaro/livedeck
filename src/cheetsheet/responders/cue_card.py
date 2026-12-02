@@ -9,8 +9,8 @@ from . import ResponderSpec, register_responder
 
 CUE_CARD_SPEC = ResponderSpec(
     id='cue_card',
-    label='カンペカード (Cue Card)',
-    description='「一言目（話し出し）」「話す順（最大3点）」「注意（盛り防止）」の3スロットで一瞥できる構造化カンペ。',
+    label='Cue Card',
+    description='Structured 3-slot cue card with Hook (opener), Steps (up to 3 talking points), and Caution.',
     format_id='cue_card',
 )
 

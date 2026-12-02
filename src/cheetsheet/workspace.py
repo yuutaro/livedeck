@@ -92,16 +92,16 @@ class Records(Strict):
         ids = set()
         for r in self.records:
             if r.id in ids or r.last_line < r.first_line or not r.text.strip():
-                raise ValueError(f'資料レコードを確認してください: {r.id}')
+                raise ValueError(f'Invalid record: {r.id}')
             if r.kind in TARGET_KINDS and (not target_id or r.target_id != target_id):
                 raise ValueError(
-                    f'資料レコードを確認してください: {r.id}'
-                    f'（企業固有レコードの target_id={r.target_id!r} が workspace.json の target_id={target_id!r} と一致しません）'
+                    f'Invalid record: {r.id} '
+                    f'(company-specific target_id={r.target_id!r} does not match workspace target_id={target_id!r})'
                 )
             if r.kind not in TARGET_KINDS and r.target_id:
                 raise ValueError(
-                    f'資料レコードを確認してください: {r.id}'
-                    f'（共通レコードに target_id={r.target_id!r} が設定されています）'
+                    f'Invalid record: {r.id} '
+                    f'(shared record must not set target_id={r.target_id!r})'
                 )
             ids.add(r.id)
         effective = tuple(glossary) if glossary is not None else self.effective_glossary()
@@ -127,7 +127,7 @@ class Original:
 
     def excerpt(self, first, last):
         if not 1 <= first <= last <= len(self.lines):
-            raise ValueError(f'原本の行範囲が不正です: {self.path}:{first}–{last}')
+            raise ValueError(f'Invalid original line range: {self.path}:{first}-{last}')
         return '\n'.join(self.lines[first - 1:last])
 
     def headings(self, first):
@@ -158,11 +158,11 @@ class RecordLinkStatus:
     @property
     def short_label(self) -> str:
         return {
-            'manual': '手動作成',
-            'synced': '同期済み',
-            'shifted': '行ズレ',
-            'diverged': '本文乖離',
-            'missing_doc': '原本なし',
+            'manual': 'Manual',
+            'synced': 'Synced',
+            'shifted': 'Shifted',
+            'diverged': 'Diverged',
+            'missing_doc': 'Missing doc',
         }[self.kind]
 
 
@@ -259,7 +259,7 @@ def atomic_json(path, model):
 
 def read_originals(directory):
     if not directory.is_dir() or directory.is_symlink():
-        raise ValueError('documents/ を確認してください。')
+        raise ValueError('Check documents/ directory.')
     result = {}
     for path in sorted(directory.rglob('*')):
         if path.suffix.lower() not in {'.md', '.txt'} or path.is_symlink() or not path.is_file():
@@ -284,7 +284,7 @@ class Workspace:
     def glossary(self, records: Records | None = None) -> tuple[GlossaryEntry, ...]:
         """Load standalone `<workspace>/glossary.json`, falling back to `records/index.json` or auto-extraction."""
         if self.glossary_path.is_symlink():
-            raise ValueError('glossary.json にシンボリックリンクは使用できません。')
+            raise ValueError('glossary.json must not be a symlink.')
         if self.glossary_path.is_file():
             return tuple(GlossaryFile.model_validate_json(self.glossary_path.read_text(encoding='utf-8')).entries)
         rec_obj = records
@@ -305,7 +305,7 @@ class Workspace:
     def save_glossary(self, entries) -> None:
         """Atomically persist glossary entries to `<workspace>/glossary.json`."""
         if self.glossary_path.is_symlink():
-            raise ValueError('glossary.json にシンボリックリンクは使用できません。')
+            raise ValueError('glossary.json must not be a symlink.')
         atomic_json(self.glossary_path, GlossaryFile(entries=list(entries)))
 
     def reset_glossary(self) -> tuple[GlossaryEntry, ...]:
@@ -320,20 +320,20 @@ class Workspace:
     def save_config(self, config: WorkspaceConfig) -> None:
         """Atomically persist WorkspaceConfig to `<workspace>/workspace.json`."""
         if self.config_path.is_symlink():
-            raise ValueError('workspace.json にシンボリックリンクは使用できません。')
+            raise ValueError('workspace.json must not be a symlink.')
         atomic_json(self.config_path, config)
 
     def save_records(self, records: Records) -> None:
         """Atomically persist Records to `<workspace>/records/index.json`."""
         if self.records_dir.is_symlink():
-            raise ValueError('records/ にシンボリックリンクは使用できません。')
+            raise ValueError('records/ must not be a symlink.')
         self.records_dir.mkdir(exist_ok=True)
         atomic_json(self.record_path, records)
 
     def tags(self) -> TagRegistry:
         """Load workspace-scoped TagRegistry from `<workspace>/tags.json`, or default if absent."""
         if self.tags_path.is_symlink():
-            raise ValueError('tags.json にシンボリックリンクは使用できません。')
+            raise ValueError('tags.json must not be a symlink.')
         if not self.tags_path.is_file():
             return default_tag_registry()
         raw = json.loads(self.tags_path.read_text(encoding='utf-8'))
@@ -342,7 +342,7 @@ class Workspace:
     def save_tags(self, registry: TagRegistry) -> None:
         """Atomically persist TagRegistry to `<workspace>/tags.json`."""
         if self.tags_path.is_symlink():
-            raise ValueError('tags.json にシンボリックリンクは使用できません。')
+            raise ValueError('tags.json must not be a symlink.')
         payload = json.dumps(registry.to_dict(), ensure_ascii=False, indent=2) + '\n'
         with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.root, delete=False) as f:
             tmp = Path(f.name)
@@ -448,14 +448,14 @@ class Workspace:
                 if not r.path:
                     continue
                 if r.path not in originals:
-                    raise ValueError(f'原本が見つかりません: {r.path} ({r.id})')
+                    raise ValueError(f'Original document not found: {r.path} ({r.id})')
                 doc = originals[r.path]
                 try:
                     excerpt = doc.excerpt(r.first_line, r.last_line)
                 except ValueError as exc:
-                    raise ValueError(f'原本が変更されました。引用が原本と一致しません: {r.id}') from exc
+                    raise ValueError(f'Original document changed; citation no longer matches: {r.id}') from exc
                 if r.text != excerpt or r.headings != doc.headings(r.first_line):
-                    raise ValueError(f'原本が変更されました。引用が原本と一致しません: {r.id}')
+                    raise ValueError(f'Original document changed; citation no longer matches: {r.id}')
         return records.index(
             config.target_id,
             fixed_cues=self.fixed_cues(),
@@ -464,14 +464,14 @@ class Workspace:
 
     def load_index(self, config=None):
         if not self.record_path.is_file():
-            raise ValueError('先にワークスペースの資料を準備してください。')
+            raise ValueError('Workspace records have not been prepared yet.')
         return self.validate(self.records(), config=config)
 
     def publish(self, records, originals, config, previous):
         if (self.config() != config or self.originals() != originals
                 or (self.record_path.read_bytes() if self.record_path.exists() else None) != previous):
-            raise ValueError('準備中に資料・設定・レコードが変更されました。もう一度準備してください。')
+            raise ValueError('Documents, settings, or records changed during preparation. Please retry.')
         self.validate(records, originals, config, strict_originals=True)
         if not self.records_dir.is_dir() or self.records_dir.is_symlink():
-            raise ValueError('records/ を確認してください。')
+            raise ValueError('Check records/ directory.')
         atomic_json(self.record_path, records)

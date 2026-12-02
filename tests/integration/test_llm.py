@@ -95,11 +95,11 @@ def test_http_streams_before_completion_and_validates_citations(endpoint, temper
     else:
         assert body['temperature'] == temperature
     payload = json.loads(body["messages"][1]["content"])
-    assert payload["実会話"][0] == {"話者": "u", "発言": "音声処理を教えました。"}
+    assert payload["dialogue"][0] == {"speaker": "u", "text": "音声処理を教えました。"}
     assert "/private/" not in json.dumps(payload)
 
 
-@pytest.mark.parametrize(("mode", "message"), [("error", "HTTP 503"), ("broken", "切断"), ("stream", "タイムアウト")])
+@pytest.mark.parametrize(("mode", "message"), [("error", "HTTP 503"), ("broken", "disconnected"), ("stream", "timed out")])
 def test_http_failure_has_safe_error_and_no_retry(endpoint, mode, message):
     url, requests, _, _, set_mode = endpoint
     set_mode(mode)
