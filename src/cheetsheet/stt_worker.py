@@ -25,7 +25,7 @@ from .stt import (
     build_asr_decoder,
     build_segmenter,
 )
-from .stt_engine import AUTO_PAUSE_FRAMES, SAMPLE_RATE, SPEAKERS, Segmenter
+from .stt_engine import AUTO_PAUSE_FRAMES, DEFAULT_INTERVIEWER_SILENCE_MS, SAMPLE_RATE, SPEAKERS, Segmenter
 
 
 class SileroVAD:
@@ -474,7 +474,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--initial-prompt", default="", help="Optional vocabulary/domain hint prompt")
     parser.add_argument("--vad", choices=("auto", "silero", "rms"), default="auto")
     parser.add_argument("--silence-ms", type=int, default=550, help="Applicant silence threshold in ms (default: 550)")
-    parser.add_argument("--interviewer-silence-ms", type=int, default=900, help="Interviewer silence threshold in ms (default: 900)")
+    parser.add_argument(
+        "--interviewer-silence-ms",
+        type=int,
+        default=DEFAULT_INTERVIEWER_SILENCE_MS,
+        help=f"Interviewer silence threshold in ms (default: {DEFAULT_INTERVIEWER_SILENCE_MS})",
+    )
     parser.add_argument("--interim-ms", type=int, default=1200, help="Interim decode interval in ms; 0 disables interim decodes (default: 1200)")
     parser.add_argument("--cap-sec", type=float, default=12.0, help="Hard segment cap in seconds (default: 12.0)")
     return parser

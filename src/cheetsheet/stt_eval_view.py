@@ -549,10 +549,10 @@ class STTEvalPage(QWidget):
 
         self.interviewer_silence_spin = QSpinBox()
         self.interviewer_silence_spin.setRange(200, 3000)
-        self.interviewer_silence_spin.setSingleStep(100)
-        self.interviewer_silence_spin.setValue(900)
+        self.interviewer_silence_spin.setSingleStep(50)
+        self.interviewer_silence_spin.setValue(500)
         self.interviewer_silence_spin.setSuffix(' ms')
-        self.interviewer_silence_spin.setToolTip('面接官側の無音区切りしきい値 (pause=True 発火タイミング)')
+        self.interviewer_silence_spin.setToolTip('面接官側の無音区切りしきい値（既定: 500 ms · pause=True 発火タイミング）')
 
         self.cap_sec_spin = QDoubleSpinBox()
         self.cap_sec_spin.setRange(4.0, 60.0)
@@ -560,6 +560,8 @@ class STTEvalPage(QWidget):
         self.cap_sec_spin.setValue(12.0)
         self.cap_sec_spin.setSuffix(' 秒')
         self.cap_sec_spin.setToolTip('連続発話の強制セグメント切断上限')
+        self.segmenter_combo.currentIndexChanged.connect(self._sync_cap_for_segmenter)
+        self._sync_cap_for_segmenter()
 
         for widget in (
             self.audio_label, self.pick_audio_btn,
@@ -802,6 +804,24 @@ class STTEvalPage(QWidget):
         if idx < 0:
             idx = self.segmenter_combo.findData(model_default)
         self.segmenter_combo.setCurrentIndex(max(0, idx))
+        if hasattr(self, 'cap_sec_spin'):
+            self._sync_cap_for_segmenter()
+
+    def _sync_cap_for_segmenter(self):
+        from .stt import get_segmenter_spec
+
+        seg_id = self.segmenter_combo.currentData()
+        if not seg_id:
+            return
+        try:
+            spec = get_segmenter_spec(seg_id)
+        except KeyError:
+            return
+        cap = 12.0 if spec.id == 'fixed_cap_v1' else float(spec.max_segment_sec)
+        self.cap_sec_spin.setValue(cap)
+        self.cap_sec_spin.setToolTip(
+            f'連続発話の強制セグメント切断上限（{spec.id} の規定安全上限: {cap:g} 秒）'
+        )
 
     def set_workspace(self, workspace):
         self.workspace = workspace

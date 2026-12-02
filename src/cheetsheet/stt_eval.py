@@ -461,7 +461,7 @@ class STTEvalReport(Strict):
     model: str = ''
     vad: str = 'auto'
     silence_ms: int = 550
-    interviewer_silence_ms: int = 900
+    interviewer_silence_ms: int = 500
     cap_sec: float = 12.0
     initial_prompt: str = ''
     summary: STTEvalSummary
@@ -491,7 +491,7 @@ def score_stt_events(
     model: str = '',
     vad: str = 'auto',
     silence_ms: int = 550,
-    interviewer_silence_ms: int = 900,
+    interviewer_silence_ms: int = 500,
     cap_sec: float = 12.0,
     initial_prompt: str = '',
 ) -> STTEvalReport:
@@ -705,7 +705,7 @@ def run_stt_session_eval(
     api_key: str = '',
     vad: str = 'auto',
     silence_ms: int = 550,
-    interviewer_silence_ms: int = 900,
+    interviewer_silence_ms: int = 500,
     cap_sec: float = 12.0,
     initial_prompt: str = '',
     python_exe: Path | None = None,

@@ -377,11 +377,17 @@ class Session(QObject):
             self._status("固有名詞辞書を反映して文字起こしを再起動しています…")
             self.boot()
 
-    def set_stt_options(self, *, backend: str = '', segmenter: str = 'auto'):
+    def set_stt_options(
+        self,
+        *,
+        backend: str = '',
+        segmenter: str = 'auto',
+        interviewer_silence_ms: int | None = None,
+    ):
         setter = getattr(self.stt, 'set_stt_options', None)
         if setter is None:
             return
-        changed = setter(backend=backend, segmenter=segmenter)
+        changed = setter(backend=backend, segmenter=segmenter, interviewer_silence_ms=interviewer_silence_ms)
         if changed and not self._closing and not self.capture.running and self.stt.is_ready:
             self.stt.stop()
             self._status("STT 設定を反映して文字起こしを再起動しています…")

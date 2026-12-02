@@ -7,12 +7,12 @@ from pathlib import Path
 from time import monotonic_ns
 from uuid import uuid4
 
-from PySide6.QtCore import QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
     QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabWidget,
+    QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
     QVBoxLayout, QWidget,
 )
 
@@ -42,6 +42,7 @@ from .stt import (
     list_segmenters_for,
     resolve_segmenter_id,
 )
+from .stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS
 from .stt_eval_view import STTEvalPage
 from .taxonomy import TagRegistry, default_tag_registry
 from .transcript_layout import Fragment
@@ -137,14 +138,64 @@ def text_view():
     return view
 
 
+class _LLMConnectionTestThread(QThread):
+    finished_result = Signal(bool, str)
+
+    def __init__(self, base_url: str, model_id: str, api_key: str, parent=None):
+        super().__init__(parent)
+        self._base_url = base_url.strip().rstrip('/')
+        self._model_id = model_id.strip()
+        self._api_key = api_key.strip()
+
+    def run(self):
+        import httpx
+
+        if not self._base_url:
+            self.finished_result.emit(False, 'LLM 接続先 URL を入力してください。')
+            return
+        headers = {'Authorization': f'Bearer {self._api_key}'} if self._api_key else {}
+        try:
+            resp = httpx.get(f'{self._base_url}/models', headers=headers, timeout=5.0)
+            resp.raise_for_status()
+            data = resp.json()
+            ids = [
+                str(item.get('id'))
+                for item in (data.get('data') or [])
+                if isinstance(item, dict) and item.get('id')
+            ]
+            if self._model_id and ids and self._model_id not in ids:
+                preview = ', '.join(ids[:3])
+                self.finished_result.emit(
+                    True,
+                    f'接続OK（ただし指定モデル "{self._model_id}" は一覧に未掲載。利用可能: {preview}）',
+                )
+            elif ids:
+                self.finished_result.emit(True, f'接続OK（モデル応答確認済み: {self._model_id or ids[0]}）')
+            else:
+                self.finished_result.emit(True, '接続OK（エンドポイント応答確認済み）')
+        except Exception as exc:
+            self.finished_result.emit(False, f'接続エラー: {exc}')
+
+
+def _settings_section_header(title: str, *, top_margin: int = 8) -> QLabel:
+    hdr = QLabel(title)
+    hdr.setTextFormat(Qt.TextFormat.PlainText)
+    hdr.setStyleSheet(
+        f'color: #a9baff; font-size: 12px; font-weight: bold; '
+        f'padding-top: {top_margin}px; padding-bottom: 2px; border-bottom: 1px solid #2b3444;'
+    )
+    return hdr
+
+
 class SettingsPage(QWidget):
     analyzer_changed = Signal(str)
     refiner_changed = Signal(str)
-    stt_options_changed = Signal(str, str)
+    stt_options_changed = Signal(str, str, int)
 
     def __init__(self, storage: QSettings, sources, playback_streams):
         super().__init__()
         self.storage, self.sources, self.playback_streams = storage, sources, playback_streams
+        self._conn_test_thread: _LLMConnectionTestThread | None = None
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
@@ -163,12 +214,18 @@ class SettingsPage(QWidget):
         form.setHorizontalSpacing(18)
         form.setVerticalSpacing(6)
         layout.addLayout(form)
+
+        # --- Section 1: 音声入力 ---
+        form.addRow(_settings_section_header('音声入力', top_margin=0))
         self.monitor, self.mic = QComboBox(), QComboBox()
         form.addRow("相手の音声", self.monitor)
         form.addRow("本人のマイク", self.mic)
         refresh = QPushButton("音声一覧を更新")
         refresh.clicked.connect(self.refresh_sources)
         form.addRow("", refresh)
+
+        # --- Section 2: LLM 接続 ---
+        form.addRow(_settings_section_header('LLM 接続'))
         self.url = QLineEdit(storage.value("llm/url", "http://127.0.0.1:8000/v1"))
         self.model = QLineEdit(storage.value("llm/model", "nvidia/Qwen3.6-35B-A3B-NVFP4"))
         self.thinking = QCheckBox("対応する Qwen API の推論モードを無効にする")
@@ -179,13 +236,16 @@ class SettingsPage(QWidget):
         form.addRow("LLM 接続先", self.url)
         form.addRow("モデル ID", self.model)
         form.addRow("API キー", self.key)
-        form.addRow("", self.thinking)
-        self.auto = QCheckBox("相手の発話が約0.9秒止まったら回答案を生成する")
-        self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
-        form.addRow("自動生成", self.auto)
-        self.avoid_repetition = QCheckBox("同じ話題で既に話した内容の重複提案を抑える")
-        self.avoid_repetition.setChecked(storage.value("interview/avoid_repetition", True, type=bool))
-        form.addRow("重複防止", self.avoid_repetition)
+        llm_opts = QHBoxLayout()
+        llm_opts.setSpacing(10)
+        llm_opts.addWidget(self.thinking, 1)
+        self.test_llm_btn = QPushButton('接続テスト')
+        self.test_llm_btn.clicked.connect(self.test_llm_connection)
+        llm_opts.addWidget(self.test_llm_btn)
+        form.addRow("", llm_opts)
+
+        # --- Section 3: 認識・解析パイプライン ---
+        form.addRow(_settings_section_header('認識・解析パイプライン'))
         self.stt_backend = QComboBox()
         self.stt_backend.setAccessibleName('STT モデル')
         self.stt_backend.currentIndexChanged.connect(self._on_stt_backend_changed)
@@ -194,6 +254,37 @@ class SettingsPage(QWidget):
         self.stt_segmenter.setAccessibleName('STT セグメンタ')
         self.stt_segmenter.currentIndexChanged.connect(self._on_stt_segmenter_changed)
         form.addRow('STT セグメンタ', self.stt_segmenter)
+        silence_tip = (
+            '面接官の発話が止まってから文字起こしを確定し、文章整形・話題解析・回答案の自動生成を\n'
+            f'開始するまでの無音待ち時間です（既定: {DEFAULT_INTERVIEWER_SILENCE_MS} ms）。\n'
+            '短いほど応答が速くなりますが、息継ぎで途中切れしやすくなります。'
+        )
+        silence_label = QLabel('無音区切り（面接官）')
+        silence_label.setToolTip(silence_tip)
+        self.interviewer_silence_ms = QSpinBox()
+        self.interviewer_silence_ms.setAccessibleName('面接官の無音区切り')
+        self.interviewer_silence_ms.setRange(200, 3000)
+        self.interviewer_silence_ms.setSingleStep(50)
+        self.interviewer_silence_ms.setSuffix(' ms')
+        self.interviewer_silence_ms.setValue(
+            int(storage.value('interview/interviewer_silence_ms', DEFAULT_INTERVIEWER_SILENCE_MS))
+        )
+        self.interviewer_silence_ms.setToolTip(silence_tip)
+        self.interviewer_silence_ms.editingFinished.connect(self._on_stt_silence_changed)
+        self.interviewer_silence_ms.valueChanged.connect(self._sync_silence_default_hint)
+        self.silence_default_hint = QLabel(f'既定: {DEFAULT_INTERVIEWER_SILENCE_MS} ms')
+        self.silence_default_hint.setStyleSheet('color: #8f9baa; font-size: 12px;')
+        self.silence_default_hint.setToolTip(silence_tip)
+        self.silence_reset_btn = QPushButton('既定に戻す')
+        self.silence_reset_btn.clicked.connect(self._reset_stt_silence)
+        silence_row = QHBoxLayout()
+        silence_row.setSpacing(8)
+        silence_row.addWidget(self.interviewer_silence_ms)
+        silence_row.addWidget(self.silence_default_hint)
+        silence_row.addWidget(self.silence_reset_btn)
+        silence_row.addStretch(1)
+        self._sync_silence_default_hint()
+        form.addRow(silence_label, silence_row)
         self.refresh_stt_backends(selected=storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND))
         self.refresh_stt_segmenters(selected=storage.value('dev/stt_segmenter', 'auto'))
         self.refiner = QComboBox()
@@ -206,7 +297,16 @@ class SettingsPage(QWidget):
         self.analyzer.currentIndexChanged.connect(self._on_analyzer_changed)
         form.addRow('中段アナライザ', self.analyzer)
         self.refresh_analyzers(selected=storage.value('dev/analyzer', DEFAULT_ANALYZER))
-        self.developer_mode = QCheckBox()
+
+        # --- Section 4: 動作オプション ---
+        form.addRow(_settings_section_header('動作オプション'))
+        self.auto = QCheckBox("相手の発話が指定の無音時間止まり文字起こしが確定したら、自動で解析・回答案を生成する")
+        self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
+        form.addRow("自動生成", self.auto)
+        self.avoid_repetition = QCheckBox("同じ話題で既に話した内容の重複提案を抑える")
+        self.avoid_repetition.setChecked(storage.value("interview/avoid_repetition", True, type=bool))
+        form.addRow("重複防止", self.avoid_repetition)
+        self.developer_mode = QCheckBox('評価タブ・パイプライン状態パネルを表示する')
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
         form.addRow('開発者モード', self.developer_mode)
@@ -267,8 +367,14 @@ class SettingsPage(QWidget):
             "llm/disable_thinking": self.thinking.isChecked(),
             "interview/auto_answer": self.auto.isChecked(),
             "interview/avoid_repetition": self.avoid_repetition.isChecked(),
+            "interview/interviewer_silence_ms": self.interviewer_silence_ms.value(),
         }.items():
             self.storage.setValue(key, value)
+        self.stt_options_changed.emit(
+            self.selected_stt_backend(),
+            self.selected_stt_segmenter(),
+            self.selected_interviewer_silence_ms(),
+        )
         self.storage.sync()
         if self.storage.status() == QSettings.Status.NoError:
             self.show_notice("設定を保存しました。")
@@ -379,24 +485,60 @@ class SettingsPage(QWidget):
         finally:
             self.stt_segmenter.blockSignals(False)
 
+    def test_llm_connection(self):
+        if self._conn_test_thread is not None and self._conn_test_thread.isRunning():
+            return
+        self.test_llm_btn.setEnabled(False)
+        self.show_notice('LLM 接続先を確認しています…')
+        t = _LLMConnectionTestThread(self.url.text(), self.model.text(), self.key.text(), self)
+        t.finished_result.connect(self._on_llm_test_finished)
+        self._conn_test_thread = t
+        t.start()
+
+    def _on_llm_test_finished(self, ok: bool, message: str):
+        self.test_llm_btn.setEnabled(True)
+        self.show_notice(message, 'normal' if ok else 'error')
+
     def _on_stt_backend_changed(self):
         backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
         self.storage.setValue('dev/stt_backend', backend)
         self.refresh_stt_segmenters(selected='auto')
         self.storage.setValue('dev/stt_segmenter', 'auto')
-        self.stt_options_changed.emit(backend, 'auto')
+        self.stt_options_changed.emit(backend, 'auto', self.selected_interviewer_silence_ms())
 
     def _on_stt_segmenter_changed(self):
         backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
         seg = self.stt_segmenter.currentData() or 'auto'
         self.storage.setValue('dev/stt_segmenter', seg)
-        self.stt_options_changed.emit(backend, seg)
+        self.stt_options_changed.emit(backend, seg, self.selected_interviewer_silence_ms())
+
+    def _sync_silence_default_hint(self, *_):
+        is_default = self.interviewer_silence_ms.value() == DEFAULT_INTERVIEWER_SILENCE_MS
+        self.silence_default_hint.setText(
+            f'既定: {DEFAULT_INTERVIEWER_SILENCE_MS} ms（適用中）'
+            if is_default
+            else f'既定: {DEFAULT_INTERVIEWER_SILENCE_MS} ms'
+        )
+        self.silence_reset_btn.setEnabled(not is_default)
+
+    def _reset_stt_silence(self):
+        self.interviewer_silence_ms.setValue(DEFAULT_INTERVIEWER_SILENCE_MS)
+        self._on_stt_silence_changed()
+
+    def _on_stt_silence_changed(self):
+        ms = self.selected_interviewer_silence_ms()
+        self._sync_silence_default_hint()
+        self.storage.setValue('interview/interviewer_silence_ms', ms)
+        self.stt_options_changed.emit(self.selected_stt_backend(), self.selected_stt_segmenter(), ms)
 
     def selected_stt_backend(self) -> str:
         return self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
 
     def selected_stt_segmenter(self) -> str:
         return self.stt_segmenter.currentData() or 'auto'
+
+    def selected_interviewer_silence_ms(self) -> int:
+        return int(self.interviewer_silence_ms.value())
 
     def selected_refiner(self) -> str:
         return self.refiner.currentData() or DEFAULT_REFINER
@@ -1233,7 +1375,11 @@ class MainWindow(QMainWindow):
         self.settings.developer_mode.toggled.connect(self._developer_mode)
         self.settings.stt_options_changed.connect(self._apply_stt_options)
         self._developer_mode(self.settings.developer_mode.isChecked())
-        self._apply_stt_options(self.settings.selected_stt_backend(), self.settings.selected_stt_segmenter())
+        self._apply_stt_options(
+            self.settings.selected_stt_backend(),
+            self.settings.selected_stt_segmenter(),
+            self.settings.selected_interviewer_silence_ms(),
+        )
         view = self.interview
         view.start.clicked.connect(self._start)
         view.end.clicked.connect(session.end)
@@ -1420,12 +1566,16 @@ class MainWindow(QMainWindow):
         self.tabs.setTabVisible(self.tabs.indexOf(self.dialogue_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
         self.interview.pipeline_panel.setVisible(enabled)
-        self._apply_stt_options(self.settings.selected_stt_backend(), self.settings.selected_stt_segmenter())
+        self._apply_stt_options(
+            self.settings.selected_stt_backend(),
+            self.settings.selected_stt_segmenter(),
+            self.settings.selected_interviewer_silence_ms(),
+        )
 
-    def _apply_stt_options(self, backend: str, segmenter: str):
+    def _apply_stt_options(self, backend: str, segmenter: str, interviewer_silence_ms: int | None = None):
         setter = getattr(self.session, 'set_stt_options', None)
         if setter is not None:
-            setter(backend=backend, segmenter=segmenter)
+            setter(backend=backend, segmenter=segmenter, interviewer_silence_ms=interviewer_silence_ms)
 
     def _open_replay(self):
         if not self.settings.developer_mode.isChecked():
@@ -1545,6 +1695,7 @@ class MainWindow(QMainWindow):
                         self.settings.selected_stt_backend(),
                         self.settings.selected_stt_segmenter(),
                     ),
+                    'interviewer_silence_ms': self.settings.selected_interviewer_silence_ms(),
                     'refiner': refiner_name if use_default else 'passthrough',
                     'analyzer': analyzer_name if use_default else 'custom',
                     'stt_initial_prompt': ws.stt_initial_prompt(),

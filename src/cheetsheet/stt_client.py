@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
-from .stt_engine import Event, MAX_CHUNK, SPEAKERS
+from .stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS, Event, MAX_CHUNK, SPEAKERS
 
 LOG = logging.getLogger(__name__)
 
@@ -32,6 +32,7 @@ class LocalSTT(QObject):
         self._initial_prompt = initial_prompt.strip()
         self._backend = ""
         self._segmenter = "auto"
+        self._interviewer_silence_ms = DEFAULT_INTERVIEWER_SILENCE_MS
         self.command = self._build_command()
         self.process = QProcess(self)
         self.process.setWorkingDirectory(str(root))
@@ -70,16 +71,29 @@ class LocalSTT(QObject):
             cmd.extend(["--backend", backend])
         if self._segmenter:
             cmd.extend(["--segmenter", self._segmenter])
+        cmd.extend(["--interviewer-silence-ms", str(self._interviewer_silence_ms)])
         if self._initial_prompt:
             cmd.extend(["--initial-prompt", self._initial_prompt])
         return tuple(cmd)
 
-    def set_stt_options(self, *, backend: str = "", segmenter: str = "auto") -> bool:
+    def set_stt_options(
+        self,
+        *,
+        backend: str = "",
+        segmenter: str = "auto",
+        interviewer_silence_ms: int | None = None,
+    ) -> bool:
         b = backend.strip()
         s = segmenter.strip() or "auto"
-        changed = (b != self._backend) or (s != self._segmenter)
+        sil = (
+            max(200, min(3000, int(interviewer_silence_ms)))
+            if interviewer_silence_ms is not None
+            else self._interviewer_silence_ms
+        )
+        changed = (b != self._backend) or (s != self._segmenter) or (sil != self._interviewer_silence_ms)
         self._backend = b
         self._segmenter = s
+        self._interviewer_silence_ms = sil
         self.command = self._build_command()
         return changed
 
