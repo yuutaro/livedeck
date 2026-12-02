@@ -75,7 +75,7 @@ def test_stage_answer_isolated_and_results_leaderboard(tmp_path):
     ))
     assert report.stage == 'answer'
     assert report.classifier == 'gold'
-    assert report.responder == 'cue_card'
+    assert report.responder == 'strategy_card'
     assert report.summary.failed == 0
     assert report.summary.cue_card_count > 0
     assert report.summary.cue_card_structure_rate == 1.0

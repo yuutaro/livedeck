@@ -9,18 +9,30 @@ from cheetsheet.responders import (
     unregister_responder,
 )
 from cheetsheet.responders.cue_card import parse_cue_card
+from cheetsheet.responders.strategy_card import parse_strategy_card
 from eval.runners.run_eval import main as run_eval_cli
 
 
 def test_builtin_responders_and_default(capsys):
     ids = {spec.id for spec in list_responders()}
-    assert ids == {'cue_card', 'knowledge_card', 'choice_cards'}
-    assert DEFAULT_RESPONDER == 'cue_card'
+    assert ids == {'strategy_card', 'cue_card', 'knowledge_card', 'choice_cards'}
+    assert DEFAULT_RESPONDER == 'strategy_card'
     with pytest.raises(ValueError, match='未知の回答戦略'):
         get_responder('nonexistent-responder')
     assert run_eval_cli(['--list-responders']) == 0
     out = capsys.readouterr().out
-    assert 'cue_card' in out and 'knowledge_card' in out and 'choice_cards' in out
+    assert 'strategy_card' in out and 'cue_card' in out and 'knowledge_card' in out and 'choice_cards' in out
+
+    strat = parse_strategy_card(
+        '方針: 混雑気づき→同期3人と相談し案内専任化\n'
+        '要素1: スマホ時計で待ち時間を確認\n'
+        '要素2: 同期3人に相談・合意\n'
+        '注意: 数値は目安（断定しない）'
+    )
+    assert strat is not None
+    assert strat['strategy'] == '混雑気づき→同期3人と相談し案内専任化'
+    assert strat['points'] == ['スマホ時計で待ち時間を確認', '同期3人に相談・合意']
+    assert strat['caution'] == '数値は目安（断定しない）'
 
 
 def test_cue_card_streaming_parser_and_custom_responder_registration():

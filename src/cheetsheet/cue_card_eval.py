@@ -11,6 +11,7 @@ from pydantic import Field
 from .responders.choice_cards import parse_choice_cards
 from .responders.cue_card import parse_cue_card
 from .responders.knowledge_card import parse_knowledge_card
+from .responders.strategy_card import parse_strategy_card
 from .workspace import Strict
 
 HOOK_CHAR_LIMIT = 35
@@ -208,6 +209,42 @@ def evaluate_cue_card(
             glanceable_ok = structure_ok and total_chars <= 360
             if total_chars > 360:
                 warnings.append(f'全体文字数が超過しています（{total_chars}文字 > 360文字）')
+    elif format_id == 'strategy_card':
+        parsed = parse_strategy_card(answer_text)
+        if parsed is None:
+            structure_ok = False
+            hook_chars = 0
+            step_count = 0
+            max_step_chars = 0
+            caution_present = False
+            glanceable_ok = False
+            warnings.append('回答骨子カード形式（方針/要素1〜3）で出力されていません')
+        else:
+            strategy = parsed.get('strategy') or ''
+            points = parsed.get('points') or []
+            caution_text = parsed.get('caution') or ''
+            hook_chars = len(strategy)
+            step_count = len(points)
+            max_step_chars = max((len(s) for s in points), default=0)
+            caution_present = bool(caution_text)
+            structure_ok = bool(strategy) and (1 <= step_count <= 3)
+            if not strategy:
+                warnings.append('「方針」スロットが欠落しています')
+            if step_count == 0 or step_count > 3:
+                warnings.append(f'「話す要素」が {step_count} 件（推奨 1〜3 件）')
+            strategy_limit = 42
+            glanceable_ok = (
+                structure_ok
+                and hook_chars <= strategy_limit
+                and max_step_chars <= STEP_CHAR_LIMIT
+                and total_chars <= TOTAL_CHAR_LIMIT
+            )
+            if hook_chars > strategy_limit:
+                warnings.append(f'方針が長すぎます（{hook_chars}文字 > {strategy_limit}文字）')
+            if max_step_chars > STEP_CHAR_LIMIT:
+                warnings.append(f'話す要素の1項目が長すぎます（{max_step_chars}文字 > {STEP_CHAR_LIMIT}文字）')
+            if total_chars > TOTAL_CHAR_LIMIT:
+                warnings.append(f'全体文字数が超過しています（{total_chars}文字 > {TOTAL_CHAR_LIMIT}文字）')
     else:
         parsed = parse_cue_card(answer_text)
         if parsed is None:

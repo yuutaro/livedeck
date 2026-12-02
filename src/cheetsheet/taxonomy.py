@@ -28,6 +28,7 @@ ResponseMode = Literal[
     'no_action',
     'fixed_phrase',
     'fixed_script',
+    'strategy_card',
     'cue_card',
     'knowledge_card',
     'choice_cards',
@@ -37,7 +38,8 @@ RESPONSE_MODE_LABELS: dict[ResponseMode, str] = {
     'no_action': '応答不要（0ms スキップ）',
     'fixed_phrase': '定型文（0ms 固定フレーズ）',
     'fixed_script': '固定台本（0ms Markdown）',
-    'cue_card': 'カンペ生成（LLM）',
+    'strategy_card': '回答骨子カード（LLM · コア方針）',
+    'cue_card': 'カンペ生成（LLM · 話し出し）',
     'knowledge_card': '専門解説（LLM · 図解/比較）',
     'choice_cards': '選択候補カード（LLM · 逆質問向け）',
 }
@@ -77,7 +79,7 @@ class IntentTagSpec:
     description: str
     color: str = '#aab7ca'
     enabled: bool = True
-    response_mode: ResponseMode = 'cue_card'
+    response_mode: ResponseMode = 'strategy_card'
     instruction: str = ''
     fixed: tuple[str, ...] = ()
     searchable: tuple[str, ...] = ()
@@ -103,11 +105,11 @@ class IntentTagSpec:
 
     @property
     def actionable(self) -> bool:
-        return self.response_mode in ('fixed_script', 'cue_card', 'knowledge_card', 'choice_cards')
+        return self.response_mode in ('fixed_script', 'strategy_card', 'cue_card', 'knowledge_card', 'choice_cards')
 
     @property
     def uses_llm(self) -> bool:
-        return self.response_mode in ('fixed_script', 'cue_card', 'knowledge_card', 'choice_cards')
+        return self.response_mode in ('fixed_script', 'strategy_card', 'cue_card', 'knowledge_card', 'choice_cards')
 
     @property
     def is_builtin(self) -> bool:
@@ -272,10 +274,10 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '面接官自身の体験談や、資格・免許の有無・運転頻度などの条件確認は含めない。'
         ),
         color='#71ddc1',
-        response_mode='cue_card',
+        response_mode='strategy_card',
         instruction=(
-            '聞かれた観点（状況・工夫・相談・数値根拠・失敗など）に直接答える口語の第一声から入り、'
-            '本人の実話に基づく具体点だけを時系列で2〜3点示す。深掘りでは直前の本人発言と重複させない。'
+            '聞かれた観点（状況・工夫・相談・数値根拠・失敗など）に直接応える回答の軸を1行で示し、'
+            '本人の実話に基づく具体ファクトだけを時系列で2〜3点示す。深掘りでは直前の本人発言と重複させない。'
         ),
         searchable=_EXPERIENCE_KINDS,
     ),
@@ -287,9 +289,9 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '募集職種の現場実務（泥臭さ・大変さを含む）に対するイメージ・理解の確認。'
         ),
         color='#ffc477',
-        response_mode='cue_card',
+        response_mode='strategy_card',
         instruction=(
-            '聞かれた軸（業界・自社・職種実務・他社比較）に直接答える口語の結論を第一声にし、'
+            '聞かれた軸（業界・自社・職種実務・他社比較）に直接応える回答の軸を1行で示し、'
             '本人の原体験と企業・職種の具体点を2〜3点でつなぐ。根拠のない企業情報や動機は作らない。'
         ),
         fixed=('company', 'job', 'motivation'),
@@ -317,8 +319,8 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '特定企業の職種イメージ確認は motivation。'
         ),
         color='#ffa9cb',
-        response_mode='cue_card',
-        instruction='判断軸、その判断が表れた事例の順。仮定と実体験を区別する。',
+        response_mode='strategy_card',
+        instruction='判断軸をコア方針に置き、その判断が表れた実体験を2〜3点で示す。仮定と実体験を区別する。',
         fixed=('values',),
         searchable=_EXPERIENCE_KINDS,
     ),
@@ -347,9 +349,9 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '他社の選考状況・受けている業界や企業）。※音声/映像の接続確認、面接官からの一方的な説明予告・結果連絡案内は logistics ではない。'
         ),
         color='#f5df83',
-        response_mode='cue_card',
+        response_mode='strategy_card',
         instruction=(
-            'Yes/Noや事実確認には「はい、〜です」など質問への直接の即答を第一声にし、'
+            'Yes/Noや条件への結論・スタンスを回答の軸として1行で明示し、'
             'この質問に関係する条件・事実だけを1〜2点簡潔に示す。資料にない条件は本人の予定を答えるよう促す。'
         ),
         searchable=('constraints', 'profile', 'job'),

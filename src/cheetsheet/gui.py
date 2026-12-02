@@ -93,7 +93,18 @@ QGroupBox#conversationPanel QTextEdit#transcript {
 QFrame#intentCard, QGroupBox#answerCard, QGroupBox#questionCard, QGroupBox#sourceCard {
     background: #1d242e; border: 1px solid #3b4658; border-radius: 8px;
 }
-QPlainTextEdit#answer, QLabel#questionText { font-size: 20px; }
+QPlainTextEdit#answer { font-size: 20px; }
+QLabel#questionText { font-size: 13px; color: #b8c2d0; }
+QPushButton#sourcesToggle {
+    text-align: left;
+    background: transparent;
+    border: 0;
+    color: #9aa7b8;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 4px;
+}
+QPushButton#sourcesToggle:hover { color: #d8e1ec; }
 QPlainTextEdit#answer { background: #1d242e; color: white; }
 QPlainTextEdit#excerpt { background: #1d232a; border-radius: 6px; color: #c5ccd6; font-size: 13px; }
 QLabel#timing { font-size: 12px; }
@@ -686,7 +697,7 @@ class InterviewPage(QWidget):
         self.question_card = QGroupBox()
         self.question_card.setObjectName('questionCard')
         question_layout = QVBoxLayout(self.question_card)
-        question_layout.setContentsMargins(12, 8, 12, 8)
+        question_layout.setContentsMargins(10, 5, 10, 5)
         self.question = label()
         self.question.setObjectName('questionText')
         self.question.setProperty("muted", True)
@@ -709,19 +720,31 @@ class InterviewPage(QWidget):
         self.source_card = QGroupBox()
         self.source_card.setObjectName('sourceCard')
         source_layout = QVBoxLayout(self.source_card)
-        source_layout.setContentsMargins(9, 8, 9, 8)
-        self.sources_title = label("出典")
-        self.sources_title.setProperty("section", True)
-        source_layout.addWidget(self.sources_title)
+        source_layout.setContentsMargins(9, 5, 9, 5)
+        source_layout.setSpacing(4)
+        self.sources_toggle = QPushButton("▸ 出典")
+        self.sources_toggle.setObjectName('sourcesToggle')
+        self.sources_toggle.setCheckable(True)
+        self.sources_toggle.setChecked(False)
+        self.sources_toggle.setFlat(True)
+        self.sources_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sources_toggle.toggled.connect(self._toggle_sources)
+        source_layout.addWidget(self.sources_toggle)
+        self.sources_body = QWidget()
+        sources_body_layout = QVBoxLayout(self.sources_body)
+        sources_body_layout.setContentsMargins(0, 2, 0, 2)
+        sources_body_layout.setSpacing(6)
         self.sources = QListWidget()
         self.sources.setMaximumHeight(85)
         self.sources.currentRowChanged.connect(self._show_source)
-        source_layout.addWidget(self.sources)
+        sources_body_layout.addWidget(self.sources)
         self.excerpt = text_view()
         self.excerpt.setObjectName("excerpt")
         self.excerpt.setMinimumHeight(50)
         self.excerpt.setMaximumHeight(82)
-        source_layout.addWidget(self.excerpt)
+        sources_body_layout.addWidget(self.excerpt)
+        self.sources_body.hide()
+        source_layout.addWidget(self.sources_body)
         answer_layout.addWidget(self.source_card)
         self.source_card.hide()
         self.timing = label()
@@ -794,10 +817,20 @@ class InterviewPage(QWidget):
         if self._selected in (None, self._latest_key):
             self._refresh_answer()
 
+    def _update_sources_toggle_label(self):
+        arrow = "▾" if self.sources_toggle.isChecked() else "▸"
+        count = len(self._citations)
+        self.sources_toggle.setText(f"{arrow} 出典 ({count}件)" if count else f"{arrow} 出典")
+
+    def _toggle_sources(self, expanded: bool):
+        self.sources_body.setVisible(expanded)
+        self._update_sources_toggle_label()
+
     def show_question(self, text):
-        self.question.setText(text)
-        self.question.setVisible(bool(text))
-        self.question_card.setVisible(bool(text))
+        cleaned = (text or '').strip()
+        self.question.setText(f"Q: {cleaned}" if cleaned else "")
+        self.question.setVisible(bool(cleaned))
+        self.question_card.setVisible(bool(cleaned))
 
     def show_proposal(self, proposal):
         intents = proposal.intents if proposal else ()
@@ -813,6 +846,7 @@ class InterviewPage(QWidget):
             self._citations = citations
             self.sources.clear()
             self.source_card.setVisible(bool(citations))
+            self._update_sources_toggle_label()
             for source in citations:
                 path = ' › '.join((Path(source.path).name, *source.headings))
                 self.sources.addItem(f"{path} · {source.first_line}–{source.last_line} 行")

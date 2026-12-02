@@ -58,7 +58,7 @@
       "description": "応募者本人の過去の経験・実績・研究・アルバイト・課外活動・自分の実装や取り組みの深掘り。面接官自身の体験談や、資格・免許の有無・運転頻度などの条件確認は含めない。",
       "color": "#71ddc1",
       "enabled": true,
-      "response_mode": "cue_card",
+      "response_mode": "strategy_card",
       "instruction": "本人の実話から使える事例と、話す順序・具体点を短く。深掘りでは直前の本人発言を優先。",
       "fixed": [],
       "searchable": [
@@ -78,7 +78,7 @@
       "description": "応募先企業・業界・職種への志望理由、志望度、競合他社との違いや比較軸（「他社でもできるのでは？」）、募集職種の現場実務（泥臭さ・大変さを含む）に対するイメージ・理解の確認。",
       "color": "#ffc477",
       "enabled": true,
-      "response_mode": "cue_card",
+      "response_mode": "strategy_card",
       "instruction": "企業の具体点・本人の関心・接点を分ける。根拠のない企業情報や本人の動機を作らない。",
       "fixed": [
         "company",
@@ -120,7 +120,7 @@
       "description": "仕事観・就活の判断軸・一般的な仮定状況での行動判断（「意見が対立したらどうするか」「希望外の配属ならどうするか」）。特定企業の職種イメージ確認は motivation。",
       "color": "#ffa9cb",
       "enabled": true,
-      "response_mode": "cue_card",
+      "response_mode": "strategy_card",
       "instruction": "判断軸、その判断が表れた事例の順。仮定と実体験を区別する。",
       "fixed": [
         "values"
@@ -166,7 +166,7 @@
       "description": "応募者に対して勤務条件や事務的事実を尋ねる質問（入社時期、転勤・配属地、通勤、資格・普通免許と運転状況、他社の選考状況・受けている業界や企業）。※音声/映像の接続確認、面接官からの一方的な説明予告・結果連絡案内は logistics ではない。",
       "color": "#f5df83",
       "enabled": true,
-      "response_mode": "cue_card",
+      "response_mode": "strategy_card",
       "instruction": "確認できる条件だけ答える。資料にない条件は、本人の実際の予定を答えるよう促す。",
       "fixed": [
         "constraints"

@@ -307,7 +307,10 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         until(lambda: "プロジェクトBで新メンバーの教育" in view.history.toPlainText())
         assert "研究用のUIを設計しました" not in view.history.toPlainText()
         assert requests[1].cutoff.history[1].speaker is Speaker.USER
-        assert view.sources.isVisible() and view.question.isVisible()
+        assert view.source_card.isVisible() and not view.sources_body.isVisible() and view.question.isVisible()
+        assert "出典 (1件)" in view.sources_toggle.text()
+        QTest.mouseClick(view.sources_toggle, Qt.MouseButton.LeftButton)
+        assert view.sources_body.isVisible() and view.sources.isVisible()
         assert view.sources.count() == 1 and "実績.md" in view.sources.item(0).text()
         assert "演習と手順書" in view.excerpt.toPlainText()
         assert "区切りから" in view.timing.text()

@@ -26,7 +26,7 @@ class Route:
     searchable: tuple[str, ...] = ()
     effort: str = 'fast'
     web_policy: str = 'disabled'
-    response_mode: ResponseMode = 'cue_card'
+    response_mode: ResponseMode = 'strategy_card'
     isolate_context: bool = False
 
 

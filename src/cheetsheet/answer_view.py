@@ -86,6 +86,50 @@ def _render_caution_box(caution: str, title: str = '注意') -> str:
     )
 
 
+def _render_strategy_card_html(payload: dict, accent: str = _DEFAULT_ACCENT) -> str:
+    col = _safe_color(accent)
+    blocks: list[str] = []
+    strategy = payload.get('strategy') or payload.get('hook') or ''
+    if strategy:
+        blocks.append(
+            '<table width="100%" cellspacing="0" cellpadding="13" '
+            f'style="background:#212936;border:1px solid #2c3647;border-left:4px solid {col};margin-bottom:12px;">'
+            '<tr><td>'
+            f'<div style="font-size:11px;color:{col};font-weight:bold;letter-spacing:0.4px;">回答の軸（コア方針）</div>'
+            f'<div style="font-size:20px;font-weight:bold;line-height:1.45;color:#ffffff;margin-top:6px;">{escape(strategy)}</div>'
+            '</td></tr></table>'
+        )
+    points = payload.get('points') or payload.get('steps') or []
+    if points:
+        rows = []
+        for idx, point in enumerate(points, 1):
+            border_bottom = 'border-bottom:1px solid #242d3a;' if idx < len(points) else ''
+            rows.append(
+                '<tr>'
+                f'<td width="30" valign="top" style="padding:9px 4px 9px 10px;{border_bottom}">'
+                f'<span style="background:#232c39;color:{col};border:1px solid #344154;'
+                f'font-weight:bold;font-size:12px;">&nbsp;{idx}&nbsp;</span>'
+                '</td>'
+                f'<td valign="top" style="padding:8px 12px 9px 6px;font-size:16px;line-height:1.5;color:#edf1f7;{border_bottom}">{escape(point)}</td>'
+                '</tr>'
+            )
+        blocks.append(
+            '<div style="font-size:11px;color:#8b97a8;font-weight:bold;margin-top:2px;margin-bottom:5px;letter-spacing:0.3px;">話す要素</div>'
+            '<table width="100%" cellspacing="0" cellpadding="0" '
+            'style="background:#1a2029;border:1px solid #293241;border-collapse:collapse;margin-bottom:6px;">'
+            + ''.join(rows)
+            + '</table>'
+        )
+    caution = payload.get('caution', '')
+    if caution:
+        blocks.append(_render_caution_box(caution, '注意'))
+    extras = payload.get('extras') or []
+    if extras:
+        extra_html = '<br>'.join(escape(line) for line in extras)
+        blocks.append(f'<div style="margin-top:8px;color:#c5ccd6;font-size:14px;">{extra_html}</div>')
+    return ''.join(blocks)
+
+
 def _render_cue_card_html(payload: dict, accent: str = _DEFAULT_ACCENT) -> str:
     col = _safe_color(accent)
     blocks: list[str] = []
@@ -383,6 +427,10 @@ class AnswerViewHost(QWidget):
             return
         if fmt == 'choice_cards' and payload:
             self.rich_view.setHtml(_render_choice_cards_html(payload, accent))
+            self.stack.setCurrentWidget(self.rich_view)
+            return
+        if fmt == 'strategy_card' and payload:
+            self.rich_view.setHtml(_render_strategy_card_html(payload, accent))
             self.stack.setCurrentWidget(self.rich_view)
             return
         if fmt == 'cue_card' and payload:

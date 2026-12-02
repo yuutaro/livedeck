@@ -547,7 +547,7 @@ class TagSettingsWidget(QWidget):
         mode = self.mode_combo.currentData()
         self.phrase_box.setVisible(mode == 'fixed_phrase')
         self.script_box.setVisible(mode == 'fixed_script')
-        self.llm_box.setVisible(mode in ('fixed_script', 'cue_card', 'knowledge_card', 'choice_cards'))
+        self.llm_box.setVisible(mode in ('fixed_script', 'strategy_card', 'cue_card', 'knowledge_card', 'choice_cards'))
 
     def _sync_rag_checkboxes(self):
         active = self.workspace is not None and self.rag_enabled_check.isChecked()
@@ -563,9 +563,9 @@ class TagSettingsWidget(QWidget):
         if self.workspace is None or not self._current_tag_id or not self.registry.has(self._current_tag_id):
             return
         prev = self.registry.get(self._current_tag_id)
-        mode: ResponseMode = self.mode_combo.currentData() or 'cue_card'
+        mode: ResponseMode = self.mode_combo.currentData() or 'strategy_card'
 
-        llm_modes = ('fixed_script', 'cue_card', 'knowledge_card', 'choice_cards')
+        llm_modes = ('fixed_script', 'strategy_card', 'cue_card', 'knowledge_card', 'choice_cards')
         fixed_kinds: list[str] = []
         searchable_kinds: list[str] = []
         if mode in llm_modes and self.rag_enabled_check.isChecked():

@@ -33,8 +33,8 @@ def test_main_window_omits_non_cue_card_ui_and_uses_cue_card_default(tmp_path, q
     window.show()
     qt_app.processEvents()
     try:
-        assert DEFAULT_RESPONDER == 'cue_card'
-        assert window.settings.selected_responder() == 'cue_card'
+        assert DEFAULT_RESPONDER == 'strategy_card'
+        assert window.settings.selected_responder() == 'strategy_card'
         assert not hasattr(window.settings, 'responder')
         assert not hasattr(window.replay, 'responder')
         assert not hasattr(window.replay, 'compare_responders_btn')
@@ -42,7 +42,7 @@ def test_main_window_omits_non_cue_card_ui_and_uses_cue_card_default(tmp_path, q
 
         window.settings.developer_mode.setChecked(True)
         qt_app.processEvents()
-        assert window.settings.selected_responder() == 'cue_card'
+        assert window.settings.selected_responder() == 'strategy_card'
     finally:
         window.close()
         session.close()
