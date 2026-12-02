@@ -20,3 +20,5 @@ __pycache__/
 /eval/results/single-turn-latest.json
 /eval/results/single-turn-intent-latest.json
 /eval/results/e2e-latest.json
+/build/
+/dist/

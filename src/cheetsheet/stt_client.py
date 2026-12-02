@@ -3,12 +3,14 @@
 import base64
 import json
 import logging
+import os
 from pathlib import Path
+import sys
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
 from .i18n import tr
-from .paths import models_dir
+from .paths import is_frozen, models_dir
 from .stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS, Event, MAX_CHUNK, SPEAKERS
 
 LOG = logging.getLogger(__name__)
@@ -63,14 +65,27 @@ class LocalSTT(QObject):
             return fallback
         return primary
 
+    def _resolve_worker_launcher(self) -> list[str]:
+        """Resolve the subprocess launcher for `stt_worker` across Linux, Windows, and frozen builds."""
+        env_py = os.getenv('LDC_STT_PYTHON', '').strip()
+        if env_py:
+            return [env_py, '-m', 'cheetsheet.stt_worker']
+        if sys.platform == 'win32':
+            venv_py = self.root / '.venv-stt' / 'Scripts' / 'python.exe'
+        else:
+            venv_py = self.root / '.venv-stt' / 'bin' / 'python'
+        if venv_py.is_file():
+            return [str(venv_py), '-m', 'cheetsheet.stt_worker']
+        if is_frozen():
+            return [sys.executable, '--stt-worker']
+        return [str(venv_py), '-m', 'cheetsheet.stt_worker']
+
     def _build_command(self) -> tuple[str, ...]:
         if self._custom_command is not None:
             return self._custom_command
         qwen_dir = self._resolve_model_dir("Qwen3-ASR-1.7B")
         kotoba_dir = self._resolve_model_dir("kotoba-whisper-v2.0")
-        cmd: list[str] = [
-            str(self.root / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
-        ]
+        cmd: list[str] = self._resolve_worker_launcher()
         backend = self._backend
         if not backend:
             backend = "qwen3_asr" if qwen_dir.is_dir() else ("kotoba" if kotoba_dir.is_dir() else "qwen3_asr")

@@ -1,0 +1,98 @@
+name: Build Desktop Packages (Linux & Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version suffix (e.g. v1.0.0-rc1)"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt runtime libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Create Python 3.12 environment and install build dependencies
+        shell: bash
+        run: |
+          uv venv --python 3.12 .venv
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            PY=".venv/Scripts/python.exe"
+          else
+            PY=".venv/bin/python"
+          fi
+          uv pip install --python "$PY" -e ".[build]"
+
+      - name: Build PyInstaller bundle and archive
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            PY=".venv/Scripts/python.exe"
+          else
+            PY=".venv/bin/python"
+          fi
+          VERSION="${{ github.event.inputs.version }}"
+          if [ -z "$VERSION" ] && [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+          fi
+          if [ -n "$VERSION" ]; then
+            "$PY" packaging/build.py --version "$VERSION"
+          else
+            "$PY" packaging/build.py
+          fi
+
+      - name: Smoke-test frozen binary (--stt-worker --help)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            dist/LDC/LDC.exe --stt-worker --help
+          else
+            dist/LDC/LDC --stt-worker --help
+          fi
+
+      - name: Upload built package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ldc-package-${{ matrix.os }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  release:
+    name: Attach Packages to GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

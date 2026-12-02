@@ -1,0 +1,65 @@
+"""Unit tests for PyInstaller frozen runtime support, STT worker launcher, and CI/build configs."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import sys
+
+import yaml
+
+from cheetsheet import paths, stt_client
+
+
+def _load_build_module():
+    spec = importlib.util.spec_from_file_location(
+        'ldc_packaging_build',
+        Path(__file__).resolve().parents[2] / 'packaging' / 'build.py',
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_bundle_root_and_frozen_flag(tmp_path: Path, monkeypatch):
+    assert paths.is_frozen() is False
+    assert (paths.bundle_root() / 'src' / 'cheetsheet').is_dir()
+
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, '_MEIPASS', str(tmp_path), raising=False)
+    assert paths.is_frozen() is True
+    assert paths.bundle_root() == tmp_path.resolve()
+
+
+def test_stt_worker_launcher_resolution(qt_app, tmp_path: Path, monkeypatch):
+    # 1. LDC_STT_PYTHON takes highest precedence
+    monkeypatch.setenv('LDC_STT_PYTHON', '/custom/python')
+    stt = stt_client.LocalSTT(tmp_path)
+    assert stt.command[:3] == ('/custom/python', '-m', 'cheetsheet.stt_worker')
+    monkeypatch.delenv('LDC_STT_PYTHON', raising=False)
+
+    # 2. Frozen mode falls back to self-exec `--stt-worker` when .venv-stt is absent
+    monkeypatch.setattr(stt_client, 'is_frozen', lambda: True)
+    stt_frozen = stt_client.LocalSTT(tmp_path)
+    assert stt_frozen.command[:2] == (sys.executable, '--stt-worker')
+
+    # 3. Windows .venv-stt/Scripts/python.exe is detected when present
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    win_py = tmp_path / '.venv-stt' / 'Scripts' / 'python.exe'
+    win_py.parent.mkdir(parents=True)
+    win_py.write_text('', encoding='utf-8')
+    stt_win = stt_client.LocalSTT(tmp_path)
+    assert stt_win.command[:3] == (str(win_py), '-m', 'cheetsheet.stt_worker')
+
+
+def test_archive_name_formatting():
+    build_mod = _load_build_module()
+    assert build_mod.archive_name(system='Linux', machine='x86_64') == 'LDC-linux-x86_64'
+    assert build_mod.archive_name(system='Windows', machine='AMD64', version='v1.0.0') == 'LDC-v1.0.0-windows-x86_64'
+
+
+def test_github_workflows_are_valid_yaml():
+    root = Path(__file__).resolve().parents[2]
+    for name in ('ci.yml', 'build.yml'):
+        data = yaml.safe_load((root / '.github' / 'workflows' / name).read_text(encoding='utf-8'))
+        assert isinstance(data, dict) and 'jobs' in data

@@ -14,9 +14,22 @@ from typing import Any
 APP_DIR_NAME = 'LDC'
 
 
-def repo_root() -> Path:
-    """Return the source checkout root directory (parent of `src/`)."""
+def is_frozen() -> bool:
+    """Return True when running inside a PyInstaller frozen bundle."""
+    return bool(getattr(sys, 'frozen', False))
+
+
+def bundle_root() -> Path:
+    """Return the bundled resource root (`sys._MEIPASS` when frozen, otherwise repo root)."""
+    meipass = getattr(sys, '_MEIPASS', None)
+    if meipass:
+        return Path(meipass).resolve()
     return Path(__file__).resolve().parents[2]
+
+
+def repo_root() -> Path:
+    """Return the source checkout root directory (or bundle root when frozen)."""
+    return bundle_root()
 
 
 def is_dev_env(env: Mapping[str, str] | None = None) -> bool:

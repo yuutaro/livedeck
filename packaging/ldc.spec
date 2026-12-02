@@ -1,0 +1,103 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller spec for LDC (LLM Dynamic Cheetsheet) desktop bundle (Linux & Windows)."""
+
+import os
+from pathlib import Path
+import sys
+
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+ROOT = Path(SPECPATH).resolve().parent
+SRC = ROOT / 'src'
+SAMPLE_WS = ROOT / 'examples' / 'workspaces' / 'niihama-beverage'
+
+datas = [
+    (str(SRC / 'cheetsheet' / 'locales'), os.path.join('cheetsheet', 'locales')),
+]
+
+# Include sample workspace files while excluding any local scratch sessions.
+if SAMPLE_WS.is_dir():
+    for item in SAMPLE_WS.rglob('*'):
+        if not item.is_file():
+            continue
+        rel = item.relative_to(ROOT)
+        if 'sessions' in rel.parts:
+            continue
+        datas.append((str(item), str(rel.parent)))
+
+try:
+    datas += collect_data_files('bunkai')
+except Exception:
+    pass
+
+hiddenimports = [
+    'cheetsheet.stt_worker',
+    'cheetsheet.audio_wasapi',
+    'cheetsheet.setup_wizard',
+    'cheetsheet.model_manager',
+    'cheetsheet.model_manager_view',
+    'yaml',
+    'huggingface_hub',
+    *collect_submodules('cheetsheet.analyzers'),
+    *collect_submodules('cheetsheet.refiners'),
+    *collect_submodules('cheetsheet.responders'),
+    *collect_submodules('cheetsheet.stt'),
+    *collect_submodules('cheetsheet.preparation'),
+]
+if sys.platform == 'win32':
+    hiddenimports.append('pyaudiowpatch')
+
+excludes = [
+    'tkinter',
+    'pytest',
+    'IPython',
+    'jupyter',
+    'notebook',
+]
+
+block_cipher = None
+
+a = Analysis(
+    [str(ROOT / 'packaging' / 'entry.py')],
+    pathex=[str(SRC)],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes,
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
+    cipher=block_cipher,
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+console_mode = os.getenv('LDC_BUILD_CONSOLE', '').strip() == '1'
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name='LDC',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=console_mode,
+    disable_windowed_traceback=False,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name='LDC',
+)

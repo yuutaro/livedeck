@@ -69,16 +69,21 @@ def _configure_wayland_ime(
 
 
 def main():
+    # Frozen PyInstaller bundles invoke themselves with `--stt-worker` to spawn the STT subprocess.
+    if len(sys.argv) >= 2 and sys.argv[1] == '--stt-worker':
+        from .stt_worker import main as stt_worker_main
+        return stt_worker_main(sys.argv[2:])
+
     logging.basicConfig(level=logging.INFO)
     _configure_wayland_ime()
-    root = Path(__file__).resolve().parents[2]
+    from .paths import TomlSettings, bundle_root, config_file
+    root = bundle_root()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path)
     parser.add_argument('--setup', action='store_true', help='Launch the guided setup wizard on startup.')
     args, qt_args = parser.parse_known_args()
     app = QApplication([sys.argv[0], *qt_args])
     from .i18n import set_language
-    from .paths import TomlSettings, config_file
     from .setup_wizard import SetupWizard, needs_initial_setup
 
     storage = TomlSettings(config_file())
