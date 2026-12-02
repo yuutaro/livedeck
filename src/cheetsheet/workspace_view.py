@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from html import escape
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,6 +12,8 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -44,7 +47,9 @@ from .workspace import (
     Records,
     Workspace,
     WorkspaceConfig,
+    discover_workspaces,
     evaluate_record_link,
+    slugify_workspace_dirname,
     workspace_root,
 )
 
@@ -480,6 +485,126 @@ def _render_coverage_html(
     )
 
 
+_MAX_RECENT_WORKSPACES = 20
+_SWITCHER_ACTION_CREATE = '__create__'
+_SWITCHER_ACTION_OPEN = '__open__'
+
+
+class _CreateWorkspaceDialog(QDialog):
+    """Dialog to create a new workspace in the default or a custom directory, optionally cloning an existing one."""
+
+    def __init__(
+        self,
+        *,
+        known: list[tuple[Path, str]] = (),
+        default_parent: Path | None = None,
+        current_ws: Workspace | None = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle('新規ワークスペースを作成')
+        self.setMinimumWidth(500)
+        self._folder_manually_edited = False
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        lbl_name = QLabel('表示名（例: 新浜飲料 一次面接）')
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText('会社名や選考フェーズなど分かりやすい名前を入力')
+        self.name_edit.textChanged.connect(self._on_name_changed)
+        layout.addWidget(lbl_name)
+        layout.addWidget(self.name_edit)
+
+        lbl_parent = QLabel('保存先の親フォルダ（既定または任意のディレクトリ）')
+        parent_row = QHBoxLayout()
+        parent_row.setSpacing(6)
+        self.parent_edit = QLineEdit(str(default_parent if default_parent is not None else workspace_root()))
+        self.parent_edit.textChanged.connect(self._update_preview)
+        self.browse_btn = QPushButton('参照…')
+        self.browse_btn.clicked.connect(self._browse_parent)
+        parent_row.addWidget(self.parent_edit, 1)
+        parent_row.addWidget(self.browse_btn)
+        layout.addWidget(lbl_parent)
+        layout.addLayout(parent_row)
+
+        lbl_folder = QLabel('フォルダ名')
+        self.folder_edit = QLineEdit()
+        self.folder_edit.setPlaceholderText('表示名から自動生成されます')
+        self.folder_edit.textEdited.connect(self._on_folder_manual_edit)
+        self.folder_edit.textChanged.connect(self._update_preview)
+        layout.addWidget(lbl_folder)
+        layout.addWidget(self.folder_edit)
+
+        self.path_preview = QLabel('')
+        self.path_preview.setTextFormat(Qt.TextFormat.PlainText)
+        self.path_preview.setWordWrap(True)
+        self.path_preview.setStyleSheet('color: #8f9baa; font-size: 11px;')
+        layout.addWidget(self.path_preview)
+
+        lbl_clone = QLabel('既存ワークスペースから資料・台本・タグ設定を複製（任意）')
+        self.clone_combo = QComboBox()
+        self.clone_combo.addItem('なし（空のワークスペースを作成）', '')
+        for ws_path, ws_name in known:
+            self.clone_combo.addItem(f'{ws_name} ({ws_path})', str(ws_path))
+        if current_ws is not None:
+            idx = self.clone_combo.findData(str(current_ws.root))
+            if idx >= 0:
+                self.clone_combo.setCurrentIndex(0)  # default to clean creation, but keep current in list
+        layout.addWidget(lbl_clone)
+        layout.addWidget(self.clone_combo)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+        )
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText('作成')
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('キャンセル')
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self._update_preview()
+
+    def _on_name_changed(self, text: str):
+        if not self._folder_manually_edited:
+            self.folder_edit.blockSignals(True)
+            self.folder_edit.setText(slugify_workspace_dirname(text) if text.strip() else '')
+            self.folder_edit.blockSignals(False)
+        self._update_preview()
+
+    def _on_folder_manual_edit(self, _text: str):
+        self._folder_manually_edited = bool(self.folder_edit.text().strip())
+
+    def _browse_parent(self):
+        start = self.parent_edit.text().strip() or str(workspace_root())
+        chosen = QFileDialog.getExistingDirectory(self, '保存先の親フォルダを選択', start)
+        if chosen:
+            self.parent_edit.setText(chosen)
+
+    def _update_preview(self):
+        name = self.name_edit.text().strip()
+        ok_btn = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok_btn.setEnabled(bool(name))
+        if name:
+            self.path_preview.setText(f'作成先: {self.target_path}')
+        else:
+            self.path_preview.setText('表示名を入力すると作成先パスが表示されます。')
+
+    @property
+    def workspace_name(self) -> str:
+        return self.name_edit.text().strip()
+
+    @property
+    def target_path(self) -> Path:
+        parent = Path(self.parent_edit.text().strip() or str(workspace_root())).expanduser()
+        folder = slugify_workspace_dirname(self.folder_edit.text().strip() or self.workspace_name)
+        return parent / folder
+
+    @property
+    def clone_source(self) -> Path | None:
+        raw = self.clone_combo.currentData()
+        return Path(raw) if raw else None
+
+
 class WorkspacePage(QWidget):
     changed = Signal()
 
@@ -546,6 +671,11 @@ class WorkspacePage(QWidget):
         # Action Toolbar
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
+        self.ws_switcher = QComboBox()
+        self.ws_switcher.setMinimumWidth(200)
+        self.ws_switcher.setMaximumWidth(340)
+        self.ws_switcher.setToolTip('登録済み・既定フォルダ内のワークスペースを切り替え')
+        self.ws_switcher.activated.connect(lambda idx: self.handle_switcher_activated(self.ws_switcher, idx))
         self.open_btn = QPushButton('開く')
         self.open_btn.clicked.connect(self.choose)
         self.create_btn = QPushButton('新規作成')
@@ -563,6 +693,7 @@ class WorkspacePage(QWidget):
         self.open_json_btn = QPushButton('index.json')
         self.open_json_btn.clicked.connect(self.open_records)
 
+        btn_row.addWidget(self.ws_switcher)
         for b in (self.open_btn, self.create_btn, self.reload_btn, self.clear_btn):
             btn_row.addWidget(b)
         btn_row.addStretch(1)
@@ -1098,10 +1229,72 @@ class WorkspacePage(QWidget):
 
     def select(self, ws: Workspace | None, *, persist: bool = True):
         self.workspace = ws
+        if ws is not None:
+            self._record_recent_workspace(ws)
         if persist:
             self.settings.storage.setValue('interview/workspace', str(ws.root) if ws else '')
         self.reload_workspace(emit_change=False)
         self.changed.emit()
+
+    def _load_recent_paths(self) -> list[str]:
+        raw = self.settings.storage.value('interview/recent_workspaces', '')
+        if isinstance(raw, list):
+            return [str(x) for x in raw if x]
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    return [str(x) for x in parsed if x]
+            except ValueError:
+                pass
+        return []
+
+    def _record_recent_workspace(self, ws: Workspace) -> None:
+        resolved = str(ws.root)
+        paths = [p for p in self._load_recent_paths() if p != resolved]
+        paths.insert(0, resolved)
+        self.settings.storage.setValue(
+            'interview/recent_workspaces',
+            json.dumps(paths[:_MAX_RECENT_WORKSPACES], ensure_ascii=False),
+        )
+
+    def known_workspaces(self) -> list[tuple[Path, str]]:
+        extras: list[str | Path] = []
+        if self.workspace is not None:
+            extras.append(self.workspace.root)
+        extras.extend(self._load_recent_paths())
+        return discover_workspaces(extras)
+
+    def populate_switcher_combo(self, combo: QComboBox) -> None:
+        combo.blockSignals(True)
+        combo.clear()
+        known = self.known_workspaces()
+        current_str = str(self.workspace.root) if self.workspace is not None else ''
+        if not current_str:
+            combo.addItem('ワークスペース未選択', '')
+        for ws_path, ws_name in known:
+            idx = combo.count()
+            combo.addItem(ws_name, str(ws_path))
+            combo.setItemData(idx, str(ws_path), Qt.ItemDataRole.ToolTipRole)
+        combo.insertSeparator(combo.count())
+        combo.addItem('＋ 新規ワークスペースを作成…', _SWITCHER_ACTION_CREATE)
+        combo.addItem('📂 既存フォルダを開く…', _SWITCHER_ACTION_OPEN)
+        sel = combo.findData(current_str)
+        combo.setCurrentIndex(sel if sel >= 0 else 0)
+        combo.blockSignals(False)
+
+    def handle_switcher_activated(self, combo: QComboBox, index: int) -> None:
+        data = combo.itemData(index)
+        if data == _SWITCHER_ACTION_CREATE:
+            self.populate_switcher_combo(combo)
+            self.create()
+        elif data == _SWITCHER_ACTION_OPEN:
+            self.populate_switcher_combo(combo)
+            self.choose()
+        elif data:
+            target = Path(data)
+            if self.workspace is None or self.workspace.root != target:
+                self.select(Workspace(target))
 
     def reload_workspace(self, *, emit_change: bool = True):
         self._config = None
@@ -1206,6 +1399,7 @@ class WorkspacePage(QWidget):
         self.notice.show()
 
     def _populate_all_views(self):
+        self.populate_switcher_combo(self.ws_switcher)
         self.subtabs.setTabText(0, f'ドキュメント ({len(self._originals)})')
         self.subtabs.setTabText(1, f'引用レコード ({len(self._all_records)})')
         self.tag_settings.set_workspace(self.workspace)
@@ -1841,22 +2035,38 @@ class WorkspacePage(QWidget):
         self.select(None)
 
     def create(self):
-        name, accepted = QInputDialog.getText(self, 'ワークスペースを作成', '表示名')
-        if not accepted or not name.strip():
+        dlg = _CreateWorkspaceDialog(
+            known=self.known_workspaces(),
+            current_ws=self.workspace,
+            parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        config = WorkspaceConfig(name=name.strip())
+        name = dlg.workspace_name
+        if not name:
+            return
+        target = dlg.target_path
+        config = WorkspaceConfig(name=name)
         try:
-            self.select(Workspace.create(workspace_root() / uuid4().hex[:12], config))
+            if dlg.clone_source is not None:
+                ws = Workspace.clone(Workspace(dlg.clone_source), target, config)
+            else:
+                ws = Workspace.create(target, config)
+            self.select(ws)
             self.open_documents()
         except (ValueError, OSError) as exc:
             self._show_notice(str(exc))
 
     def choose(self):
-        file, _ = QFileDialog.getOpenFileName(
-            self, 'ワークスペースを開く', str(workspace_root()), 'workspace.json (workspace.json)',
-        )
-        if file:
-            self.select(Workspace(Path(file).parent))
+        start_dir = str(self.workspace.root.parent if self.workspace is not None else workspace_root())
+        folder = QFileDialog.getExistingDirectory(self, 'ワークスペースフォルダを開く', start_dir)
+        if not folder:
+            return
+        chosen = Path(folder)
+        if not (chosen / 'workspace.json').is_file():
+            self._show_notice('選択したフォルダに workspace.json が見つかりません。既存のワークスペースフォルダを選択するか、「新規作成」してください。')
+            return
+        self.select(Workspace(chosen))
 
     def open_documents(self):
         if self.workspace:

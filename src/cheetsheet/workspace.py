@@ -4,11 +4,13 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Mapping
+import shutil
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -181,6 +183,61 @@ def workspace_root():
     return (base if base.is_absolute() else Path.home() / '.local/share') / 'LDC' / 'workspaces'
 
 
+_INVALID_DIR_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+
+def slugify_workspace_dirname(name: str) -> str:
+    """Convert a workspace display name into a clean, cross-platform folder name."""
+    cleaned = _INVALID_DIR_CHARS.sub('-', (name or '').strip())
+    cleaned = re.sub(r'[\s-]+', '-', cleaned).strip(' .-_')
+    if not cleaned or cleaned in {'.', '..'}:
+        return f'ws-{uuid4().hex[:8]}'
+    return cleaned[:64]
+
+
+def discover_workspaces(
+    extra_paths: Iterable[str | Path] = (),
+    *,
+    base_dir: Path | None = None,
+) -> list[tuple[Path, str]]:
+    """Return deduplicated `(resolved_root, display_name)` for recent/known + default-root workspaces."""
+    found: list[tuple[Path, str]] = []
+    seen: set[Path] = set()
+
+    def _try_add(candidate: Path) -> None:
+        try:
+            root = candidate.expanduser().resolve()
+        except OSError:
+            return
+        if root in seen or not root.is_dir() or root.is_symlink():
+            return
+        cfg_path = root / 'workspace.json'
+        if not cfg_path.is_file() or cfg_path.is_symlink():
+            return
+        try:
+            cfg = WorkspaceConfig.model_validate_json(cfg_path.read_text(encoding='utf-8'))
+            name = cfg.name.strip() or root.name
+        except (ValueError, OSError):
+            name = root.name
+        seen.add(root)
+        found.append((root, name))
+
+    for raw in extra_paths:
+        if raw:
+            _try_add(Path(raw))
+
+    default_dir = workspace_root() if base_dir is None else base_dir
+    if default_dir.is_dir() and not default_dir.is_symlink():
+        try:
+            children = sorted(default_dir.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            children = []
+        for child in children:
+            _try_add(child)
+
+    return found
+
+
 def atomic_json(path, model):
     with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as f:
         tmp = Path(f.name)
@@ -305,6 +362,26 @@ class Workspace:
         ws.root.mkdir(parents=True, exist_ok=False)
         ws.documents.mkdir()
         ws.records_dir.mkdir()
+        seed_default_cues(ws.root)
+        atomic_json(ws.config_path, config)
+        return ws
+
+    @classmethod
+    def clone(cls, source: 'Workspace', root, config: WorkspaceConfig) -> 'Workspace':
+        """Create a new workspace by cloning documents, records, cues, tags, and glossary (excluding sessions)."""
+        from .fixed_cues import seed_default_cues
+
+        ws = cls.create(root, config)
+        if source.documents.is_dir() and not source.documents.is_symlink():
+            shutil.copytree(source.documents, ws.documents, dirs_exist_ok=True, symlinks=False)
+        if source.records_dir.is_dir() and not source.records_dir.is_symlink():
+            shutil.copytree(source.records_dir, ws.records_dir, dirs_exist_ok=True, symlinks=False)
+        if source.cues_dir.is_dir() and not source.cues_dir.is_symlink():
+            shutil.copytree(source.cues_dir, ws.cues_dir, dirs_exist_ok=True, symlinks=False)
+        for fname in (TAGS_FILENAME, GLOSSARY_FILENAME):
+            src_file = source.root / fname
+            if src_file.is_file() and not src_file.is_symlink():
+                shutil.copy2(src_file, ws.root / fname)
         seed_default_cues(ws.root)
         atomic_json(ws.config_path, config)
         return ws

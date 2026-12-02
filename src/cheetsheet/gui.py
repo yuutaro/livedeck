@@ -1230,7 +1230,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.interview, "面接")
         self.workspace_page = WorkspacePage(self.settings, workspace_path)
         self.tabs.addTab(self.workspace_page, 'ワークスペース')
-        self.workspace_labels, self.workspace_buttons = [], []
+        self.workspace_labels, self.workspace_buttons, self.workspace_switchers = [], [], []
         self.interview.controls.addLayout(self._workspace_bar())
         self._build_review()
         self.tabs.addTab(self.settings, '設定')
@@ -1263,13 +1263,21 @@ class MainWindow(QMainWindow):
 
     def _workspace_bar(self):
         bar = QHBoxLayout()
+        bar.setSpacing(8)
+        switcher = QComboBox()
+        switcher.setMinimumWidth(180)
+        switcher.setMaximumWidth(280)
+        switcher.setToolTip('ワークスペースを切り替え（新規作成・フォルダを開くも可）')
+        switcher.activated.connect(lambda idx, cb=switcher: self.workspace_page.handle_switcher_activated(cb, idx))
         summary = label()
         summary.setWordWrap(True)
         summary.setTextFormat(Qt.TextFormat.PlainText)
         button = QPushButton('ワークスペース管理')
         button.clicked.connect(self._open_workspace)
+        bar.addWidget(switcher)
         bar.addWidget(summary, 1)
         bar.addWidget(button)
+        self.workspace_switchers.append(switcher)
         self.workspace_labels.append(summary)
         self.workspace_buttons.append(button)
         return bar
@@ -1373,6 +1381,8 @@ class MainWindow(QMainWindow):
                 summary = f'{config.name} · {state}'
             except (ValueError, OSError):
                 summary = 'ワークスペースの設定を読み込めません。'
+        for switcher in self.workspace_switchers:
+            self.workspace_page.populate_switcher_combo(switcher)
         for widget in self.workspace_labels:
             widget.setText(summary)
             widget.setToolTip(path)
@@ -1463,6 +1473,8 @@ class MainWindow(QMainWindow):
                                and self.refiner_eval_page.worker is None
                                and self.dialogue_eval_page.worker is None)
         self.workspace_page.setEnabled(workspace_available)
+        for switcher in self.workspace_switchers:
+            switcher.setEnabled(workspace_available)
         for button in self.workspace_buttons:
             button.setEnabled(workspace_available)
         self.replay_sessions.setEnabled(self.replay.job is None and self.replay_sessions.count() > 0)

@@ -297,3 +297,71 @@ def test_bidirectional_links_drift_warnings_and_one_click_repairs(qt_app, tmp_pa
         window.close()
         window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_workspace_clone_discovery_create_dialog_and_switcher(qt_app, tmp_path):
+    from cheetsheet.workspace import (
+        WorkspaceConfig,
+        discover_workspaces,
+        slugify_workspace_dirname,
+    )
+    from cheetsheet.workspace_view import _CreateWorkspaceDialog
+
+    assert slugify_workspace_dirname('新浜飲料 一次面接') == '新浜飲料-一次面接'
+    assert slugify_workspace_dirname('Acme / Corp: 2027') == 'Acme-Corp-2027'
+
+    # Create source workspace in a custom directory (simulating a user's personal AI folder)
+    custom_dir = tmp_path / 'personal-ai'
+    ws_a = Workspace.create(custom_dir / 'acme-corp', WorkspaceConfig(name='アクメ株式会社'))
+    (ws_a.documents / 'プロフィール.md').write_text('# プロフィール\n水野 遥', encoding='utf-8')
+    (ws_a.cues_dir / 'self_intro.md').write_text('# 自己紹介\nよろしくお願いします。', encoding='utf-8')
+    (ws_a.root / 'sessions').mkdir()
+    (ws_a.root / 'sessions' / 'old.json').write_text('{}', encoding='utf-8')
+
+    # Clone skips sessions/ while copying documents/ and cues/
+    ws_b = Workspace.clone(ws_a, custom_dir / 'beta-corp', WorkspaceConfig(name='ベータ株式会社'))
+    assert (ws_b.documents / 'プロフィール.md').is_file()
+    assert (ws_b.cues_dir / 'self_intro.md').is_file()
+    assert not (ws_b.root / 'sessions').exists()
+    assert ws_b.config().name == 'ベータ株式会社'
+
+    found = discover_workspaces([ws_a.root, ws_b.root], base_dir=tmp_path / 'empty-default')
+    assert [(p, n) for p, n in found] == [
+        (ws_a.root, 'アクメ株式会社'),
+        (ws_b.root, 'ベータ株式会社'),
+    ]
+
+    # Create dialog auto-fills folder name and supports custom parent + clone source
+    dlg = _CreateWorkspaceDialog(known=found, default_parent=custom_dir)
+    dlg.name_edit.setText('ガンマ株式会社 最終')
+    assert dlg.folder_edit.text() == 'ガンマ株式会社-最終'
+    assert dlg.target_path == custom_dir / 'ガンマ株式会社-最終'
+    dlg.clone_combo.setCurrentIndex(1)
+    assert dlg.clone_source == ws_a.root
+    dlg.deleteLater()
+
+    # MainWindow switcher dropdown switches between arbitrary-path workspaces
+    session = Session(_DummySTT(), _DummyCapture())
+    storage = QSettings(str(tmp_path / 'ws-switch.ini'), QSettings.Format.IniFormat)
+    window = MainWindow(
+        session,
+        storage=storage,
+        sources=lambda: [],
+        playback_streams=lambda: [],
+        workspace_path=ws_a.root,
+    )
+    try:
+        ws_page = window.workspace_page
+        ws_page.select(ws_b)
+        ws_page.select(ws_a)
+        switcher = window.workspace_switchers[0]
+        assert switcher.currentData() == str(ws_a.root)
+        idx_b = switcher.findData(str(ws_b.root))
+        assert idx_b >= 0
+        ws_page.handle_switcher_activated(switcher, idx_b)
+        assert ws_page.workspace is not None and ws_page.workspace.root == ws_b.root
+        assert switcher.currentData() == str(ws_b.root)
+    finally:
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
