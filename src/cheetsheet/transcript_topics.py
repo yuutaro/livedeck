@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .core import Speaker
 from .dialogue import DialogueState, is_backchannel
+from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 from .transcript_layout import Fragment
 
 
@@ -59,7 +60,10 @@ register_transcript_layout(TranscriptLayoutSpec(
 ))
 
 
-# Distinct, dark-theme-friendly topic accent colors (cycled across sequential topics).
+# Neutral fallback color for topics that have no substantive intent tag yet (e.g. setup / no_action).
+NEUTRAL_TOPIC_COLOR = '#64748b'
+
+# Legacy palette retained for backwards compatibility if referenced externally.
 TOPIC_PALETTE: tuple[str, ...] = (
     '#8f8dff',  # indigo
     '#5fd4e8',  # cyan
@@ -238,11 +242,24 @@ def load_session_topic_map(workspace_root: Path | None, conversation) -> dict[in
     return {}
 
 
+def topic_accent_color(
+    intents: Iterable[str],
+    tags: TagRegistry = DEFAULT_TAG_REGISTRY,
+) -> str:
+    """Resolve the TopicSegment accent color from its primary non-no_action intent tag."""
+    primary = next((i for i in intents if i and i != 'no_action'), None)
+    if primary is None:
+        return NEUTRAL_TOPIC_COLOR
+    _, color = tags.style_for(primary)
+    return color
+
+
 def build_topic_rows(
     fragments: Iterable[Fragment],
     *,
     topic_map: Mapping[int, TopicMeta] | None = None,
     answer_keys: frozenset[int] = frozenset(),
+    tags: TagRegistry = DEFAULT_TAG_REGISTRY,
 ) -> list[PairedTurnRow]:
     """Group fragments into TopicInfo segments and pair intervening backchannels beside the speaker's bubble."""
     frags = list(fragments)
@@ -250,7 +267,6 @@ def build_topic_rows(
         return []
     tmap = topic_map or {}
 
-    color_by_topic: dict[str, str] = {}
     info_by_topic: dict[str, TopicInfo] = {}
     fallback_topic_num = 0
     current_fallback_id = 'topic-01'
@@ -300,14 +316,13 @@ def build_topic_rows(
         return fb
 
     def get_info(meta: TopicMeta) -> TopicInfo:
-        if meta.topic_id not in info_by_topic:
-            color = TOPIC_PALETTE[len(color_by_topic) % len(TOPIC_PALETTE)]
-            color_by_topic[meta.topic_id] = color
+        existing = info_by_topic.get(meta.topic_id)
+        if existing is None or (not existing.intents and meta.intents):
             info_by_topic[meta.topic_id] = TopicInfo(
                 topic_id=meta.topic_id,
                 label=meta.label,
                 intents=meta.intents,
-                color=color,
+                color=topic_accent_color(meta.intents, tags),
             )
         return info_by_topic[meta.topic_id]
 

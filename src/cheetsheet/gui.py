@@ -764,6 +764,7 @@ class InterviewPage(QWidget):
         self._latest = ("", None, None)
         self._latest_key = None
         self.history.question_selected.connect(self.select_answer)
+        self.history.selection_cleared.connect(self.clear_answer_selection)
         splitter.setSizes([DESIGN_WINDOW_SIZE[0] * weight // 100 for weight in INTERVIEW_PANE_WEIGHTS])
 
     def set_tags(self, tags: TagRegistry):

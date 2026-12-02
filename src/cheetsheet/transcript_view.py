@@ -70,6 +70,7 @@ class TimelineLegend(QWidget):
 
 class TranscriptView(QTextEdit):
     question_selected = Signal(object)
+    selection_cleared = Signal()
     generate_requested = Signal(object)
     turn_clicked = Signal(object)
 
@@ -90,6 +91,7 @@ class TranscriptView(QTextEdit):
         self._selected_turn_key = None
         self._row_keys = []
         self._row_turn_keys = []
+        self._row_main_cols: list[int | None] = []
         self._turn_row_cursors: dict[int, QTextCursor] = {}
         self._mode = DEFAULT_TRANSCRIPT_LAYOUT
         self._splitter = Bunkai()
@@ -233,17 +235,56 @@ class TranscriptView(QTextEdit):
         bar.setValue(max(bar.minimum(), min(bar.maximum(), target)))
         return True
 
+    def _bubble_answer_badge(self, cursor, key, *, selected: bool):
+        """Plan A: concise clickable answer badge on answer-bearing bubbles (tag colors live on TopicSegment)."""
+        tags_reg = getattr(self, '_tags', DEFAULT_TAG_REGISTRY)
+        intent_names = [intent_style(i, tags_reg)[0] for i in self._intent_marks.get(key, ())]
+        if selected:
+            fmt = _ink('#ffffff', small=True, bold=True)
+            fmt.setBackground(QColor('#5b54d6'))
+            tip = 'この発話の回答案を表示中（他の場所をクリックで最新に戻る）'
+            if intent_names:
+                tip += f' · {", ".join(intent_names)}'
+            fmt.setToolTip(tip)
+            cursor.insertText(' 表示中 ', fmt)
+        else:
+            fmt = _ink('#a8baff', small=True, bold=True)
+            fmt.setBackground(QColor('#283347'))
+            tip = 'クリックしてこの発話の回答案を表示'
+            if intent_names:
+                tip += f'（{", ".join(intent_names)}）'
+            fmt.setToolTip(tip)
+            cursor.insertText(' 回答 ↗ ', fmt)
+        if self._inline_generate:
+            cursor.insertText(' ', _ink('#8f9baa', small=True))
+            gfmt = _ink('#ffffff' if self._generate_enabled else '#aab3bf', small=True, bold=True)
+            gfmt.setBackground(QColor('#4b47b4' if self._generate_enabled else '#343d48'))
+            if self._generate_enabled:
+                gfmt.setAnchor(True)
+                gfmt.setAnchorHref(f'generate:{key}')
+                gfmt.setToolTip('この発言で生成')
+            cursor.insertText(' 生成 ', gfmt)
+
     def _activate(self, cursor):
         row = cursor.block().userState()
+        col = None
         table = cursor.currentTable()
         if table is not None:
-            row = table.cellAt(cursor).row()
+            cell = table.cellAt(cursor)
+            row, col = cell.row(), cell.column()
         emitted = False
         if 0 <= row < len(self._row_turn_keys) and self._row_turn_keys[row] is not None:
             self.turn_clicked.emit(self._row_turn_keys[row])
             emitted = True
-        if 0 <= row < len(self._row_keys) and self._row_keys[row] is not None:
+        hit_answer = 0 <= row < len(self._row_keys) and self._row_keys[row] is not None
+        if hit_answer and self._mode == 'topic_chat_a' and 0 <= row < len(self._row_main_cols):
+            if col is not None and col != self._row_main_cols[row]:
+                hit_answer = False
+        if hit_answer:
             self.question_selected.emit(self._row_keys[row])
+            return True
+        if self._selected_key is not None:
+            self.selection_cleared.emit()
             return True
         return emitted
 
@@ -487,10 +528,18 @@ class TranscriptView(QTextEdit):
         painter.end()
 
     def _render_topic_chat_a(self, cursor):
-        """Plan A: Left/right chat bubbles (utterances) + thick left topic rail + same-height backchannel chips."""
-        paired = build_topic_rows(self._turns, topic_map=self._topic_map, answer_keys=self._answer_keys)
+        """Plan A: Left/right chat bubbles (utterances) + tag-colored left topic rail + same-height backchannel chips."""
+        tags_reg = getattr(self, '_tags', DEFAULT_TAG_REGISTRY)
+        paired = build_topic_rows(
+            self._turns,
+            topic_map=self._topic_map,
+            answer_keys=self._answer_keys,
+            tags=tags_reg,
+        )
         if not paired:
             self._row_keys = []
+            self._row_turn_keys = []
+            self._row_main_cols = []
             return
 
         # Pre-calculate table rows: 1 header row per topic start + 1 row per main utterance.
@@ -513,6 +562,7 @@ class TranscriptView(QTextEdit):
         table = cursor.insertTable(len(row_specs), 3, table_format)
         self._row_keys = [None] * len(row_specs)
         self._row_turn_keys = [None] * len(row_specs)
+        self._row_main_cols = [None] * len(row_specs)
         self._turn_row_cursors = {}
 
         for r_idx, (kind, payload) in enumerate(row_specs):
@@ -529,20 +579,23 @@ class TranscriptView(QTextEdit):
                 hcell = table.cellAt(r_idx, 1)
                 hfmt = hcell.format().toTableCellFormat()
                 hfmt.setBackground(QColor(_CHAT_BG_HEADER))
+                top_border_col = QColor(topic.color)
+                bottom_border_col = QColor(topic.color)
+                bottom_border_col.setAlpha(155)
                 hfmt.setTopBorder(2)
                 hfmt.setTopBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
-                hfmt.setTopBorderBrush(QColor(topic.color))
+                hfmt.setTopBorderBrush(top_border_col)
                 hfmt.setBottomBorder(1)
                 hfmt.setBottomBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
-                hfmt.setBottomBorderBrush(QColor('#2c3545'))
+                hfmt.setBottomBorderBrush(bottom_border_col)
                 hcell.setFormat(hfmt)
                 hc = hcell.firstCursorPosition()
-                hc.insertText(f'話題  ', _ink(topic.color, small=True, bold=True))
+                hc.insertText('話題  ', _ink(topic.color, small=True, bold=True))
                 hc.insertText(topic.label, _ink('#f1f3f6', bold=True))
                 if topic.intents:
                     hc.insertText('   ', _ink('#8f9baa', small=True))
                     for intent in topic.intents:
-                        name, icol = intent_style(intent, getattr(self, '_tags', DEFAULT_TAG_REGISTRY))
+                        name, icol = intent_style(intent, tags_reg)
                         hc.insertText(f'● {name}  ', _ink(icol, small=True, bold=True))
                 continue
 
@@ -556,6 +609,7 @@ class TranscriptView(QTextEdit):
 
             main_col = 1 if is_i else 2
             side_col = 2 if is_i else 1
+            self._row_main_cols[r_idx] = main_col
             main_cell = table.cellAt(r_idx, main_col)
             side_cell = table.cellAt(r_idx, side_col)
 
@@ -620,7 +674,7 @@ class TranscriptView(QTextEdit):
             if mismatch:
                 mc.insertText('[差分] ', _ink('#ff627d', small=True, bold=True))
             if item.answer_key is not None:
-                self._actions(mc, item.answer_key, accent)
+                self._bubble_answer_badge(mc, item.answer_key, selected=(item.answer_key == self._selected_key))
             mc.insertBlock(QTextBlockFormat())
             start_blk = mc.block()
             self._body(mc, [frag])

@@ -36,6 +36,49 @@ def test_build_topic_rows_pairs_backchannels_beside_primary_speaker():
     assert rows[1].side_backchannels == ()
     assert [(num, f.text) for num, f in rows[2].side_backchannels] == [(5, 'なるほど。')]
     assert rows[-1].is_topic_end is True
+    # Topic color matches the primary tag's color ('experience' -> #71ddc1)
+    from cheetsheet.taxonomy import DEFAULT_TAG_REGISTRY
+    assert rows[0].topic.color == DEFAULT_TAG_REGISTRY.style_for('experience')[1]
+
+
+def test_topic_chat_a_answer_badge_and_click_outside_clears_selection():
+    from cheetsheet.transcript_topics import NEUTRAL_TOPIC_COLOR
+    from cheetsheet.transcript_view import TranscriptView
+
+    app = QApplication.instance() or QApplication([])
+    view = TranscriptView()
+    view.set_mode('topic_chat_a')
+    frags = [
+        Fragment(Speaker.INTERVIEWER, 0, 100, 'こんにちは。', final=True),
+        Fragment(Speaker.INTERVIEWER, 100, 200, '学生時代に力を入れたことを教えてください。', final=True),
+        Fragment(Speaker.USER, 200, 300, '学園祭の受付班で活動しました。', final=True),
+    ]
+    tmap = {
+        100: TopicMeta('topic-001', '挨拶', ('no_action',)),
+        200: TopicMeta('topic-002', '学生時代の取り組み', ('experience',)),
+        300: TopicMeta('topic-002', '学生時代の取り組み', ('experience',)),
+    }
+    rows = build_topic_rows(frags, topic_map=tmap, answer_keys=frozenset({200}))
+    assert rows[0].topic.color == NEUTRAL_TOPIC_COLOR
+
+    view.set_topic_map(tmap)
+    view.set_turns(frags)
+    view.set_answers({200}, None, {200: ('experience',)})
+    app.processEvents()
+    assert '回答 ↗' in view.toPlainText()
+    assert '表示中' not in view.toPlainText()
+
+    # Selecting answer key switches badge to 表示中
+    view.set_answers({200}, 200, {200: ('experience',)})
+    app.processEvents()
+    assert '表示中' in view.toPlainText()
+
+    # Activating a non-answer bubble (user row at end_ns=300) emits selection_cleared
+    cleared = []
+    view.selection_cleared.connect(lambda: cleared.append(True))
+    user_cursor = view._turn_row_cursors[300]
+    assert view._activate(user_cursor) is True
+    assert cleared == [True]
 
 
 def test_interim_interviewer_fragment_stays_in_previous_topic():
