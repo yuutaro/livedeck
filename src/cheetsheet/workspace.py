@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .core import InterviewSettings, Source
 from .fixed_cues import CUES_DIRNAME, load_fixed_cues
 from .glossary import GlossaryCategory, build_stt_initial_prompt, extract_glossary_candidates
+from .paths import workspaces_dir
 from .search import DocumentIndex
 from .taxonomy import TagRegistry, default_tag_registry
 
@@ -187,8 +188,7 @@ def evaluate_record_link(record: Record, originals: Mapping[str, Original]) -> R
 
 
 def workspace_root():
-    base = Path(os.getenv('XDG_DATA_HOME', '') or Path.home() / '.local/share')
-    return (base if base.is_absolute() else Path.home() / '.local/share') / 'LDC' / 'workspaces'
+    return workspaces_dir()
 
 
 _INVALID_DIR_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')

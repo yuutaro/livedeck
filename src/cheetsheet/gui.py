@@ -27,6 +27,7 @@ from .dialogue_eval_view import DialogueEvalPage
 from .generation import _StaticPlanner, dialogue_analyzer, routed_model
 from .intent import IntentPlanner
 from .intent_badges import IntentBadges
+from .paths import TomlSettings, config_file
 from .refiner_eval_view import RefinerEvalPage
 from .refiners import DEFAULT_REFINER, build_refiner, list_refiners
 from .replay import cutoff_at, gold_labels, replay_turns
@@ -1489,7 +1490,7 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         self.interview = InterviewPage()
-        storage = storage if storage is not None else QSettings("Cheetsheet", "Interview")
+        storage = storage if storage is not None else TomlSettings(config_file())
         self.settings = SettingsPage(storage, sources, playback_streams)
         self.tabs.addTab(self.interview, "面接")
         self.workspace_page = WorkspacePage(self.settings, workspace_path)

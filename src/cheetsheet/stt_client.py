@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
+from .paths import models_dir
 from .stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS, Event, MAX_CHUNK, SPEAKERS
 
 LOG = logging.getLogger(__name__)
@@ -51,11 +52,20 @@ class LocalSTT(QObject):
         self.broken = False
         self.pending: tuple[int, int] | None = None
 
+    def _resolve_model_dir(self, name: str) -> Path:
+        primary = models_dir() / name
+        if primary.is_dir():
+            return primary
+        fallback = self.root / "models" / name
+        if fallback.is_dir():
+            return fallback
+        return primary
+
     def _build_command(self) -> tuple[str, ...]:
         if self._custom_command is not None:
             return self._custom_command
-        qwen_dir = self.root / "models/Qwen3-ASR-1.7B"
-        kotoba_dir = self.root / "models/kotoba-whisper-v2.0"
+        qwen_dir = self._resolve_model_dir("Qwen3-ASR-1.7B")
+        kotoba_dir = self._resolve_model_dir("kotoba-whisper-v2.0")
         cmd: list[str] = [
             str(self.root / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
         ]

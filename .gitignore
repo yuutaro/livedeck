@@ -11,6 +11,7 @@ __pycache__/
 **/sessions/*/replays/
 **/sessions/*/attempts.json
 **/sessions/*/evaluations.json
+/.dev/
 /models
 /.ralph/*.state.json
 /.ralph/stt-improvement.md
