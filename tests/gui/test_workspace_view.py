@@ -70,13 +70,15 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
         window.tabs.setCurrentWidget(ws_page)
         qt_app.processEvents()
 
-        # 5 tabs in user workflow order: ドキュメント -> 引用レコード -> タグ設定 -> 固有名詞辞書 -> 面接設定
-        assert ws_page.subtabs.count() == 5
+        # 6 tabs in user workflow order: ドキュメント -> 引用レコード -> タグ設定 -> 固有名詞辞書 -> セッション履歴 -> 面接設定
+        assert ws_page.subtabs.count() == 6
         assert ws_page.subtabs.tabText(0).startswith('ドキュメント')
         assert ws_page.subtabs.tabText(1).startswith('引用レコード')
         assert ws_page.subtabs.tabText(2).startswith('タグ設定')
         assert ws_page.subtabs.tabText(3).startswith('固有名詞辞書')
-        assert ws_page.subtabs.tabText(4) == '面接設定'
+        assert ws_page.subtabs.tabText(4).startswith('セッション履歴')
+        assert ws_page.subtabs.tabText(5) == '面接設定'
+        assert ws_page.session_list.count() >= 1
         assert not hasattr(ws_page, 'conversations')
 
         # Loaded all 35 records and 9 documents, without the old in-app prepare button.
@@ -110,8 +112,8 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
         assert ws_page.record_list.count() >= 1
         assert '案内POP' in ws_page.detail_title_edit.text() or '案内POP' in ws_page.detail_excerpt.toPlainText()
 
-        # Settings tab (index 4) shows target_id and situation
-        ws_page.subtabs.setCurrentIndex(4)
+        # Settings tab (index 5) shows target_id and situation
+        ws_page.subtabs.setCurrentIndex(5)
         qt_app.processEvents()
         assert ws_page.cfg_target_edit.text() == 'niihama-beverage'
         assert '新浜飲料' in ws_page.cfg_situation.toPlainText()

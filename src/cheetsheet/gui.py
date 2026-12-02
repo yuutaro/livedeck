@@ -1,6 +1,7 @@
 """The two-screen PySide6 desktop interface."""
 
 from dataclasses import replace
+from datetime import datetime
 import os
 from subprocess import SubprocessError
 from pathlib import Path
@@ -20,7 +21,7 @@ from .analyzers import DEFAULT_ANALYZER, list_analyzers
 from .answer_report_view import AnswerReportWidget
 from .answer_view import AnswerViewHost
 from .audio import PlaybackStream, list_playback_streams, list_sources
-from .conversations import ConversationStore
+from .conversations import ConversationStore, SessionInfo
 from .core import Cutoff, Interview, InterviewSettings, Proposal, Speaker
 from .dialogue import DialogueState, TurnAction, extract_spoken_points_local
 from .dialogue_eval_view import DialogueEvalPage
@@ -916,6 +917,40 @@ class InterviewPage(QWidget):
                 widget.hide()
         self.controls = QHBoxLayout()
         layout.addLayout(self.controls)
+
+        # Non-blocking inline save bar shown after ending a live interview with >= 1 utterance
+        self.save_session_bar = QFrame()
+        self.save_session_bar.setObjectName('saveSessionBar')
+        self.save_session_bar.setStyleSheet(
+            'QFrame#saveSessionBar { background: #1a2432; border: 1px solid #3c4f6b; border-radius: 8px; }'
+        )
+        sb_row = QHBoxLayout(self.save_session_bar)
+        sb_row.setContentsMargins(12, 8, 12, 8)
+        sb_row.setSpacing(8)
+        self.save_session_label = QLabel('このセッションを履歴に保存しますか？')
+        self.save_session_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.save_session_label.setStyleSheet('color: #e6ebf2; font-size: 12px; font-weight: bold; background: transparent; border: 0;')
+        self.save_session_name = QLineEdit()
+        self.save_session_name.setPlaceholderText('セッション名（例: 一次面接）')
+        self.save_session_name.setMinimumWidth(340)
+        self.save_session_name.setMaximumWidth(480)
+        self.save_interview_btn = QPushButton('本番として保存')
+        self.save_interview_btn.setProperty('primary', True)
+        self.save_practice_btn = QPushButton('練習として保存')
+        self.discard_save_btn = QPushButton('保存しない')
+        self.discard_save_btn.clicked.connect(self.save_session_bar.hide)
+        for w in (
+            self.save_session_label,
+            self.save_session_name,
+            self.save_interview_btn,
+            self.save_practice_btn,
+            self.discard_save_btn,
+        ):
+            sb_row.addWidget(w)
+        sb_row.addStretch(1)
+        self.save_session_bar.hide()
+        layout.addWidget(self.save_session_bar)
+
         splitter = QSplitter(Qt.Orientation.Horizontal)
         layout.addWidget(splitter, 1)
         splitter.setChildrenCollapsible(False)
@@ -1512,9 +1547,11 @@ class MainWindow(QMainWindow):
         )
         view = self.interview
         view.start.clicked.connect(self._start)
-        view.end.clicked.connect(session.end)
+        view.end.clicked.connect(self._end_interview)
         view.replay_e2e.clicked.connect(self._start_replay_e2e)
         view.ask.clicked.connect(session.ask)
+        view.save_interview_btn.clicked.connect(lambda: self._save_current_session('interview'))
+        view.save_practice_btn.clicked.connect(lambda: self._save_current_session('practice'))
         session.status_changed.connect(self._show_status)
         session.capabilities_changed.connect(self._buttons)
         session.transcript_changed.connect(self._transcript)
@@ -1753,6 +1790,39 @@ class MainWindow(QMainWindow):
         self.replay_sessions.setEnabled(self.replay.job is None and self.replay_sessions.count() > 0)
         self.replay_open.setEnabled(self.replay_sessions.isEnabled())
 
+    def _end_interview(self):
+        ws = self.workspace_page.workspace
+        self.session.end()
+        units_count = len(self.session.dialogue.units)
+        if ws is not None and units_count > 0:
+            started = getattr(self, '_session_started_at', None) or datetime.now().astimezone()
+            self.interview.save_session_label.setText(f'このセッションを履歴に保存しますか？（発話 {units_count} 件）')
+            self.interview.save_session_name.setText(f'面接 {started.strftime("%Y-%m-%d %H:%M")}')
+            self.interview.save_session_bar.show()
+
+    def _save_current_session(self, kind: str):
+        ws = self.workspace_page.workspace
+        if ws is None or not self.session.dialogue.units:
+            self.interview.save_session_bar.hide()
+            return
+        started = getattr(self, '_session_started_at', None) or datetime.now().astimezone()
+        name = self.interview.save_session_name.text().strip() or f'面接 {started.strftime("%Y-%m-%d %H:%M")}'
+        info = SessionInfo(
+            name=name,
+            kind='interview' if kind == 'interview' else 'practice',
+            started_at=started,
+            variant='live_stt',
+        )
+        try:
+            saved = ConversationStore(ws.root).save_dialogue(info, self.session.dialogue, self.interview._answers)
+        except (ValueError, OSError) as exc:
+            self._show_status(f'セッションの保存に失敗しました: {exc}')
+            return
+        self.interview.save_session_bar.hide()
+        self.workspace_page.reload_workspace()
+        kind_ja = '本番' if info.kind == 'interview' else '練習'
+        self._show_status(f'セッションを保存しました（{kind_ja}: {saved.info.name}）')
+
     def _start_replay_e2e(self):
         ws = self.workspace_page.workspace
         preferred = ws.root.name if ws is not None else ''
@@ -1804,6 +1874,8 @@ class MainWindow(QMainWindow):
                 refiner = build_refiner('merge_bubbles_v1')
             paths = (audio_dir / 'interviewer.wav', audio_dir / 'applicant.wav')
             snap = snapshot_path if snapshot_path is not None else (self.repo_root / 'eval/results/e2e-latest.json')
+            self.interview.save_session_bar.hide()
+            self._session_started_at = datetime.now().astimezone()
             self.session.start_replay_e2e(
                 paths,
                 config.settings(),
@@ -1854,6 +1926,8 @@ class MainWindow(QMainWindow):
                 refiner = build_refiner(refiner_name, config) if use_default else build_refiner('passthrough')
             except ValueError:
                 refiner = build_refiner('merge_bubbles_v1')
+            self.interview.save_session_bar.hide()
+            self._session_started_at = datetime.now().astimezone()
             self.session.start(monitor, mic, settings, search, model,
                                auto_answer=self.settings.auto.isChecked(),
                                avoid_repetition=self.settings.avoid_repetition.isChecked(),

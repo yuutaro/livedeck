@@ -1,0 +1,5 @@
+{"unit_id":"t0001","speaker":"i","text":"自己紹介をお願いします。","source_chunk_ids":["t0001"],"backchannel":false,"refined":false}
+{"unit_id":"t0002","speaker":"u","text":"情報科学専攻の修士1年です。","source_chunk_ids":["t0002"],"backchannel":false,"refined":false}
+{"unit_id":"t0003","speaker":"i","text":"学園祭の受付で何を工夫しましたか？","source_chunk_ids":["t0003"],"backchannel":false,"refined":false}
+{"unit_id":"t0004","speaker":"u","text":"混雑を調べ、事前登録済みの方の列を分けました。","source_chunk_ids":["t0004"],"backchannel":false,"refined":false}
+{"unit_id":"t0005","speaker":"i","text":"混雑を調べたことで、どんな判断ができましたか？","source_chunk_ids":["t0005"],"backchannel":false,"refined":false}

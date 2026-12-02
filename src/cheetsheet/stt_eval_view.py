@@ -687,7 +687,7 @@ class STTEvalPage(QWidget):
             lay.addWidget(view, 1)
             return box, view
 
-        ref_box, self.ref_view = _panel('正解テキスト (conversation.jsonl)')
+        ref_box, self.ref_view = _panel('正解テキスト (speech_units.jsonl)')
         hyp_box, self.hyp_view = _panel('STT 認識テキスト（結合）')
         chunks_box, self.chunks_view = _panel('STT 出力チャンク内訳（分割位置・pause・CAP）')
         insp_layout.addWidget(ref_box, 2)

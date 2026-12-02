@@ -47,9 +47,61 @@ def test_derived_live_and_stt_session_ids_load_cleanly(tmp_path):
             f'"variant":"{variant}","base_session_id":"{base_id}"}}\n',
             encoding='utf-8',
         )
-        (sdir / 'conversation.jsonl').write_text('{"id":"t0001","speaker":"i","text":"聞こえますか？"}\n', encoding='utf-8')
+        (sdir / 'speech_units.jsonl').write_text(
+            '{"unit_id":"t0001","speaker":"i","text":"聞こえますか？"}\n',
+            encoding='utf-8',
+        )
         loaded = store.load(sid)
         assert loaded.id == sid
         assert loaded.info.variant == variant
         assert loaded.info.base_session_id == base_id
     assert set(store.list_ids()) == {f'{base_id}-live', f'{base_id}-live-stt'}
+
+
+def test_save_dialogue_five_entity_jsonl_roundtrip_and_delete(tmp_path):
+    from cheetsheet.core import Cutoff, Proposal, Speaker, Utterance
+    from cheetsheet.dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
+
+    store = c.ConversationStore(tmp_path)
+    state = DialogueState()
+    state.record('t0001', Utterance(Speaker.INTERVIEWER, 1_000_000, 4_000_000, '自己紹介をお願いします。'))
+    state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='自己紹介',
+        resolved_question='自己紹介をお願いします。',
+        parts=(AnalyzedPart('self_intro'),),
+    ))
+    state.record('t0002', Utterance(Speaker.USER, 5_000_000, 20_000_000, '水野遥と申します。'))
+
+    prop = Proposal(
+        cutoff=Cutoff(4_000_000, (), '自己紹介をお願いします。'),
+        text='水野遥と申します。よろしくお願いいたします。',
+        intents=('self_intro',),
+        format_id='fixed_script',
+    )
+    info = c.SessionInfo(
+        name='一次面接',
+        kind='interview',
+        started_at=datetime.fromisoformat('2026-12-02T19:00:00+09:00'),
+        variant='live_stt',
+    )
+    saved = store.save_dialogue(info, state, {4_000_000: ('自己紹介をお願いします。', prop, None)})
+    sdir = tmp_path / 'sessions' / saved.id
+    assert {p.name for p in sdir.iterdir()} == set(c.SESSION_FILES)
+
+    loaded = store.load(saved.id)
+    assert loaded.info.kind == 'interview'
+    assert len(loaded.raw_chunks) == 2
+    assert len(loaded.speech_units) == 2
+    assert len(loaded.topics) == 1 and loaded.topics[0].label == '自己紹介'
+    assert len(loaded.answers) == 1 and loaded.answers[0].format_id == 'fixed_script'
+
+    restored_state = loaded.to_dialogue_state()
+    assert len(restored_state.units) == 2
+    assert restored_state.topics[0].intents == ('self_intro',)
+    ans_map = loaded.answers_map()
+    assert 4_000_000 in ans_map
+    assert ans_map[4_000_000][1].text == '水野遥と申します。よろしくお願いいたします。'
+
+    store.delete(saved.id)
+    assert store.list_ids() == ()

@@ -131,10 +131,11 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     assert 'テストBへの言及' in view.answer.toPlainText()
 
     # Session directory stays clean (no attempts.json written)
+    from cheetsheet.conversations import SESSION_FILES, SPEECH_UNITS_FILE
     session_dir = ws.root / 'sessions' / saved.id
-    assert {p.name for p in session_dir.iterdir()} == {'session.json', 'conversation.jsonl'}
+    assert {p.name for p in session_dir.iterdir()} == set(SESSION_FILES)
     assert (ws.root / 'checkpoints.json').read_bytes() == (example / 'checkpoints.json').read_bytes()
-    relative = Path('sessions') / saved.id / 'conversation.jsonl'
+    relative = Path('sessions') / saved.id / SPEECH_UNITS_FILE
     assert (ws.root / relative).read_bytes() == (example / relative).read_bytes()
     view.close()
     view.deleteLater()

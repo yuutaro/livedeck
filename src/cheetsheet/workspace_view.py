@@ -36,8 +36,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .answer_view import AnswerViewHost
+from .conversations import ConversationStore, SavedConversation
 from .glossary import CATEGORY_PRIORITY, build_stt_initial_prompt, format_glossary_hints
 from .tag_editor import LineNumberPlainTextEdit, TagSettingsWidget
+from .transcript_topics import topic_map_from_dialogue_state
+from .transcript_view import TranscriptView
 from .workspace import (
     TARGET_KINDS,
     GlossaryEntry,
@@ -718,6 +722,7 @@ class WorkspacePage(QWidget):
         self.tag_settings.tags_changed.connect(self._on_tags_changed)
         self.subtabs.addTab(self.tag_settings, 'タグ設定')
         self.subtabs.addTab(self._build_glossary_tab(), '固有名詞辞書')
+        self.subtabs.addTab(self._build_sessions_tab(), 'セッション履歴')
         self.subtabs.addTab(self._build_settings_tab(), '面接設定')
         root.addWidget(self.subtabs, 1)
 
@@ -1434,6 +1439,7 @@ class WorkspacePage(QWidget):
         self._apply_record_filters()
         self._populate_settings_view()
         self._populate_glossary_view()
+        self._populate_sessions_list()
 
     # --- Documents tab logic ---
 
@@ -2030,6 +2036,244 @@ class WorkspacePage(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(ws.record_path)))
 
     # --- Workspace Actions ---
+
+    # --- Tab 5: セッション履歴 (<ws>/sessions/<session_id>/) ---
+
+    def _build_sessions_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(8)
+
+        self._all_sessions: list[SavedConversation] = []
+        self._filtered_sessions: list[SavedConversation] = []
+        self._selected_session_answers: dict = {}
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(8)
+
+        left = QWidget()
+        l_layout = QVBoxLayout(left)
+        l_layout.setContentsMargins(0, 0, 0, 0)
+        l_layout.setSpacing(6)
+
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(6)
+        self.session_kind_filter = QComboBox()
+        self.session_kind_filter.addItem('種別: すべて', '')
+        self.session_kind_filter.addItem('本番のみ', 'interview')
+        self.session_kind_filter.addItem('練習のみ', 'practice')
+        self.session_kind_filter.addItem('サンプル', 'example')
+        self.session_kind_filter.currentIndexChanged.connect(self._apply_session_filters)
+        self.session_open_dir_btn = QPushButton('フォルダを開く')
+        self.session_open_dir_btn.clicked.connect(self._open_selected_session_dir)
+        self.session_del_btn = QPushButton('削除')
+        self.session_del_btn.setObjectName('wsDangerBtn')
+        self.session_del_btn.clicked.connect(self._delete_selected_session)
+        filter_row.addWidget(self.session_kind_filter, 1)
+        filter_row.addWidget(self.session_open_dir_btn)
+        filter_row.addWidget(self.session_del_btn)
+        l_layout.addLayout(filter_row)
+
+        self.session_list = QListWidget()
+        self.session_list.setObjectName('wsList')
+        self.session_list.currentRowChanged.connect(self._show_selected_session)
+        l_layout.addWidget(self.session_list, 1)
+        splitter.addWidget(left)
+
+        right = QFrame()
+        right.setObjectName('wsCard')
+        r_layout = QVBoxLayout(right)
+        r_layout.setContentsMargins(12, 10, 12, 10)
+        r_layout.setSpacing(8)
+
+        self.session_header = QLabel('セッションを選択してください')
+        self.session_header.setObjectName('wsDetailTitle')
+        self.session_header.setTextFormat(Qt.TextFormat.PlainText)
+        r_layout.addWidget(self.session_header)
+
+        self.session_meta = QLabel('')
+        self.session_meta.setObjectName('wsMeta')
+        self.session_meta.setTextFormat(Qt.TextFormat.PlainText)
+        self.session_meta.setWordWrap(True)
+        r_layout.addWidget(self.session_meta)
+
+        inner_split = QSplitter(Qt.Orientation.Horizontal)
+        inner_split.setHandleWidth(8)
+        self.session_transcript = TranscriptView(turn_numbers=False)
+        self.session_transcript.question_selected.connect(self._show_session_answer)
+        self.session_transcript.selection_cleared.connect(lambda: self._show_session_answer(None))
+        inner_split.addWidget(self.session_transcript)
+
+        ans_box = QWidget()
+        ans_l = QVBoxLayout(ans_box)
+        ans_l.setContentsMargins(0, 0, 0, 0)
+        ans_l.setSpacing(6)
+        self.session_question = QLabel('回答案付き吹き出しをクリックすると当時の回答案を表示します')
+        self.session_question.setObjectName('wsMeta')
+        self.session_question.setTextFormat(Qt.TextFormat.PlainText)
+        self.session_question.setWordWrap(True)
+        ans_l.addWidget(self.session_question)
+        self.session_answer = AnswerViewHost()
+        ans_l.addWidget(self.session_answer, 1)
+        inner_split.addWidget(ans_box)
+        inner_split.setSizes([520, 320])
+        r_layout.addWidget(inner_split, 1)
+
+        splitter.addWidget(right)
+        splitter.setSizes([310, 850])
+        layout.addWidget(splitter, 1)
+        return page
+
+    def _populate_sessions_list(self):
+        self._all_sessions = []
+        ws = self.workspace
+        if ws is not None:
+            store = ConversationStore(ws.root)
+            try:
+                for sid in store.list_ids():
+                    try:
+                        self._all_sessions.append(store.load(sid))
+                    except (ValueError, OSError):
+                        continue
+            except (ValueError, OSError):
+                pass
+        self.subtabs.setTabText(4, f'セッション履歴 ({len(self._all_sessions)})')
+        self._apply_session_filters()
+
+    def _apply_session_filters(self):
+        want_kind = self.session_kind_filter.currentData() or ''
+        self._filtered_sessions = [
+            s for s in self._all_sessions
+            if not want_kind or s.info.kind == want_kind
+        ]
+        self.session_list.blockSignals(True)
+        self.session_list.clear()
+        kind_badges = {
+            'interview': ('本番', '#ff8ea1'),
+            'practice': ('練習', '#71ddc1'),
+            'example': ('サンプル', '#81d4fa'),
+        }
+        for s in self._filtered_sessions:
+            item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.UserRole, s.id)
+            item.setSizeHint(QSize(0, 56))
+            self.session_list.addItem(item)
+
+            row_w = QWidget()
+            row_l = QVBoxLayout(row_w)
+            row_l.setContentsMargins(8, 6, 8, 6)
+            row_l.setSpacing(3)
+            top = QHBoxLayout()
+            top.setContentsMargins(0, 0, 0, 0)
+            top.setSpacing(6)
+            k_lbl, k_col = kind_badges.get(s.info.kind, (s.info.kind, '#aab3bf'))
+            top.addWidget(_make_pill(k_lbl, k_col))
+            title = QLabel(s.info.name)
+            title.setTextFormat(Qt.TextFormat.PlainText)
+            title.setStyleSheet('color: #ffffff; font-size: 13px; font-weight: bold;')
+            top.addWidget(title, 1)
+            row_l.addLayout(top)
+            when = s.info.started_at.astimezone().strftime('%Y-%m-%d %H:%M')
+            sub = QLabel(f'{when} · 発話 {len(s.speech_units)} · 話題 {len(s.topics)} · 回答 {len(s.answers)}')
+            sub.setTextFormat(Qt.TextFormat.PlainText)
+            sub.setStyleSheet('color: #8f9baa; font-size: 11px;')
+            row_l.addWidget(sub)
+            self.session_list.setItemWidget(item, row_w)
+        self.session_list.blockSignals(False)
+        if self.session_list.count():
+            self.session_list.setCurrentRow(0)
+            self._show_selected_session(0)
+        else:
+            self._show_selected_session(-1)
+
+    def _selected_saved_session(self) -> SavedConversation | None:
+        row = self.session_list.currentRow()
+        if 0 <= row < len(self._filtered_sessions):
+            return self._filtered_sessions[row]
+        return None
+
+    def _show_selected_session(self, row: int):
+        conv = self._filtered_sessions[row] if 0 <= row < len(self._filtered_sessions) else None
+        has_sel = conv is not None and self.workspace is not None
+        self.session_open_dir_btn.setEnabled(has_sel)
+        self.session_del_btn.setEnabled(has_sel)
+        self._selected_session_answers = {}
+        if conv is None:
+            self.session_header.setText('セッションを選択してください')
+            self.session_meta.setText('ライブ面接を終了すると履歴に保存できます。')
+            self.session_transcript.set_topic_map({})
+            self.session_transcript.set_turns(())
+            self.session_transcript.set_answers((), None, {})
+            self.session_question.setText('回答案付き吹き出しをクリックすると当時の回答案を表示します')
+            self.session_answer.set_proposal(None)
+            return
+
+        tags = self.tag_settings.registry
+        self.session_transcript.set_tags(tags)
+        self.session_answer.set_tags(tags)
+        state = conv.to_dialogue_state()
+        self._selected_session_answers = conv.answers_map()
+        marks = {
+            k: prop.intents
+            for k, (_, prop, _) in self._selected_session_answers.items()
+            if prop and prop.intents
+        }
+        kind_ja = {'interview': '本番', 'practice': '練習', 'example': 'サンプル'}.get(conv.info.kind, conv.info.kind)
+        when = conv.info.started_at.astimezone().strftime('%Y-%m-%d %H:%M')
+        self.session_header.setText(f'[{kind_ja}] {conv.info.name}')
+        self.session_meta.setText(
+            f'ID: {conv.id} · 開始: {when} · 発話 {len(conv.speech_units)}件 · '
+            f'話題 {len(conv.topics)}件 · 回答案 {len(conv.answers)}件'
+        )
+        self.session_transcript.set_topic_map(topic_map_from_dialogue_state(state))
+        self.session_transcript.set_turns(conv.display_fragments())
+        first_key = next(iter(self._selected_session_answers), None)
+        self.session_transcript.set_answers(self._selected_session_answers, first_key, marks)
+        self._show_session_answer(first_key)
+
+    def _show_session_answer(self, key):
+        marks = {
+            k: prop.intents
+            for k, (_, prop, _) in self._selected_session_answers.items()
+            if prop and prop.intents
+        }
+        self.session_transcript.set_answers(self._selected_session_answers, key, marks)
+        if key is None or key not in self._selected_session_answers:
+            self.session_question.setText('回答案付き吹き出しをクリックすると当時の回答案を表示します')
+            self.session_answer.set_proposal(None)
+            return
+        question, proposal, _ = self._selected_session_answers[key]
+        self.session_question.setText(f'Q: {question}' if question else '')
+        self.session_answer.set_proposal(proposal)
+
+    def _open_selected_session_dir(self):
+        conv = self._selected_saved_session()
+        if conv is not None and self.workspace is not None:
+            path = self.workspace.root / 'sessions' / conv.id
+            if path.is_dir():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _delete_selected_session(self):
+        conv = self._selected_saved_session()
+        ws = self.workspace
+        if conv is None or ws is None:
+            return
+        ans = QMessageBox.question(
+            self,
+            'セッションを削除',
+            f'セッション「{conv.info.name}」（{conv.id}）を削除しますか？\nこの操作は元に戻せません。',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            ConversationStore(ws.root).delete(conv.id)
+            self._populate_sessions_list()
+            self.changed.emit()
+        except (ValueError, OSError) as exc:
+            self._show_notice(f'セッションを削除できませんでした: {exc}')
 
     def clear(self):
         self.select(None)

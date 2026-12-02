@@ -319,7 +319,11 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert window.grab().save(str(target / "interview.png"))
         QTest.mouseClick(view.end, Qt.MouseButton.LeftButton)
         assert not capture.running and not view.ask.isEnabled()
+        assert view.save_session_bar.isVisible()
         assert "プロジェクトBで新メンバーの教育" in view.history.toPlainText()
+        QTest.mouseClick(view.save_interview_btn, Qt.MouseButton.LeftButton)
+        assert not view.save_session_bar.isVisible()
+        assert window.workspace_page.session_list.count() == 1
         until(lambda: view.start.isEnabled())
         QTest.mouseClick(view.start, Qt.MouseButton.LeftButton)
         assert not session.interview.history
