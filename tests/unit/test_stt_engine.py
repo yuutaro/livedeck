@@ -152,12 +152,15 @@ def test_model_dependent_segmenter_registry_and_compatibility():
 
     qwen_ids = [s.id for s in list_segmenters_for('qwen3_asr')]
     assert 'vad_region_v1' in qwen_ids and 'vad_region_window_v1' in qwen_ids
-    assert qwen_ids[0] == default_segmenter_for('qwen3_asr')
+    assert default_segmenter_for('qwen3_asr') == 'vad_region_v1'
+    assert qwen_ids[0] == 'vad_region_v1'
 
     kotoba_ids = [s.id for s in list_segmenters_for('kotoba')]
     assert 'vad_region_v1' not in kotoba_ids
-    assert kotoba_ids[0] == default_segmenter_for('kotoba')
-    assert resolve_segmenter_id('kotoba', 'auto') == default_segmenter_for('kotoba')
+    assert default_segmenter_for('kotoba') == 'soft_pause_6s_cap18_relax_v1'
+    assert kotoba_ids[0] == 'soft_pause_6s_cap18_relax_v1'
+    assert resolve_segmenter_id('qwen3_asr', 'auto') == 'vad_region_v1'
+    assert resolve_segmenter_id('kotoba', 'auto') == 'soft_pause_6s_cap18_relax_v1'
 
 
 def test_vad_region_v1_does_not_split_on_short_breath_pause():

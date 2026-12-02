@@ -120,7 +120,7 @@ register_asr_backend(
         description='ローカル Qwen3-ASR（既定: Qwen3-ASR-1.7B）。48トークン上限なしで固有名詞 context を注入可能。',
         requires_network=False,
         supports_cpu=True,
-        default_segmenter='soft_pause_6s_cap18_relax_v1',
+        default_segmenter='vad_region_v1',
         max_chunk_sec=None,
     ),
     _build_qwen3_asr,
