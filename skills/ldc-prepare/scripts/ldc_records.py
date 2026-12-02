@@ -157,13 +157,15 @@ def excerpt(lines: tuple[str, ...], first_line: int, last_line: int, path: str) 
 
 def atomic_write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
-        tmp = Path(f.name)
-        try:
+    tmp = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
             f.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
             f.flush()
-            os.replace(tmp, path)
-        finally:
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
             tmp.unlink(missing_ok=True)
 
 

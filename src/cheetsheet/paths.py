@@ -295,13 +295,15 @@ class TomlSettings:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             content = _dump_toml(self._data)
-            with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.path.parent, delete=False) as f:
-                tmp = Path(f.name)
-                try:
+            tmp = None
+            try:
+                with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.path.parent, delete=False) as f:
+                    tmp = Path(f.name)
                     f.write(content)
                     f.flush()
-                    os.replace(tmp, self.path)
-                finally:
+                os.replace(tmp, self.path)
+            finally:
+                if tmp is not None:
                     tmp.unlink(missing_ok=True)
             self._error = False
         except OSError:

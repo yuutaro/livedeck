@@ -363,6 +363,10 @@ def main(argv: list[str] | None = None) -> int:
     p_export.add_argument("--output", default="-", help="Output file path, or '-' for stdout (default).")
 
     args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
     try:
         if args.command == "list":
             rows = list_sessions(args.workspace, kind_filter=args.kind)

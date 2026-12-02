@@ -29,6 +29,11 @@ try:
     datas += collect_data_files('bunkai')
 except Exception:
     pass
+try:
+    # janome mmaps sysdic/*.py directly from disk rather than importing them.
+    datas += collect_data_files('janome', include_py_files=True)
+except Exception:
+    pass
 
 hiddenimports = [
     'cheetsheet.stt_worker',
@@ -72,6 +77,10 @@ a = Analysis(
     cipher=block_cipher,
     noarchive=False,
 )
+
+if sys.platform.startswith('linux'):
+    # Do not bundle distro-specific libfontconfig so host /etc/fonts rules match cleanly.
+    a.binaries = [b for b in a.binaries if not os.path.basename(b[0]).startswith('libfontconfig')]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

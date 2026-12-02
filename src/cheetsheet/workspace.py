@@ -247,13 +247,15 @@ def discover_workspaces(
 
 
 def atomic_json(path, model):
-    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as f:
-        tmp = Path(f.name)
-        try:
+    tmp = None
+    try:
+        with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
             f.write(model.model_dump_json(indent=2) + '\n')
             f.flush()
-            os.replace(tmp, path)
-        finally:
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
             tmp.unlink(missing_ok=True)
 
 
@@ -344,13 +346,15 @@ class Workspace:
         if self.tags_path.is_symlink():
             raise ValueError('tags.json must not be a symlink.')
         payload = json.dumps(registry.to_dict(), ensure_ascii=False, indent=2) + '\n'
-        with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.root, delete=False) as f:
-            tmp = Path(f.name)
-            try:
+        tmp = None
+        try:
+            with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.root, delete=False) as f:
+                tmp = Path(f.name)
                 f.write(payload)
                 f.flush()
-                os.replace(tmp, self.tags_path)
-            finally:
+            os.replace(tmp, self.tags_path)
+        finally:
+            if tmp is not None:
                 tmp.unlink(missing_ok=True)
 
     def reset_tags(self) -> TagRegistry:

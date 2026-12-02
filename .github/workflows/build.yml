@@ -63,13 +63,17 @@ jobs:
             "$PY" packaging/build.py
           fi
 
-      - name: Smoke-test frozen binary (--stt-worker --help)
+      - name: Smoke-test frozen binary (--stt-worker --help & GUI --smoke-test)
         shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
             dist/LDC/LDC.exe --stt-worker --help
+            dist/LDC/LDC.exe --smoke-test
           else
             dist/LDC/LDC --stt-worker --help
+            dist/LDC/LDC --smoke-test
           fi
 
       - name: Upload built package artifact

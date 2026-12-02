@@ -81,6 +81,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path)
     parser.add_argument('--setup', action='store_true', help='Launch the guided setup wizard on startup.')
+    parser.add_argument('--smoke-test', action='store_true', help='Initialize MainWindow and exit (CI verification).')
     args, qt_args = parser.parse_known_args()
     app = QApplication([sys.argv[0], *qt_args])
     from .i18n import set_language
@@ -89,7 +90,7 @@ def main():
     storage = TomlSettings(config_file())
     set_language(str(storage.value('ui/language', 'auto') or 'auto'))
     workspace_path = args.workspace
-    if args.setup or needs_initial_setup(storage):
+    if not args.smoke_test and (args.setup or needs_initial_setup(storage)):
         wizard = SetupWizard(storage)
         wizard.exec()
         if workspace_path is None and wizard.created_workspace_path is not None:
@@ -98,6 +99,9 @@ def main():
     capture = create_audio_capture(stt.audio, stt.flush)
     session = Session(stt, capture)
     window = MainWindow(session, workspace_path=workspace_path)
+    if args.smoke_test:
+        session.close()
+        return 0
     app.aboutToQuit.connect(session.close)
     window.show()
     return app.exec()
