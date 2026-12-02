@@ -14,9 +14,11 @@ from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 from .transcript_layout import display_runs, sentence_offsets
 from .transcript_topics import (
     DEFAULT_TRANSCRIPT_LAYOUT,
+    INITIAL_SETUP_TOPIC,
     TopicMeta,
     build_topic_rows,
     list_transcript_layouts,
+    topic_accent_color,
 )
 
 
@@ -110,6 +112,7 @@ class TranscriptView(QTextEdit):
         self._timeline_table = None
         self._hover_enabled = True
         self._hover_row = None
+        self._show_initial_topic_placeholder = False
         self.viewport().setMouseTracking(True)
 
     def _blink_caret(self):
@@ -323,6 +326,13 @@ class TranscriptView(QTextEdit):
             self._mode = mode
             self._render()
 
+    def set_initial_topic_placeholder(self, enabled: bool):
+        enabled = bool(enabled)
+        if enabled != self._show_initial_topic_placeholder:
+            self._show_initial_topic_placeholder = enabled
+            if self._mode == 'topic_chat_a' and not self._turns:
+                self._render()
+
     def set_stream_animation(self, enabled: bool):
         self._stream_animation = bool(enabled)
         if not self._stream_animation:
@@ -527,6 +537,75 @@ class TranscriptView(QTextEdit):
                 painter.fillRect(self.cursorRect(anchor), QColor(_INTERIM_COLOR))
         painter.end()
 
+    def _render_initial_topic_placeholder(self, cursor, tags_reg: TagRegistry):
+        """Render a provisional opening TopicSegment header before the first STT chunk arrives."""
+        topic_color = topic_accent_color(INITIAL_SETUP_TOPIC.intents, tags_reg)
+        table_format = QTextTableFormat()
+        table_format.setBorder(0)
+        table_format.setBorderCollapse(False)
+        table_format.setCellSpacing(0)
+        table_format.setCellPadding(6)
+        table_format.setWidth(QTextLength(QTextLength.Type.PercentageLength, 100))
+        table_format.setColumnWidthConstraints([
+            QTextLength(QTextLength.Type.FixedLength, 24),
+            QTextLength(QTextLength.Type.PercentageLength, 48),
+            QTextLength(QTextLength.Type.PercentageLength, 48),
+        ])
+        table = cursor.insertTable(2, 3, table_format)
+        self._row_keys = [None, None]
+        self._row_turn_keys = [None, None]
+        self._row_main_cols = [None, None]
+        self._turn_row_cursors = {}
+
+        # Row 0: Provisional TopicSegment header
+        rail0 = table.cellAt(0, 0)
+        rf0 = rail0.format().toTableCellFormat()
+        rf0.setBackground(QColor('#191e24'))
+        rf0.setBorder(0)
+        rail0.setFormat(rf0)
+        self._topic_rail_nodes.append((rail0.firstCursorPosition(), INITIAL_SETUP_TOPIC.topic_id, topic_color, True, Speaker.INTERVIEWER))
+
+        table.mergeCells(0, 1, 1, 2)
+        hcell = table.cellAt(0, 1)
+        hfmt = hcell.format().toTableCellFormat()
+        hfmt.setBackground(QColor(_CHAT_BG_HEADER))
+        border_col = QColor(topic_color)
+        hfmt.setLeftBorder(0)
+        hfmt.setRightBorder(0)
+        hfmt.setTopBorder(2)
+        hfmt.setTopBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+        hfmt.setTopBorderBrush(border_col)
+        hfmt.setBottomBorder(2)
+        hfmt.setBottomBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+        hfmt.setBottomBorderBrush(border_col)
+        hcell.setFormat(hfmt)
+        hc = hcell.firstCursorPosition()
+        hc.insertText('話題  ', _ink(topic_color, small=True, bold=True))
+        hc.insertText(INITIAL_SETUP_TOPIC.label, _ink('#f1f3f6', bold=True))
+        if INITIAL_SETUP_TOPIC.intents:
+            hc.insertText('   ', _ink('#8f9baa', small=True))
+            for intent in INITIAL_SETUP_TOPIC.intents:
+                name, icol = intent_style(intent, tags_reg)
+                hc.insertText(f'● {name}  ', _ink(icol, small=True, bold=True))
+
+        # Row 1: Subtle waiting placeholder underneath the header
+        rail1 = table.cellAt(1, 0)
+        rf1 = rail1.format().toTableCellFormat()
+        rf1.setBackground(QColor('#191e24'))
+        rf1.setBorder(0)
+        rail1.setFormat(rf1)
+
+        table.mergeCells(1, 1, 1, 2)
+        pcell = table.cellAt(1, 1)
+        pfmt = pcell.format().toTableCellFormat()
+        pfmt.setBackground(QColor('#191e24'))
+        pfmt.setBorder(0)
+        pcell.setFormat(pfmt)
+        pc = pcell.firstCursorPosition()
+        hint_fmt = _ink('#7d8a9c', small=True)
+        hint_fmt.setFontItalic(True)
+        pc.insertText('音声を待機しています…（最初の発話から文字起こしがストリーム表示されます）', hint_fmt)
+
     def _render_topic_chat_a(self, cursor):
         """Plan A: Left/right chat bubbles (utterances) + tag-colored left topic rail + same-height backchannel chips."""
         tags_reg = getattr(self, '_tags', DEFAULT_TAG_REGISTRY)
@@ -540,6 +619,8 @@ class TranscriptView(QTextEdit):
             self._row_keys = []
             self._row_turn_keys = []
             self._row_main_cols = []
+            if self._show_initial_topic_placeholder:
+                self._render_initial_topic_placeholder(cursor, tags_reg)
             return
 
         # Pre-calculate table rows: 1 header row per topic start + 1 row per main utterance.

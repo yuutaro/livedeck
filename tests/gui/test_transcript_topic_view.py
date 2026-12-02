@@ -85,6 +85,29 @@ def test_topic_chat_a_answer_badge_and_click_outside_clears_selection():
     assert cleared == [True]
 
 
+def test_initial_topic_placeholder_and_first_interim_stream():
+    from cheetsheet.transcript_view import TranscriptView
+
+    app = QApplication.instance() or QApplication([])
+    view = TranscriptView()
+    view.set_mode('topic_chat_a')
+    view.set_initial_topic_placeholder(True)
+    app.processEvents()
+
+    initial_txt = view.toPlainText()
+    assert '挨拶・接続確認' in initial_txt
+    assert 'オープニング' in initial_txt
+    assert '音声を待機しています' in initial_txt
+
+    # First interim STT chunk streams directly underneath the provisional opening topic
+    view.set_turns([Fragment(Speaker.INTERVIEWER, 0, 0, '本日はよろしく', final=False)])
+    app.processEvents()
+    streamed_txt = view.toPlainText()
+    assert '挨拶・接続確認' in streamed_txt
+    assert '本日はよろしく' in streamed_txt
+    assert '音声を待機しています' not in streamed_txt
+
+
 def test_interim_interviewer_fragment_stays_in_previous_topic():
     frags = [
         Fragment(Speaker.INTERVIEWER, 0, 100, '自己紹介をお願いします。', final=True),

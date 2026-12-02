@@ -100,6 +100,15 @@ class TopicMeta:
     waiting: bool = False
 
 
+# Provisional initial topic shown before the first mid-stage TurnAnalysis completes.
+INITIAL_SETUP_TOPIC = TopicMeta(
+    topic_id='setup',
+    label='挨拶・接続確認',
+    intents=('opening',),
+    waiting=False,
+)
+
+
 @dataclass(frozen=True, slots=True)
 class TopicInfo:
     topic_id: str
@@ -137,7 +146,7 @@ def topic_map_from_dialogue_state(state: DialogueState) -> dict[int, TopicMeta]:
 
     pending_ids = set(state.pending_interviewer_ids)
     result: dict[int, TopicMeta] = {}
-    last_meta = TopicMeta(topic_id='setup', label='挨拶・準備', intents=(), waiting=False)
+    last_meta = INITIAL_SETUP_TOPIC
     for unit in state.units:
         assigned = topic_by_unit.get(unit.unit_id)
         is_waiting = unit.unit_id in pending_ids
@@ -285,9 +294,8 @@ def build_topic_rows(
                     intents=last_meta.intents,
                     waiting=False,
                 )
-            setup = TopicMeta(topic_id='setup', label='挨拶・準備', intents=(), waiting=False)
-            last_meta = setup
-            return setup
+            last_meta = INITIAL_SETUP_TOPIC
+            return INITIAL_SETUP_TOPIC
         # Try matching by fragment.end_ns (replay uses 1-based end_ns == turn_num) or turn_num.
         meta = tmap.get(frag.end_ns) or tmap.get(turn_num)
         if meta is not None:
@@ -302,9 +310,8 @@ def build_topic_rows(
                     intents=last_meta.intents,
                     waiting=False,
                 )
-            setup = TopicMeta(topic_id='setup', label='挨拶・準備', intents=(), waiting=False)
-            last_meta = setup
-            return setup
+            last_meta = INITIAL_SETUP_TOPIC
+            return INITIAL_SETUP_TOPIC
         if frag.speaker == Speaker.INTERVIEWER and not is_backchannel(frag.text):
             fallback_topic_num += 1
             current_fallback_id = f'topic-{fallback_topic_num:02d}'

@@ -320,7 +320,10 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert "プロジェクトBで新メンバーの教育" in view.history.toPlainText()
         until(lambda: view.start.isEnabled())
         QTest.mouseClick(view.start, Qt.MouseButton.LeftButton)
-        assert not session.interview.history and view.history.toPlainText() == ""
+        assert not session.interview.history
+        assert "プロジェクトBで新メンバーの教育" not in view.history.toPlainText()
+        assert "挨拶・接続確認" in view.history.toPlainText()
+        assert "音声を待機しています" in view.history.toPlainText()
         assert view.answer.toPlainText() == "" and view.sources.count() == 0
     finally:
         window.close()
