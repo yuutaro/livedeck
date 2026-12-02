@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -13,8 +14,63 @@ from .session import Session
 from .stt_client import LocalSTT
 
 
+def _has_fcitx_qt_plugin(plugin_dirs: tuple[Path, ...] | None = None) -> bool:
+    """Return True if a Qt6 fcitx/fcitx5 platforminputcontexts plugin exists in PySide6 or QT_PLUGIN_PATH."""
+    dirs: list[Path] = []
+    if plugin_dirs is not None:
+        dirs.extend(plugin_dirs)
+    else:
+        try:
+            import PySide6
+            dirs.append(Path(PySide6.__file__).resolve().parent / 'Qt' / 'plugins' / 'platforminputcontexts')
+        except Exception:
+            pass
+        for raw in os.environ.get('QT_PLUGIN_PATH', '').split(os.pathsep):
+            if raw:
+                dirs.append(Path(raw) / 'platforminputcontexts')
+    for d in dirs:
+        if d.is_dir() and any('fcitx' in p.name.lower() for p in d.glob('*.so')):
+            return True
+    return False
+
+
+def _configure_wayland_ime(
+    env: dict[str, str] | None = None,
+    *,
+    platform: str | None = None,
+    has_fcitx_plugin: bool | None = None,
+) -> bool:
+    """Unset QT_IM_MODULE=fcitx on Linux Wayland when PySide6 lacks the fcitx plugin.
+
+    Qt6 on Wayland natively uses the Wayland text-input protocol (which Fcitx5 supports)
+    when QT_IM_MODULE is unset; leaving QT_IM_MODULE=fcitx without the bundled plugin
+    breaks Japanese IME input across all QLineEdit/QPlainTextEdit widgets.
+    """
+    target_env = os.environ if env is None else env
+    plat = sys.platform if platform is None else platform
+    if plat != 'linux':
+        return False
+    qpa = target_env.get('QT_QPA_PLATFORM', '').strip().lower()
+    if qpa and not qpa.startswith('wayland'):
+        return False
+    is_wayland = target_env.get('XDG_SESSION_TYPE', '').strip().lower() == 'wayland' or bool(
+        target_env.get('WAYLAND_DISPLAY', '').strip()
+    )
+    if not is_wayland:
+        return False
+    im = target_env.get('QT_IM_MODULE', '').strip().lower()
+    if im not in ('fcitx', 'fcitx5'):
+        return False
+    plugin_present = _has_fcitx_qt_plugin() if has_fcitx_plugin is None else has_fcitx_plugin
+    if plugin_present:
+        return False
+    target_env.pop('QT_IM_MODULE', None)
+    return True
+
+
 def main():
     logging.basicConfig(level=logging.INFO)
+    _configure_wayland_ime()
     root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path)
