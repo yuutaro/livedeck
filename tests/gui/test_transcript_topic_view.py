@@ -77,6 +77,10 @@ def test_topic_chat_a_answer_badge_and_click_outside_clears_selection():
     cleared = []
     view.selection_cleared.connect(lambda: cleared.append(True))
     user_cursor = view._turn_row_cursors[300]
+    table = user_cursor.currentTable()
+    assert table is not None
+    assert table.format().borderCollapse() is False
+    assert table.format().cellSpacing() == 0
     assert view._activate(user_cursor) is True
     assert cleared == [True]
 
