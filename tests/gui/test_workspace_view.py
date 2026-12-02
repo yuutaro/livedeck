@@ -311,19 +311,33 @@ def test_workspace_clone_discovery_create_dialog_and_switcher(qt_app, tmp_path):
     assert slugify_workspace_dirname('Acme / Corp: 2027') == 'Acme-Corp-2027'
 
     # Create source workspace in a custom directory (simulating a user's personal AI folder)
+    from cheetsheet.workspace import Record, Records
     custom_dir = tmp_path / 'personal-ai'
-    ws_a = Workspace.create(custom_dir / 'acme-corp', WorkspaceConfig(name='アクメ株式会社'))
+    ws_a = Workspace.create(
+        custom_dir / 'acme-corp',
+        WorkspaceConfig(name='アクメ株式会社', target_id='acme-corp', answer_policy='結論から話す'),
+    )
     (ws_a.documents / 'プロフィール.md').write_text('# プロフィール\n水野 遥', encoding='utf-8')
     (ws_a.cues_dir / 'self_intro.md').write_text('# 自己紹介\nよろしくお願いします。', encoding='utf-8')
+    ws_a.save_records(Records(records=[
+        Record(id='rec-prof', path='プロフィール.md', first_line=1, last_line=2, kind='profile',
+               title='プロフィール', summary='基本情報', text='# プロフィール\n水野 遥', mode='fixed'),
+        Record(id='rec-comp', path='', first_line=1, last_line=1, kind='company', target_id='acme-corp',
+               title='アクメ企業情報', summary='前社情報', text='アクメの企業研究メモ', mode='searchable'),
+    ]))
     (ws_a.root / 'sessions').mkdir()
     (ws_a.root / 'sessions' / 'old.json').write_text('{}', encoding='utf-8')
 
-    # Clone skips sessions/ while copying documents/ and cues/
+    # Clone skips sessions/ and TARGET_KINDS (company/job/motivation) while inheriting shared records & answer_policy
     ws_b = Workspace.clone(ws_a, custom_dir / 'beta-corp', WorkspaceConfig(name='ベータ株式会社'))
     assert (ws_b.documents / 'プロフィール.md').is_file()
     assert (ws_b.cues_dir / 'self_intro.md').is_file()
     assert not (ws_b.root / 'sessions').exists()
     assert ws_b.config().name == 'ベータ株式会社'
+    assert ws_b.config().answer_policy == '結論から話す'
+    cloned_recs = ws_b.records()
+    assert [r.id for r in cloned_recs.records] == ['rec-prof']
+    ws_b.validate(cloned_recs)  # Must validate cleanly even with target_id=''
 
     found = discover_workspaces([ws_a.root, ws_b.root], base_dir=tmp_path / 'empty-default')
     assert [(p, n) for p, n in found] == [

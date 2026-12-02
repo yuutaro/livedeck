@@ -90,10 +90,18 @@ class Records(Strict):
     def index(self, target_id, *, fixed_cues=None, glossary=None):
         ids = set()
         for r in self.records:
-            if (r.id in ids or r.last_line < r.first_line or not r.text.strip()
-                    or (r.kind in TARGET_KINDS and (not target_id or r.target_id != target_id))
-                    or (r.kind not in TARGET_KINDS and r.target_id)):
+            if r.id in ids or r.last_line < r.first_line or not r.text.strip():
                 raise ValueError(f'資料レコードを確認してください: {r.id}')
+            if r.kind in TARGET_KINDS and (not target_id or r.target_id != target_id):
+                raise ValueError(
+                    f'資料レコードを確認してください: {r.id}'
+                    f'（企業固有レコードの target_id={r.target_id!r} が workspace.json の target_id={target_id!r} と一致しません）'
+                )
+            if r.kind not in TARGET_KINDS and r.target_id:
+                raise ValueError(
+                    f'資料レコードを確認してください: {r.id}'
+                    f'（共通レコードに target_id={r.target_id!r} が設定されています）'
+                )
             ids.add(r.id)
         effective = tuple(glossary) if glossary is not None else self.effective_glossary()
         return DocumentIndex(
@@ -368,14 +376,32 @@ class Workspace:
 
     @classmethod
     def clone(cls, source: 'Workspace', root, config: WorkspaceConfig) -> 'Workspace':
-        """Create a new workspace by cloning documents, records, cues, tags, and glossary (excluding sessions)."""
+        """Create a new workspace by cloning shared documents, records, cues, tags, and glossary.
+
+        Excludes `sessions/` and company-specific records (`TARGET_KINDS`: company / job / motivation)
+        so the cloned workspace validates cleanly for a new target company without leaking prior company data.
+        """
         from .fixed_cues import seed_default_cues
 
-        ws = cls.create(root, config)
+        effective_config = config
+        if not config.answer_policy:
+            try:
+                src_cfg = source.config()
+                if src_cfg.answer_policy:
+                    effective_config = config.model_copy(update={'answer_policy': src_cfg.answer_policy})
+            except (ValueError, OSError):
+                pass
+
+        ws = cls.create(root, effective_config)
         if source.documents.is_dir() and not source.documents.is_symlink():
             shutil.copytree(source.documents, ws.documents, dirs_exist_ok=True, symlinks=False)
-        if source.records_dir.is_dir() and not source.records_dir.is_symlink():
-            shutil.copytree(source.records_dir, ws.records_dir, dirs_exist_ok=True, symlinks=False)
+        if source.record_path.is_file() and not source.record_path.is_symlink():
+            try:
+                src_records = source.records()
+                shared_records = [r for r in src_records.records if r.kind not in TARGET_KINDS]
+                ws.save_records(Records(records=shared_records, glossary=list(src_records.glossary)))
+            except (ValueError, OSError):
+                shutil.copytree(source.records_dir, ws.records_dir, dirs_exist_ok=True, symlinks=False)
         if source.cues_dir.is_dir() and not source.cues_dir.is_symlink():
             shutil.copytree(source.cues_dir, ws.cues_dir, dirs_exist_ok=True, symlinks=False)
         for fname in (TAGS_FILENAME, GLOSSARY_FILENAME):
@@ -383,7 +409,7 @@ class Workspace:
             if src_file.is_file() and not src_file.is_symlink():
                 shutil.copy2(src_file, ws.root / fname)
         seed_default_cues(ws.root)
-        atomic_json(ws.config_path, config)
+        atomic_json(ws.config_path, effective_config)
         return ws
 
     def config(self):
