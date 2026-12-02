@@ -74,15 +74,25 @@ def main():
     root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path)
+    parser.add_argument('--setup', action='store_true', help='Launch the guided setup wizard on startup.')
     args, qt_args = parser.parse_known_args()
     app = QApplication([sys.argv[0], *qt_args])
     from .i18n import set_language
     from .paths import TomlSettings, config_file
-    set_language(str(TomlSettings(config_file()).value('ui/language', 'auto') or 'auto'))
+    from .setup_wizard import SetupWizard, needs_initial_setup
+
+    storage = TomlSettings(config_file())
+    set_language(str(storage.value('ui/language', 'auto') or 'auto'))
+    workspace_path = args.workspace
+    if args.setup or needs_initial_setup(storage):
+        wizard = SetupWizard(storage)
+        wizard.exec()
+        if workspace_path is None and wizard.created_workspace_path is not None:
+            workspace_path = wizard.created_workspace_path
     stt = LocalSTT(root)
     capture = create_audio_capture(stt.audio, stt.flush)
     session = Session(stt, capture)
-    window = MainWindow(session, workspace_path=args.workspace)
+    window = MainWindow(session, workspace_path=workspace_path)
     app.aboutToQuit.connect(session.close)
     window.show()
     return app.exec()

@@ -413,10 +413,17 @@ class SettingsPage(QWidget):
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
         _add_tip_row(tr('settings.developer_mode_label'), self.developer_mode, tr('settings.developer_mode_tooltip'))
+        self.rerun_wizard_btn = QPushButton(tr('settings.rerun_wizard_btn'))
+        self.rerun_wizard_btn.setToolTip(tr('settings.rerun_wizard_tooltip'))
+        self.rerun_wizard_btn.clicked.connect(self._open_setup_wizard)
+        action_row = QHBoxLayout()
+        action_row.addWidget(self.rerun_wizard_btn)
+        action_row.addStretch(1)
         save = QPushButton(tr('settings.save_btn'))
         save.setProperty("primary", True)
         save.clicked.connect(self.save)
-        layout.addWidget(save, alignment=Qt.AlignmentFlag.AlignRight)
+        action_row.addWidget(save)
+        layout.addLayout(action_row)
         disclosure = label(tr('settings.privacy_disclosure'))
         disclosure.setProperty("muted", True)
         layout.addWidget(disclosure)
@@ -460,6 +467,23 @@ class SettingsPage(QWidget):
 
     def show_notice(self, message, severity="normal"):
         self._toast.show_message(message, severity)
+
+    def _open_setup_wizard(self):
+        from .setup_wizard import SetupWizard
+
+        wizard = SetupWizard(
+            self.storage,
+            self,
+            sources=self.sources,
+            playback_streams=self.playback_streams,
+        )
+        if wizard.exec():
+            self.url.setText(str(self.storage.value('llm/url', '') or ''))
+            self.model.setText(str(self.storage.value('llm/model', '') or ''))
+            self.thinking.setChecked(self.storage.value('llm/disable_thinking', False, type=bool))
+            self.refresh_sources()
+            self.model_manager.refresh()
+            self.show_notice(tr('settings.saved_notice'))
 
     def save(self):
         monitor = self.monitor.currentData()

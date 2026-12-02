@@ -99,6 +99,7 @@ class ModelManagerWidget(QWidget):
         name_lbl.setStyleSheet('border: none; background: transparent; color: #f1f3f6; font-weight: bold; font-size: 13px;')
         title_row.addWidget(name_lbl)
 
+        rec_badge = None
         if spec.recommended:
             rec_badge = QLabel(tr('models.badge_recommended'))
             rec_badge.setStyleSheet(
@@ -133,6 +134,7 @@ class ModelManagerWidget(QWidget):
 
         self._rows[spec.id] = {
             'spec': spec,
+            'rec_badge': rec_badge,
             'status_badge': status_badge,
             'meta_lbl': meta_lbl,
             'dl_btn': dl_btn,
@@ -140,6 +142,17 @@ class ModelManagerWidget(QWidget):
             'del_btn': del_btn,
         }
         return card
+
+    def retranslate(self) -> None:
+        storage_root = models_dir() if self._models_root is None else Path(self._models_root)
+        self.path_label.setText(tr('models.storage_path', path=str(storage_root)))
+        for refs in self._rows.values():
+            if refs['rec_badge'] is not None:
+                refs['rec_badge'].setText(tr('models.badge_recommended'))
+            refs['dl_btn'].setText(tr('models.btn_download'))
+            refs['cancel_btn'].setText(tr('models.btn_cancel'))
+            refs['del_btn'].setText(tr('models.btn_delete'))
+        self.refresh()
 
     @property
     def is_downloading(self) -> bool:

@@ -1,0 +1,682 @@
+"""First-run guided setup wizard: language, LLM API, STT models, audio level check, and workspace."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+import os
+from pathlib import Path
+import re
+import shutil
+from subprocess import SubprocessError
+from time import monotonic_ns
+
+import httpx
+from openai import APIError, AsyncOpenAI, DefaultAsyncHttpxClient
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .audio import AudioLevelMonitor, PlaybackStream, list_playback_streams, list_sources
+from .i18n import STT_LANGUAGE_CHOICES, get_language, set_language, tr
+from .llm import LLMConfig
+from .model_manager_view import ModelManagerWidget
+from .paths import repo_root, workspaces_dir
+from .stt import DEFAULT_ASR_BACKEND, list_asr_backends
+from .workspace import Workspace, WorkspaceConfig
+
+_SLUG_RE = re.compile(r'[^a-zA-Z0-9_-]+')
+
+
+def needs_initial_setup(storage) -> bool:
+    """Return True only for a fresh install where setup has not completed and no LLM config exists."""
+    if storage.value('setup/completed', False, type=bool):
+        return False
+    has_llm = bool(str(storage.value('llm/model', '') or '').strip()) or bool(
+        str(storage.value('llm/url', '') or '').strip()
+    )
+    return not has_llm
+
+
+def _default_connection_test(url: str, model: str, api_key: str) -> tuple[bool, int, str]:
+    """Run a minimal chat completion ping to verify LLM endpoint reachability."""
+    t0 = monotonic_ns()
+    cfg = LLMConfig(base_url=url, model=model, api_key=api_key, timeout_s=12.0)
+
+    async def _ping() -> None:
+        async with AsyncOpenAI(
+            base_url=cfg.base_url,
+            api_key=cfg.api_key or os.getenv('OPENAI_API_KEY', '') or 'EMPTY',
+            max_retries=0,
+            timeout=cfg.timeout_s,
+            http_client=DefaultAsyncHttpxClient(follow_redirects=False),
+        ) as client:
+            await client.chat.completions.create(
+                model=cfg.model,
+                max_tokens=4,
+                messages=[{'role': 'user', 'content': 'ping'}],
+            )
+
+    try:
+        asyncio.run(_ping())
+        return True, int((monotonic_ns() - t0) // 1_000_000), ''
+    except (APIError, httpx.HTTPError, ValueError, OSError) as exc:
+        return False, int((monotonic_ns() - t0) // 1_000_000), str(exc)
+
+
+class _WizardConnectionTestThread(QThread):
+    done = Signal(bool, int, str)
+
+    def __init__(self, tester, url: str, model: str, api_key: str, parent=None):
+        super().__init__(parent)
+        self._tester = tester
+        self._url = url
+        self._model = model
+        self._api_key = api_key
+
+    def run(self) -> None:
+        try:
+            ok, ms, err = self._tester(self._url, self._model, self._api_key)
+        except Exception as exc:
+            self.done.emit(False, 0, str(exc))
+        else:
+            self.done.emit(bool(ok), int(ms), str(err))
+
+
+class SetupWizard(QDialog):
+    """5-step guided onboarding wizard reusable from first run, `--setup`, or Settings."""
+
+    TOTAL_STEPS = 5
+
+    def __init__(
+        self,
+        storage,
+        parent=None,
+        *,
+        sources=list_sources,
+        playback_streams=list_playback_streams,
+        level_monitor: AudioLevelMonitor | None = None,
+        connection_tester: Callable[[str, str, str], tuple[bool, int, str]] = _default_connection_test,
+        models_root: Path | None = None,
+        workspaces_root: Path | None = None,
+        snapshot_download_fn=None,
+    ):
+        super().__init__(parent)
+        self.storage = storage
+        self._sources_fn = sources
+        self._playback_fn = playback_streams
+        self._level_monitor = level_monitor if level_monitor is not None else AudioLevelMonitor(self)
+        self._connection_tester = connection_tester
+        self._models_root = models_root
+        self._workspaces_root = workspaces_root
+        self._snapshot_download_fn = snapshot_download_fn
+        self._conn_thread: _WizardConnectionTestThread | None = None
+        self.created_workspace_path: Path | None = None
+
+        saved_lang = str(self.storage.value('ui/language', '') or '').strip().lower()
+        initial_lang = saved_lang if saved_lang in ('en', 'ja') else 'en'
+        set_language(initial_lang)
+
+        self.setModal(True)
+        self.resize(680, 560)
+        self.setStyleSheet(
+            'QDialog { background: #161b22; color: #f1f3f6; }'
+            'QLabel { color: #e2e8f0; }'
+            'QLineEdit, QComboBox { background: #1d242e; color: #f1f3f6; border: 1px solid #303a49;'
+            ' border-radius: 6px; padding: 6px 8px; }'
+            'QPushButton { background: #26303d; color: #f1f3f6; border: 1px solid #364355;'
+            ' border-radius: 6px; padding: 6px 14px; }'
+            'QPushButton:hover { background: #303d4e; }'
+            'QPushButton[primary="true"] { background: #5a57d6; border-color: #6d6ae6; font-weight: bold; }'
+            'QPushButton[primary="true"]:hover { background: #6b68e6; }'
+            'QProgressBar { background: #1d242e; border: 1px solid #303a49; border-radius: 4px; text-align: center; }'
+            'QProgressBar::chunk { background: #3dd68c; border-radius: 3px; }'
+        )
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(22, 18, 22, 18)
+        outer.setSpacing(12)
+
+        # Header
+        self.step_label = QLabel()
+        self.step_label.setStyleSheet('color: #a9baff; font-size: 13px; font-weight: bold;')
+        outer.addWidget(self.step_label)
+
+        self.step_progress = QProgressBar()
+        self.step_progress.setRange(1, self.TOTAL_STEPS)
+        self.step_progress.setTextVisible(False)
+        self.step_progress.setFixedHeight(6)
+        outer.addWidget(self.step_progress)
+
+        self.stack = QStackedWidget()
+        outer.addWidget(self.stack, 1)
+
+        self._build_step1_language()
+        self._build_step2_llm()
+        self._build_step3_stt()
+        self._build_step4_audio()
+        self._build_step5_workspace()
+
+        # Footer buttons
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self.skip_btn = QPushButton()
+        self.skip_btn.clicked.connect(self._on_skip)
+        footer.addWidget(self.skip_btn)
+        footer.addStretch(1)
+        self.back_btn = QPushButton()
+        self.back_btn.clicked.connect(self._go_back)
+        footer.addWidget(self.back_btn)
+        self.next_btn = QPushButton()
+        self.next_btn.setProperty('primary', True)
+        self.next_btn.clicked.connect(self._go_next)
+        footer.addWidget(self.next_btn)
+        outer.addLayout(footer)
+
+        self._level_monitor.levels.connect(self._on_audio_levels)
+        self._level_monitor.failed.connect(self._on_audio_monitor_failed)
+
+        self._retranslate()
+        self._set_step(0)
+
+    # ------------------------------------------------------------------
+    # Step builders
+    # ------------------------------------------------------------------
+    def _build_step1_language(self) -> None:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 8, 0, 8)
+        lay.setSpacing(12)
+        self.s1_desc = QLabel()
+        self.s1_desc.setWordWrap(True)
+        lay.addWidget(self.s1_desc)
+
+        self.lang_group = QButtonGroup(self)
+        self.lang_ja_radio = QRadioButton()
+        self.lang_en_radio = QRadioButton()
+        self.lang_group.addButton(self.lang_ja_radio)
+        self.lang_group.addButton(self.lang_en_radio)
+        for rb in (self.lang_ja_radio, self.lang_en_radio):
+            rb.setStyleSheet('font-size: 15px; padding: 8px;')
+            lay.addWidget(rb)
+
+        cur_lang = get_language()
+        if cur_lang == 'ja':
+            self.lang_ja_radio.setChecked(True)
+        else:
+            self.lang_en_radio.setChecked(True)
+
+        self.lang_ja_radio.toggled.connect(lambda checked: checked and self._apply_language('ja'))
+        self.lang_en_radio.toggled.connect(lambda checked: checked and self._apply_language('en'))
+        lay.addStretch(1)
+        self.stack.addWidget(page)
+
+    def _build_step2_llm(self) -> None:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 8, 0, 8)
+        lay.setSpacing(10)
+        self.s2_desc = QLabel()
+        self.s2_desc.setWordWrap(True)
+        lay.addWidget(self.s2_desc)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+        self.llm_url = QLineEdit(str(self.storage.value('llm/url', 'http://localhost:11434/v1') or ''))
+        self.llm_key = QLineEdit(str(self.storage.value('llm/api_key', '') or ''))
+        self.llm_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.llm_model = QLineEdit(str(self.storage.value('llm/model', '') or ''))
+        self.llm_thinking = QCheckBox()
+        self.llm_thinking.setChecked(bool(self.storage.value('llm/disable_thinking', True, type=bool)))
+
+        self.s2_url_lbl = QLabel()
+        self.s2_key_lbl = QLabel()
+        self.s2_model_lbl = QLabel()
+        form.addRow(self.s2_url_lbl, self.llm_url)
+        form.addRow(self.s2_key_lbl, self.llm_key)
+        form.addRow(self.s2_model_lbl, self.llm_model)
+        form.addRow('', self.llm_thinking)
+        lay.addLayout(form)
+
+        test_row = QHBoxLayout()
+        self.llm_test_btn = QPushButton()
+        self.llm_test_btn.clicked.connect(self._run_llm_test)
+        test_row.addWidget(self.llm_test_btn)
+        self.llm_test_status = QLabel('')
+        self.llm_test_status.setWordWrap(True)
+        test_row.addWidget(self.llm_test_status, 1)
+        lay.addLayout(test_row)
+        lay.addStretch(1)
+        self.stack.addWidget(page)
+
+    def _build_step3_stt(self) -> None:
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 8, 8, 8)
+        lay.setSpacing(10)
+
+        self.s3_desc = QLabel()
+        self.s3_desc.setWordWrap(True)
+        lay.addWidget(self.s3_desc)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.stt_lang = QComboBox()
+        saved_stt_lang = str(self.storage.value('stt/language', 'auto') or 'auto')
+        for code in STT_LANGUAGE_CHOICES:
+            self.stt_lang.addItem(tr(f'stt_lang.{code}'), code)
+        self.stt_lang.setCurrentIndex(max(0, self.stt_lang.findData(saved_stt_lang)))
+
+        self.stt_backend = QComboBox()
+        saved_backend = str(self.storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND) or DEFAULT_ASR_BACKEND)
+        for spec in list_asr_backends():
+            self.stt_backend.addItem(spec.label, spec.id)
+        self.stt_backend.setCurrentIndex(max(0, self.stt_backend.findData(saved_backend)))
+
+        self.s3_lang_lbl = QLabel()
+        self.s3_backend_lbl = QLabel()
+        form.addRow(self.s3_lang_lbl, self.stt_lang)
+        form.addRow(self.s3_backend_lbl, self.stt_backend)
+        lay.addLayout(form)
+
+        self.model_manager = ModelManagerWidget(
+            page,
+            models_root=self._models_root,
+            snapshot_download_fn=self._snapshot_download_fn,
+        )
+        lay.addWidget(self.model_manager)
+        lay.addStretch(1)
+        scroll.setWidget(page)
+        self.stack.addWidget(scroll)
+
+    def _build_step4_audio(self) -> None:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 8, 0, 8)
+        lay.setSpacing(10)
+
+        self.s4_desc = QLabel()
+        self.s4_desc.setWordWrap(True)
+        lay.addWidget(self.s4_desc)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.audio_monitor = QComboBox()
+        self.audio_mic = QComboBox()
+        self.s4_mon_lbl = QLabel()
+        self.s4_mic_lbl = QLabel()
+        form.addRow(self.s4_mon_lbl, self.audio_monitor)
+        form.addRow(self.s4_mic_lbl, self.audio_mic)
+
+        btn_row = QHBoxLayout()
+        self.audio_refresh_btn = QPushButton()
+        self.audio_refresh_btn.clicked.connect(self.refresh_audio_devices)
+        btn_row.addWidget(self.audio_refresh_btn)
+        self.audio_test_btn = QPushButton()
+        self.audio_test_btn.clicked.connect(self._toggle_audio_test)
+        btn_row.addWidget(self.audio_test_btn)
+        btn_row.addStretch(1)
+        form.addRow('', btn_row)
+        lay.addLayout(form)
+
+        meter_box = QFrame()
+        meter_box.setStyleSheet('QFrame { background: #1a212b; border: 1px solid #2b3544; border-radius: 7px; }')
+        mlay = QFormLayout(meter_box)
+        mlay.setContentsMargins(12, 10, 12, 10)
+        mlay.setSpacing(8)
+        self.s4_meter_mon_lbl = QLabel()
+        self.s4_meter_mon_lbl.setStyleSheet('border: none; background: transparent;')
+        self.s4_meter_mic_lbl = QLabel()
+        self.s4_meter_mic_lbl.setStyleSheet('border: none; background: transparent;')
+        self.meter_monitor = QProgressBar()
+        self.meter_monitor.setRange(0, 100)
+        self.meter_monitor.setTextVisible(False)
+        self.meter_monitor.setFixedHeight(14)
+        self.meter_mic = QProgressBar()
+        self.meter_mic.setRange(0, 100)
+        self.meter_mic.setTextVisible(False)
+        self.meter_mic.setFixedHeight(14)
+        mlay.addRow(self.s4_meter_mon_lbl, self.meter_monitor)
+        mlay.addRow(self.s4_meter_mic_lbl, self.meter_mic)
+        lay.addWidget(meter_box)
+
+        self.s4_hint = QLabel()
+        self.s4_hint.setStyleSheet('color: #8f9baa; font-size: 12px;')
+        self.s4_hint.setWordWrap(True)
+        lay.addWidget(self.s4_hint)
+
+        self.s4_error = QLabel('')
+        self.s4_error.setStyleSheet('color: #ff627d; font-size: 12px;')
+        self.s4_error.setWordWrap(True)
+        lay.addWidget(self.s4_error)
+        lay.addStretch(1)
+        self.stack.addWidget(page)
+        self.refresh_audio_devices()
+
+    def _build_step5_workspace(self) -> None:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 8, 0, 8)
+        lay.setSpacing(10)
+
+        self.s5_desc = QLabel()
+        self.s5_desc.setWordWrap(True)
+        lay.addWidget(self.s5_desc)
+
+        self.ws_mode_group = QButtonGroup(self)
+        self.ws_mode_new = QRadioButton()
+        self.ws_mode_sample = QRadioButton()
+        self.ws_mode_skip = QRadioButton()
+        for rb in (self.ws_mode_new, self.ws_mode_sample, self.ws_mode_skip):
+            self.ws_mode_group.addButton(rb)
+            lay.addWidget(rb)
+        self.ws_mode_new.setChecked(True)
+
+        self.ws_new_form_widget = QWidget()
+        nform = QFormLayout(self.ws_new_form_widget)
+        nform.setContentsMargins(20, 4, 0, 4)
+        nform.setSpacing(8)
+        self.ws_name_input = QLineEdit()
+        self.ws_target_input = QLineEdit()
+        self.s5_name_lbl = QLabel()
+        self.s5_target_lbl = QLabel()
+        nform.addRow(self.s5_name_lbl, self.ws_name_input)
+        nform.addRow(self.s5_target_lbl, self.ws_target_input)
+        lay.addWidget(self.ws_new_form_widget)
+
+        self.ws_mode_new.toggled.connect(self.ws_new_form_widget.setVisible)
+
+        self.s5_error = QLabel('')
+        self.s5_error.setStyleSheet('color: #ff627d; font-size: 12px;')
+        self.s5_error.setWordWrap(True)
+        lay.addWidget(self.s5_error)
+        lay.addStretch(1)
+        self.stack.addWidget(page)
+
+    # ------------------------------------------------------------------
+    # Language & UI refresh
+    # ------------------------------------------------------------------
+    def _apply_language(self, lang: str) -> None:
+        set_language(lang)
+        self._retranslate()
+
+    def _step_titles(self) -> tuple[str, ...]:
+        return (
+            tr('wizard.step1_title'),
+            tr('wizard.step2_title'),
+            tr('wizard.step3_title'),
+            tr('wizard.step4_title'),
+            tr('wizard.step5_title'),
+        )
+
+    def _retranslate(self) -> None:
+        self.setWindowTitle(tr('wizard.window_title'))
+        self.skip_btn.setText(tr('wizard.btn_skip'))
+        self.back_btn.setText(tr('wizard.btn_back'))
+
+        self.s1_desc.setText(tr('wizard.step1_desc'))
+        self.lang_ja_radio.setText(tr('wizard.step1_ja'))
+        self.lang_en_radio.setText(tr('wizard.step1_en'))
+
+        self.s2_desc.setText(tr('wizard.step2_desc'))
+        self.s2_url_lbl.setText(tr('wizard.step2_url_label'))
+        self.s2_key_lbl.setText(tr('wizard.step2_key_label'))
+        self.llm_key.setPlaceholderText(tr('wizard.step2_key_placeholder'))
+        self.s2_model_lbl.setText(tr('wizard.step2_model_label'))
+        self.llm_thinking.setText(tr('wizard.step2_thinking_check'))
+        self.llm_test_btn.setText(tr('wizard.step2_test_btn'))
+
+        self.s3_desc.setText(tr('wizard.step3_desc'))
+        self.s3_lang_lbl.setText(tr('wizard.step3_lang_label'))
+        self.s3_backend_lbl.setText(tr('wizard.step3_backend_label'))
+        cur_stt = self.stt_lang.currentData()
+        for idx, code in enumerate(STT_LANGUAGE_CHOICES):
+            self.stt_lang.setItemText(idx, tr(f'stt_lang.{code}'))
+        if cur_stt is not None:
+            self.stt_lang.setCurrentIndex(max(0, self.stt_lang.findData(cur_stt)))
+        self.model_manager.retranslate()
+
+        self.s4_desc.setText(tr('wizard.step4_desc'))
+        self.s4_mon_lbl.setText(tr('wizard.step4_monitor_label'))
+        self.s4_mic_lbl.setText(tr('wizard.step4_mic_label'))
+        self.audio_refresh_btn.setText(tr('wizard.step4_refresh_btn'))
+        self._update_audio_test_btn_text()
+        self.s4_meter_mon_lbl.setText(tr('wizard.step4_meter_monitor'))
+        self.s4_meter_mic_lbl.setText(tr('wizard.step4_meter_mic'))
+        self.s4_hint.setText(tr('wizard.step4_meter_hint'))
+        for combo in (self.audio_monitor, self.audio_mic):
+            if combo.count() > 0:
+                combo.setItemText(0, tr('common.system_default'))
+
+        self.s5_desc.setText(tr('wizard.step5_desc'))
+        self.ws_mode_new.setText(tr('wizard.step5_mode_new'))
+        self.ws_mode_sample.setText(tr('wizard.step5_mode_sample'))
+        self.ws_mode_skip.setText(tr('wizard.step5_mode_skip'))
+        self.s5_name_lbl.setText(tr('wizard.step5_ws_name_label'))
+        self.s5_target_lbl.setText(tr('wizard.step5_ws_target_label'))
+        cur_ws_name = self.ws_name_input.text().strip()
+        if not cur_ws_name or cur_ws_name in (
+            tr('wizard.step5_ws_name_default', lang='en'),
+            tr('wizard.step5_ws_name_default', lang='ja'),
+        ):
+            self.ws_name_input.setText(tr('wizard.step5_ws_name_default'))
+        if not self.ws_target_input.text().strip():
+            self.ws_target_input.setText(tr('wizard.step5_ws_target_default'))
+
+        self._update_step_chrome()
+
+    def _update_step_chrome(self) -> None:
+        idx = self.stack.currentIndex()
+        titles = self._step_titles()
+        self.step_label.setText(
+            tr('wizard.step_indicator', current=idx + 1, total=self.TOTAL_STEPS, title=titles[idx])
+        )
+        self.step_progress.setValue(idx + 1)
+        self.back_btn.setEnabled(idx > 0)
+        self.next_btn.setText(tr('wizard.btn_finish') if idx == self.TOTAL_STEPS - 1 else tr('wizard.btn_next'))
+
+    def _set_step(self, index: int) -> None:
+        if self.stack.currentIndex() == 3 and index != 3:
+            self._stop_audio_test()
+        self.stack.setCurrentIndex(max(0, min(self.TOTAL_STEPS - 1, index)))
+        self._update_step_chrome()
+
+    def _go_back(self) -> None:
+        self._set_step(self.stack.currentIndex() - 1)
+
+    def _go_next(self) -> None:
+        if self.stack.currentIndex() < self.TOTAL_STEPS - 1:
+            self._set_step(self.stack.currentIndex() + 1)
+            return
+        self._finish()
+
+    # ------------------------------------------------------------------
+    # Step 2: LLM connection test
+    # ------------------------------------------------------------------
+    def _run_llm_test(self) -> None:
+        url = self.llm_url.text().strip()
+        model = self.llm_model.text().strip()
+        if not url or not model:
+            self.llm_test_status.setStyleSheet('color: #fcb700;')
+            self.llm_test_status.setText(tr('wizard.step2_missing_fields'))
+            return
+        if self._conn_thread is not None and self._conn_thread.isRunning():
+            return
+        self.llm_test_btn.setEnabled(False)
+        self.llm_test_status.setStyleSheet('color: #aab3bf;')
+        self.llm_test_status.setText(tr('wizard.step2_testing'))
+        thread = _WizardConnectionTestThread(
+            self._connection_tester, url, model, self.llm_key.text().strip(), parent=self
+        )
+        thread.done.connect(self._on_llm_test_done)
+        self._conn_thread = thread
+        thread.start()
+
+    def _on_llm_test_done(self, ok: bool, ms: int, err: str) -> None:
+        self.llm_test_btn.setEnabled(True)
+        if ok:
+            self.llm_test_status.setStyleSheet('color: #3dd68c; font-weight: bold;')
+            self.llm_test_status.setText(tr('wizard.step2_test_ok', ms=ms))
+        else:
+            self.llm_test_status.setStyleSheet('color: #ff627d;')
+            self.llm_test_status.setText(tr('wizard.step2_test_fail', error=err))
+
+    # ------------------------------------------------------------------
+    # Step 4: Audio devices & level monitor
+    # ------------------------------------------------------------------
+    def refresh_audio_devices(self) -> None:
+        self.s4_error.setText('')
+        try:
+            sources = self._sources_fn()
+        except (ValueError, OSError, RuntimeError, SubprocessError) as exc:
+            self.s4_error.setText(tr('wizard.step4_audio_error', error=str(exc)))
+            sources = []
+        try:
+            streams = self._playback_fn()
+        except (ValueError, OSError, RuntimeError, SubprocessError):
+            streams = []
+
+        for combo, is_mon, key, default in (
+            (self.audio_monitor, True, 'audio/monitor', '@DEFAULT_MONITOR@'),
+            (self.audio_mic, False, 'audio/mic', '@DEFAULT_SOURCE@'),
+        ):
+            selected = combo.currentData() or self.storage.value(key, default)
+            combo.clear()
+            combo.addItem(tr('common.system_default'), default)
+            if is_mon:
+                for st in streams:
+                    combo.addItem(st.label, st)
+            for src in sources:
+                if src.monitor == is_mon:
+                    combo.addItem(src.label, src.name)
+            combo.setCurrentIndex(max(0, combo.findData(selected)))
+
+    def _update_audio_test_btn_text(self) -> None:
+        key = 'wizard.step4_test_stop' if self._level_monitor.running else 'wizard.step4_test_start'
+        self.audio_test_btn.setText(tr(key))
+
+    def _toggle_audio_test(self) -> None:
+        if self._level_monitor.running:
+            self._stop_audio_test()
+            return
+        self.s4_error.setText('')
+        mon = self.audio_monitor.currentData() or '@DEFAULT_MONITOR@'
+        mic = self.audio_mic.currentData() or '@DEFAULT_SOURCE@'
+        try:
+            self._level_monitor.start(mon, mic)
+        except (ValueError, OSError, RuntimeError) as exc:
+            self.s4_error.setText(tr('wizard.step4_audio_error', error=str(exc)))
+        self._update_audio_test_btn_text()
+
+    def _stop_audio_test(self) -> None:
+        self._level_monitor.stop()
+        self.meter_monitor.setValue(0)
+        self.meter_mic.setValue(0)
+        self._update_audio_test_btn_text()
+
+    def _on_audio_levels(self, mon_lvl: float, mic_lvl: float) -> None:
+        self.meter_monitor.setValue(max(0, min(100, int(round(mon_lvl * 100)))))
+        self.meter_mic.setValue(max(0, min(100, int(round(mic_lvl * 100)))))
+
+    def _on_audio_monitor_failed(self, msg: str) -> None:
+        self.s4_error.setText(tr('wizard.step4_audio_error', error=msg))
+        self._update_audio_test_btn_text()
+
+    # ------------------------------------------------------------------
+    # Step 5: Workspace creation & persistence
+    # ------------------------------------------------------------------
+    def _create_or_import_workspace(self) -> Path | None:
+        if self.ws_mode_skip.isChecked():
+            return None
+        ws_root = workspaces_dir() if self._workspaces_root is None else Path(self._workspaces_root)
+        ws_root.mkdir(parents=True, exist_ok=True)
+
+        if self.ws_mode_sample.isChecked():
+            sample_src = repo_root() / 'examples' / 'workspaces' / 'niihama-beverage'
+            if not sample_src.is_dir():
+                raise FileNotFoundError(f'Sample workspace not found: {sample_src}')
+            dest = ws_root / 'niihama-beverage'
+            if not dest.exists():
+                shutil.copytree(sample_src, dest)
+            return dest
+
+        name = self.ws_name_input.text().strip() or tr('wizard.step5_ws_name_default')
+        target_id = _SLUG_RE.sub('-', self.ws_target_input.text().strip()).strip('-') or 'company-a'
+        slug = _SLUG_RE.sub('-', target_id.lower()).strip('-') or 'workspace'
+        dest = ws_root / slug
+        suffix = 2
+        while dest.exists():
+            dest = ws_root / f'{slug}-{suffix}'
+            suffix += 1
+        Workspace.create(dest, WorkspaceConfig(name=name, target_id=target_id))
+        return dest
+
+    def _persist_settings(self, *, mark_completed: bool) -> None:
+        chosen_lang = 'ja' if self.lang_ja_radio.isChecked() else 'en'
+        set_language(chosen_lang)
+        self.storage.setValue('ui/language', chosen_lang)
+        if self.llm_url.text().strip():
+            self.storage.setValue('llm/url', self.llm_url.text().strip())
+        if self.llm_key.text().strip():
+            self.storage.setValue('llm/api_key', self.llm_key.text().strip())
+        if self.llm_model.text().strip():
+            self.storage.setValue('llm/model', self.llm_model.text().strip())
+        self.storage.setValue('llm/disable_thinking', self.llm_thinking.isChecked())
+        if self.stt_lang.currentData():
+            self.storage.setValue('stt/language', self.stt_lang.currentData())
+        if self.stt_backend.currentData():
+            self.storage.setValue('dev/stt_backend', self.stt_backend.currentData())
+
+        mon = self.audio_monitor.currentData()
+        if isinstance(mon, PlaybackStream):
+            self.storage.remove('audio/monitor')
+        elif mon:
+            self.storage.setValue('audio/monitor', mon)
+        if self.audio_mic.currentData():
+            self.storage.setValue('audio/mic', self.audio_mic.currentData())
+        if mark_completed:
+            self.storage.setValue('setup/completed', True)
+        self.storage.sync()
+
+    def _finish(self) -> None:
+        self.s5_error.setText('')
+        self._stop_audio_test()
+        try:
+            ws_path = self._create_or_import_workspace()
+        except Exception as exc:
+            self.s5_error.setText(tr('wizard.step5_ws_error', error=str(exc)))
+            return
+        self.created_workspace_path = ws_path
+        self._persist_settings(mark_completed=True)
+        self.accept()
+
+    def _on_skip(self) -> None:
+        self._stop_audio_test()
+        self.storage.setValue('setup/completed', True)
+        self.storage.sync()
+        self.reject()
+
+    def closeEvent(self, event) -> None:
+        self._stop_audio_test()
+        if self._conn_thread is not None and self._conn_thread.isRunning():
+            self._conn_thread.wait(1000)
+        super().closeEvent(event)
