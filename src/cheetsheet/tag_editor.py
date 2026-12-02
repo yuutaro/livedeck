@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from .fixed_cues import CUES_DIRNAME, FixedCueSpec, fixed_cue_spec_for
+from .i18n import tr
 from .taxonomy import (
     DEFAULT_TAG_REGISTRY,
     HEX_COLOR_RE,
@@ -41,6 +42,7 @@ from .taxonomy import (
     ResponseMode,
     TagRegistry,
     default_tag_registry,
+    localized_tag_label,
 )
 from .workspace import Workspace
 
@@ -225,7 +227,7 @@ def _tag_row_widget(spec: IntentTagSpec) -> QWidget:
     dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     top.addWidget(dot)
 
-    name = QLabel(spec.label)
+    name = QLabel(localized_tag_label(spec))
     name.setTextFormat(Qt.TextFormat.PlainText)
     name.setStyleSheet(
         'background: transparent; font-weight: bold; font-size: 13px; '
@@ -234,15 +236,16 @@ def _tag_row_widget(spec: IntentTagSpec) -> QWidget:
     name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     top.addWidget(name, 1)
 
-    badge = QLabel('有効' if spec.enabled else '無効')
+    badge = QLabel(tr('tag_editor.enabled') if spec.enabled else tr('tag_editor.disabled'))
     badge.setTextFormat(Qt.TextFormat.PlainText)
     badge.setStyleSheet(_status_badge_style(spec.enabled))
     badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     top.addWidget(badge)
     outer.addLayout(top)
 
-    mode_short = RESPONSE_MODE_LABELS.get(spec.response_mode, spec.response_mode).split('（', 1)[0]
-    kind_mark = '' if spec.is_builtin else ' · 独自'
+    mode_full = tr(f'response_mode.{spec.response_mode}')
+    mode_short = mode_full.split('（', 1)[0].split(' (', 1)[0]
+    kind_mark = '' if spec.is_builtin else tr('tag_editor.custom_badge')
     sub = QLabel(f'{spec.id} · {mode_short}{kind_mark}')
     sub.setTextFormat(Qt.TextFormat.PlainText)
     sub.setStyleSheet(
@@ -287,11 +290,11 @@ class TagSettingsWidget(QWidget):
 
         l_btns = QHBoxLayout()
         l_btns.setSpacing(6)
-        self.add_btn = QPushButton('＋ タグ追加')
+        self.add_btn = QPushButton(tr('tag_editor.add_tag'))
         self.add_btn.clicked.connect(self._add_tag)
-        self.delete_btn = QPushButton('削除')
+        self.delete_btn = QPushButton(tr('tag_editor.delete_tag'))
         self.delete_btn.clicked.connect(self._delete_tag)
-        self.reset_btn = QPushButton('デフォルトに戻す')
+        self.reset_btn = QPushButton(tr('tag_editor.reset_defaults'))
         self.reset_btn.clicked.connect(self._reset_defaults)
         l_btns.addWidget(self.add_btn)
         l_btns.addWidget(self.delete_btn)
@@ -313,15 +316,15 @@ class TagSettingsWidget(QWidget):
 
         hdr = QHBoxLayout()
         hdr.setSpacing(8)
-        self.tag_title = QLabel('タグを選択してください')
+        self.tag_title = QLabel(tr('tag_editor.select_prompt'))
         self.tag_title.setObjectName('wsDetailTitle')
         self.tag_title.setTextFormat(Qt.TextFormat.PlainText)
         hdr.addWidget(self.tag_title, 1)
-        self.enabled_badge = QLabel('有効')
+        self.enabled_badge = QLabel(tr('tag_editor.enabled'))
         self.enabled_badge.setTextFormat(Qt.TextFormat.PlainText)
         self.enabled_badge.setStyleSheet(_status_badge_style(True))
         hdr.addWidget(self.enabled_badge)
-        self.enabled_check = QCheckBox('タグを有効化')
+        self.enabled_check = QCheckBox(tr('tag_editor.enable_tag'))
         self.enabled_check.toggled.connect(self._on_enabled_toggled)
         hdr.addWidget(self.enabled_check)
         r_layout.addLayout(hdr)
@@ -336,7 +339,7 @@ class TagSettingsWidget(QWidget):
         lbl_row.setSpacing(10)
         lbl_col = QVBoxLayout()
         lbl_col.setSpacing(4)
-        l1 = QLabel('表示名（ラベル）')
+        l1 = QLabel(tr('tag_editor.display_label'))
         l1.setObjectName('wsSectionLabel')
         lbl_col.addWidget(l1)
         self.label_edit = QLineEdit()
@@ -346,14 +349,14 @@ class TagSettingsWidget(QWidget):
 
         color_col = QVBoxLayout()
         color_col.setSpacing(4)
-        l2 = QLabel('バッジ色')
+        l2 = QLabel(tr('tag_editor.badge_color'))
         l2.setObjectName('wsSectionLabel')
         color_col.addWidget(l2)
         c_input_row = QHBoxLayout()
         c_input_row.setSpacing(6)
         self.color_btn = QPushButton()
         self.color_btn.setFixedSize(28, 26)
-        self.color_btn.setToolTip('クリックしてカラーパレットを開く')
+        self.color_btn.setToolTip(tr('tag_editor.pick_color_tip'))
         self.color_btn.clicked.connect(self._open_color_palette)
         c_input_row.addWidget(self.color_btn)
         self.color_edit = QLineEdit()
@@ -366,7 +369,7 @@ class TagSettingsWidget(QWidget):
         r_layout.addLayout(lbl_row)
 
         # Classification rule description
-        desc_lbl = QLabel('判定ルール説明（中段アナライザの分類基準）')
+        desc_lbl = QLabel(tr('tag_editor.rule_description'))
         desc_lbl.setObjectName('wsSectionLabel')
         r_layout.addWidget(desc_lbl)
         self.desc_edit = QPlainTextEdit()
@@ -376,12 +379,12 @@ class TagSettingsWidget(QWidget):
         r_layout.addWidget(self.desc_edit)
 
         # Response mode selector
-        mode_lbl = QLabel('回答方式')
+        mode_lbl = QLabel(tr('tag_editor.response_mode_label'))
         mode_lbl.setObjectName('wsSectionLabel')
         r_layout.addWidget(mode_lbl)
         self.mode_combo = QComboBox()
-        for mode_id, mode_label in RESPONSE_MODE_LABELS.items():
-            self.mode_combo.addItem(mode_label, mode_id)
+        for mode_id in RESPONSE_MODE_LABELS:
+            self.mode_combo.addItem(tr(f'response_mode.{mode_id}'), mode_id)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         r_layout.addWidget(self.mode_combo)
 
@@ -394,20 +397,20 @@ class TagSettingsWidget(QWidget):
 
         s_top = QHBoxLayout()
         s_top.setSpacing(6)
-        self.script_label = QLabel('固定台本ファイル')
+        self.script_label = QLabel(tr('tag_editor.fixed_script_file'))
         self.script_label.setObjectName('wsMeta')
         self.script_label.setTextFormat(Qt.TextFormat.PlainText)
         s_top.addWidget(self.script_label, 1)
 
-        self.cue_open_btn = QPushButton('外部で開く')
+        self.cue_open_btn = QPushButton(tr('common.open_external'))
         self.cue_open_btn.clicked.connect(self._open_current_cue_external)
-        self.cue_template_btn = QPushButton('ひな形を挿入')
+        self.cue_template_btn = QPushButton(tr('tag_editor.insert_template'))
         self.cue_template_btn.clicked.connect(self._insert_cue_template)
-        self.cue_edit_btn = QPushButton('編集')
+        self.cue_edit_btn = QPushButton(tr('common.edit'))
         self.cue_edit_btn.clicked.connect(lambda: self._set_cue_editing(True))
-        self.cue_cancel_btn = QPushButton('キャンセル')
+        self.cue_cancel_btn = QPushButton(tr('common.cancel'))
         self.cue_cancel_btn.clicked.connect(self._cancel_cue_edit)
-        self.cue_save_btn = QPushButton('台本を保存')
+        self.cue_save_btn = QPushButton(tr('tag_editor.save_script'))
         self.cue_save_btn.setProperty('primary', True)
         self.cue_save_btn.clicked.connect(self._save_current_cue)
         for b in (self.cue_open_btn, self.cue_template_btn, self.cue_edit_btn, self.cue_cancel_btn, self.cue_save_btn):
@@ -426,14 +429,14 @@ class TagSettingsWidget(QWidget):
         )
         self.cue_editor = LineNumberPlainTextEdit()
         self.cue_editor.setObjectName('wsExcerpt')
-        self.cue_editor.setPlaceholderText('そのまま読み上げる固定台本を入力し、「台本を保存」を押してください…')
+        self.cue_editor.setPlaceholderText(tr('tag_editor.script_placeholder'))
         self.cue_stack.addWidget(self.cue_preview)   # 0: Markdown preview
         self.cue_stack.addWidget(self.cue_editor)    # 1: Line-numbered editor
         s_layout.addWidget(self.cue_stack, 1)
         r_layout.addWidget(self.script_box)
 
         # Collapsible toggle for fixed_script LLM/RAG fallback
-        self.fallback_toggle = QPushButton('▸ 台本未作成時のフォールバック設定（任意）')
+        self.fallback_toggle = QPushButton(tr('tag_editor.fallback_toggle_closed'))
         self.fallback_toggle.setCheckable(True)
         self.fallback_toggle.setChecked(False)
         self.fallback_toggle.setFlat(True)
@@ -453,37 +456,37 @@ class TagSettingsWidget(QWidget):
         m_layout.setContentsMargins(10, 8, 10, 8)
         m_layout.setSpacing(8)
 
-        self.fallback_format_label = QLabel('フォールバック時の出力形式：回答骨子カード (strategy_card)')
+        self.fallback_format_label = QLabel(tr('tag_editor.fallback_format_note'))
         self.fallback_format_label.setObjectName('wsMeta')
         self.fallback_format_label.hide()
         m_layout.addWidget(self.fallback_format_label)
 
         rag_top = QHBoxLayout()
         rag_top.setSpacing(12)
-        self.rag_enabled_check = QCheckBox('RAG を有効にする（ワークスペース資料を参照）')
+        self.rag_enabled_check = QCheckBox(tr('tag_editor.enable_rag'))
         self.rag_enabled_check.toggled.connect(self._on_rag_toggled)
         rag_top.addWidget(self.rag_enabled_check)
-        self.isolate_check = QCheckBox('個人設定・会話履歴を分離（専門質問向け）')
+        self.isolate_check = QCheckBox(tr('tag_editor.isolate_context'))
         self.isolate_check.toggled.connect(self._on_form_edited)
         rag_top.addWidget(self.isolate_check)
         rag_top.addStretch(1)
         m_layout.addLayout(rag_top)
 
-        kind_lbl = QLabel('参照対象の資料種別')
+        kind_lbl = QLabel(tr('tag_editor.target_kinds_label'))
         kind_lbl.setObjectName('wsSectionLabel')
         m_layout.addWidget(kind_lbl)
 
         self.kind_checks: dict[str, QCheckBox] = {}
         kind_grid = QGridLayout()
         kind_grid.setSpacing(6)
-        for idx, (kind_id, kind_label) in enumerate(_RAG_KINDS):
-            cb = QCheckBox(f'{kind_label} ({kind_id})')
+        for idx, (kind_id, _kind_label) in enumerate(_RAG_KINDS):
+            cb = QCheckBox(f"{tr(f'kind.{kind_id}')} ({kind_id})")
             cb.toggled.connect(self._on_form_edited)
             kind_grid.addWidget(cb, idx // 3, idx % 3)
             self.kind_checks[kind_id] = cb
         m_layout.addLayout(kind_grid)
 
-        inst_lbl = QLabel('プロンプト設定（回答生成時の指示）')
+        inst_lbl = QLabel(tr('tag_editor.prompt_instruction_label'))
         inst_lbl.setObjectName('wsSectionLabel')
         m_layout.addWidget(inst_lbl)
         self.instruction_edit = QPlainTextEdit()
@@ -500,7 +503,7 @@ class TagSettingsWidget(QWidget):
         self.status_label.setObjectName('wsMeta')
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         footer.addWidget(self.status_label, 1)
-        self.save_btn = QPushButton('変更を保存')
+        self.save_btn = QPushButton(tr('tag_editor.save_changes'))
         self.save_btn.setProperty('primary', True)
         self.save_btn.clicked.connect(self._save_current_tag)
         footer.addWidget(self.save_btn)
@@ -590,8 +593,8 @@ class TagSettingsWidget(QWidget):
         try:
             has_ws = self.workspace is not None
             self._set_editor_enabled(has_ws)
-            self.tag_title.setText(f'{spec.label} ({spec.id})')
-            kind_desc = '組み込みタグ' if spec.is_builtin else 'ユーザー独自タグ'
+            self.tag_title.setText(f'{localized_tag_label(spec)} ({spec.id})')
+            kind_desc = tr('tag_editor.builtin_tag_kind') if spec.is_builtin else tr('tag_editor.custom_tag_kind')
             self.tag_meta.setText(f'ID: {spec.id} · {kind_desc}')
 
             self.enabled_check.setChecked(spec.enabled)
@@ -625,7 +628,7 @@ class TagSettingsWidget(QWidget):
             self._loading_form = False
 
     def _update_enabled_badge(self, enabled: bool):
-        self.enabled_badge.setText('有効' if enabled else '無効')
+        self.enabled_badge.setText(tr('tag_editor.enabled') if enabled else tr('tag_editor.disabled'))
         self.enabled_badge.setStyleSheet(_status_badge_style(enabled))
 
     def _on_enabled_toggled(self, checked: bool):
@@ -664,8 +667,9 @@ class TagSettingsWidget(QWidget):
         self._on_form_edited()
 
     def _on_fallback_toggled(self, expanded: bool):
-        arrow = '▾' if expanded else '▸'
-        self.fallback_toggle.setText(f'{arrow} 台本未作成時のフォールバック設定（任意）')
+        self.fallback_toggle.setText(
+            tr('tag_editor.fallback_toggle_open') if expanded else tr('tag_editor.fallback_toggle_closed')
+        )
         if self.mode_combo.currentData() == 'fixed_script':
             self.llm_box.setVisible(expanded)
 
@@ -852,7 +856,9 @@ class TagSettingsWidget(QWidget):
                 self.cue_editor.setPlainText('')
                 self._set_cue_editing(False)
                 return
-            self.script_label.setText(f'ファイル: {spec.rel_path} · {len(content.strip()):,}字（0ms即反映）')
+            self.script_label.setText(
+                tr('workspace.tag_script_meta', path=spec.rel_path, chars=f'{len(content.strip()):,}')
+            )
             self.cue_preview.setMarkdown(content)
             self.cue_editor.setPlainText(content)
         else:

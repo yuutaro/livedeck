@@ -3,11 +3,15 @@
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QSizePolicy, QVBoxLayout, QWidget
 
-from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
+from .i18n import tr
+from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry, localized_tag_label
 
 
 def intent_style(tag_id: str, tags: TagRegistry = DEFAULT_TAG_REGISTRY) -> tuple[str, str]:
-    """Return (label, hex_color) for a tag ID from the active TagRegistry."""
+    """Return (localized_label, hex_color) for a tag ID from the active TagRegistry."""
+    spec = tags.get(tag_id)
+    if spec is not None:
+        return localized_tag_label(spec), spec.color
     return tags.style_for(tag_id)
 
 
@@ -178,17 +182,17 @@ class IntentBadges(QWidget):
         self.dynamic = []
         if self.show_legend:
             self.result, layout = _card()
-            layout.addWidget(QLabel('判定'))
+            layout.addWidget(QLabel(tr('badges.predicted')))
             row = QHBoxLayout()
             row.setSpacing(5)
             row.addStretch()
-            self._side(row, predicted, '未判定', '判定')
+            self._side(row, predicted, tr('badges.unclassified'), tr('badges.predicted'))
             if self.comparison:
                 row.addWidget(QLabel('/'), alignment=Qt.AlignmentFlag.AlignTop)
-                self._side(row, expected or (), 'なし', '正解')
+                self._side(row, expected or (), tr('badges.none'), tr('badges.gold'))
             if self.comparison and predicted and expected:
                 same = set(predicted) == set(expected)
-                marker = QLabel('✓ 一致' if same else '! 不一致')
+                marker = QLabel(tr('badges.match') if same else tr('badges.mismatch'))
                 marker.setStyleSheet(f'color: {"#71ddc1" if same else "#fcb700"}; font-size: 11px;')
                 row.addWidget(marker, alignment=Qt.AlignmentFlag.AlignTop)
                 self.dynamic.append(marker)
@@ -210,13 +214,13 @@ class IntentBadges(QWidget):
                     f'QLabel {{color:{color}; background:#252d39; border:1px solid {color};'
                     ' border-radius:8px; padding:2px 7px; font-size:11px; font-weight:600;}'
                 )
-                chip.setToolTip(f'判定：{name}')
+                chip.setToolTip(f"{tr('badges.predicted_colon')}{name}")
                 row.addWidget(chip)
                 self.dynamic.append(chip)
             self.result = bar
             self.stack.addWidget(bar, 1)
         elif predicted:
-            self.result = self._summary_card('質問種別', predicted)
+            self.result = self._summary_card(tr('badges.intent_label'), predicted)
             self.stack.addWidget(self.result)
         else:
             self.result = None

@@ -15,6 +15,7 @@ from .core import AnswerModel, AnswerPlanner, Cutoff, Interview, InterviewSettin
 from .cue_card_eval import evaluate_cue_card
 from .dialogue import DialogueAnalyzer, DialogueState, RefinementResult, TurnAction, TurnAnalysis
 from .generation import Timing, analyze_and_generate, generate_answer
+from .i18n import tr
 from .llm import LLMConfig, extract_spoken_points_llm
 from .refiners import TranscriptRefiner
 from .scheduler import TurnPipelineScheduler
@@ -260,7 +261,7 @@ class Session(QObject):
         self._turn_seq = 0
         self.interims: dict[Speaker, str] = {}
         self.interim_starts: dict[Speaker, int] = {}
-        self.status = "文字起こしを準備しています…"
+        self.status = tr('session.preparing_stt')
         self.status_severity = "normal"
         self._capture_ready = False
         self._auto_answer = False
@@ -374,7 +375,7 @@ class Session(QObject):
         changed = setter(prompt)
         if changed and not self._closing and not self.capture.running and self.stt.is_ready:
             self.stt.stop()
-            self._status("固有名詞辞書を反映して文字起こしを再起動しています…")
+            self._status(tr('session.restarting_glossary'))
             self.boot()
 
     def set_stt_options(
@@ -396,7 +397,7 @@ class Session(QObject):
         )
         if changed and not self._closing and not self.capture.running and self.stt.is_ready:
             self.stt.stop()
-            self._status("STT 設定を反映して文字起こしを再起動しています…")
+            self._status(tr('session.restarting_stt_options'))
             self.boot()
 
     def boot(self):
@@ -420,7 +421,7 @@ class Session(QObject):
         self._refiner = refiner
         self._auto_answer = auto_answer
         self._avoid_repetition = avoid_repetition
-        self._status("音声入力を開始しています…")
+        self._status(tr('session.starting_audio'))
         try:
             self.capture.start(monitor, microphone)
         except (ValueError, RuntimeError) as exc:
@@ -462,7 +463,7 @@ class Session(QObject):
             self.capture.start_replay(paths, speed=self._replay_speed, monitor_audio=monitor_audio)
         except (FileNotFoundError, EOFError, OSError, ValueError, RuntimeError) as exc:
             self._replay_mode = False
-            self._status(f"音声リプレイを開始できません: {exc}", "error")
+            self._status(tr('session.replay_start_error', error=exc), "error")
         self.capabilities_changed.emit()
 
     def _reset_transcript(self):
@@ -509,28 +510,27 @@ class Session(QObject):
             self.question_changed.emit("")
             self.proposal_changed.emit(None)
             self.timing_changed.emit(None)
-            self._status("区切りまでの文字起こしを確定しています…")
+            self._status(tr('session.flushing_stt'))
         else:
-            self._status("発話内容を解析しています…")
+            self._status(tr('session.analyzing_utterance'))
 
     @Slot()
     def _stt_ready(self):
         self._emit_pipeline(stt='idle')
         if self._replay_finished:
-            snap_note = f"（保存: {self._e2e_snapshot_path.name}）" if self._e2e_snapshot_path else ""
-            self._status(f"音声リプレイ（E2E）完了{snap_note}")
+            snap_note = f" ({self._e2e_snapshot_path.name})" if self._e2e_snapshot_path else ""
+            self._status(tr('session.replay_done', snap_note=snap_note))
         else:
-            self._status("文字起こしの準備完了。")
+            self._status(tr('session.stt_ready'))
 
     @Slot()
     def _audio_ready(self):
         self._capture_ready = True
         self._emit_pipeline(stt='listening')
         if self._replay_mode:
-            self._status(f"音声リプレイ（E2E）実行中 ({self._replay_speed:g}x)…")
+            self._status(tr('session.replay_running', speed=self._replay_speed))
             return
-        self._status("聞き取り中。相手の発話が止まると自動生成します。" if self._auto_answer
-                     else "聞き取り中。質問が終わったら生成ボタンを押してください。")
+        self._status(tr('session.listening_auto') if self._auto_answer else tr('session.listening_manual'))
 
     @Slot(int, int)
     def _on_replay_progress(self, cur_ms: int, total_ms: int):
@@ -548,7 +548,7 @@ class Session(QObject):
         self.stt.stop()  # a fresh capture clock cannot reuse an old STT stream
         if self._generation is not None:
             self._generation.cancel()
-        self._status(f"{message} 再開するにはアプリを起動し直してください。", "error")
+        self._status(tr('session.stt_failed_restart', message=message), "error")
 
     @Slot(object)
     def _transcript(self, event):
@@ -635,7 +635,7 @@ class Session(QObject):
                 self._emit_pipeline(scheduler='idle')
                 return
             if not effective_pending_ids and cutoff is None:
-                self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
+                self._status(tr('session.no_new_question'), "warning")
                 return
             rev = self.scheduler.next_interviewer_revision()
             has_unrefined_pending = any(
@@ -683,11 +683,11 @@ class Session(QObject):
                     refiner_i='bypass' if (self._refiner is not None and not self._refiner.spec.requires_llm) else 'idle',
                     analyzer='running', responder='idle', scheduler='running', rev=rev,
                 )
-            self._status("発話内容を解析しています…")
+            self._status(tr('session.analyzing_utterance'))
             generation.start()
             return
         if cutoff is None:
-            self._status("新しい質問が聞き取れませんでした。音声入力を確認してください。", "warning")
+            self._status(tr('session.no_new_question'), "warning")
             return
         self.question_changed.emit(cutoff.question)
         generation = AnswerGeneration(self.interview, cutoff, self._settings, self._search, self._model, pending.started_ns, self)
@@ -696,7 +696,7 @@ class Session(QObject):
         generation.outcome.connect(self._outcome_unrev)
         generation.finished.connect(self._finished)
         self._emit_pipeline(responder='streaming', scheduler='running')
-        self._status("回答案を生成しています…")
+        self._status(tr('session.generating_answer'))
         generation.start()
 
     @Slot(object)
@@ -745,7 +745,7 @@ class Session(QObject):
             return
         self.question_changed.emit(question)
         self._emit_pipeline(responder='streaming')
-        self._status("回答案を生成しています…")
+        self._status(tr('session.generating_answer'))
 
     @Slot(object)
     def _proposal_unrev(self, proposal):
@@ -781,7 +781,7 @@ class Session(QObject):
             if self._replay_mode and self._e2e_snapshot_path is not None:
                 self._record_e2e_turn(gen, timing, error, waited=waited)
             if waited:
-                self._status("聞き取り中（質問の確定を待機中…）")
+                self._status(tr('session.listening_waiting'))
                 return
             if not error and gen is not None and gen.cutoff is not None:
                 self._previous_cut_ns = gen.cutoff.time_ns
@@ -791,11 +791,11 @@ class Session(QObject):
             elif (isinstance(gen, DialogueAnswerGeneration)
                   and gen.analysis is not None
                   and gen.analysis.is_no_action):
-                self._status("応答不要（聞き取り中）")
+                self._status(tr('session.no_action_listening'))
             elif gen is not None and gen.has_answer:
-                self._status("回答案を表示しました。引き続き聞き取り中です。")
+                self._status(tr('session.answer_shown_listening'))
             else:
-                self._status("聞き取り中")
+                self._status(tr('session.listening'))
 
     @Slot()
     def _finished(self):
@@ -998,12 +998,12 @@ class Session(QObject):
             self._write_e2e_snapshot(completed=self._replay_finished)
         self.transcript_changed.emit()
         if self._replay_finished:
-            snap_note = f"（保存: {self._e2e_snapshot_path.name}）" if self._e2e_snapshot_path else ""
-            self._status(f"音声リプレイ（E2E）完了{snap_note}")
+            snap_note = f" ({self._e2e_snapshot_path.name})" if self._e2e_snapshot_path else ""
+            self._status(tr('session.replay_done', snap_note=snap_note))
         elif self._replay_mode:
-            self._status("音声リプレイ（E2E）を停止しました。")
+            self._status(tr('session.replay_stopped'))
         else:
-            self._status("面接を終了しました。")
+            self._status(tr('session.interview_ended'))
         self.boot()  # the new worker uses a fresh capture time base, but opens no devices
 
     def close(self):

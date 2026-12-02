@@ -9,6 +9,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QTextEdit, QWidget
 
 from .core import Speaker
+from .i18n import tr
 from .intent_badges import intent_style
 from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 from .transcript_layout import display_runs, sentence_offsets
@@ -23,6 +24,10 @@ from .transcript_topics import (
 
 
 LAYOUTS = tuple((spec.id, spec.label) for spec in list_transcript_layouts())
+def _speaker_label(speaker: Speaker) -> str:
+    return tr('transcript.speaker_interviewer') if speaker == Speaker.INTERVIEWER else tr('transcript.speaker_user')
+
+
 _LABELS = {Speaker.INTERVIEWER: "面接官", Speaker.USER: "自分"}
 _SPEAKER_COLORS = {Speaker.INTERVIEWER: "#b4a8ff", Speaker.USER: "#71ddc1"}
 _RAIL_NEUTRAL = "#525f71"
@@ -63,9 +68,12 @@ class TimelineLegend(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
-        for speaker, role in _LABELS.items():
+        for speaker, key in (
+            (Speaker.INTERVIEWER, 'transcript.speaker_interviewer'),
+            (Speaker.USER, 'transcript.speaker_user'),
+        ):
             marker = '●' if speaker == Speaker.INTERVIEWER else '○'
-            entry = QLabel(f'{marker} {role}')
+            entry = QLabel(f'{marker} {tr(key)}')
             entry.setStyleSheet(f'color: {_SPEAKER_COLORS[speaker]}; font-size: 12px;')
             layout.addWidget(entry)
 
@@ -245,19 +253,19 @@ class TranscriptView(QTextEdit):
         if selected:
             fmt = _ink('#ffffff', small=True, bold=True)
             fmt.setBackground(QColor('#5b54d6'))
-            tip = 'この発話の回答案を表示中（他の場所をクリックで最新に戻る）'
+            tip = tr('transcript.badge_showing_tip')
             if intent_names:
                 tip += f' · {", ".join(intent_names)}'
             fmt.setToolTip(tip)
-            cursor.insertText(' 表示中 ', fmt)
+            cursor.insertText(f" {tr('transcript.badge_showing')} ", fmt)
         else:
             fmt = _ink('#a8baff', small=True, bold=True)
             fmt.setBackground(QColor('#283347'))
-            tip = 'クリックしてこの発話の回答案を表示'
+            tip = tr('transcript.badge_has_answer_tip')
             if intent_names:
-                tip += f'（{", ".join(intent_names)}）'
+                tip += f' ({", ".join(intent_names)})'
             fmt.setToolTip(tip)
-            cursor.insertText(' 回答 ↗ ', fmt)
+            cursor.insertText(f" {tr('transcript.badge_has_answer')} ", fmt)
         if self._inline_generate:
             cursor.insertText(' ', _ink('#8f9baa', small=True))
             gfmt = _ink('#ffffff' if self._generate_enabled else '#aab3bf', small=True, bold=True)
@@ -265,8 +273,8 @@ class TranscriptView(QTextEdit):
             if self._generate_enabled:
                 gfmt.setAnchor(True)
                 gfmt.setAnchorHref(f'generate:{key}')
-                gfmt.setToolTip('この発言で生成')
-            cursor.insertText(' 生成 ', gfmt)
+                gfmt.setToolTip(tr('transcript.btn_generate_tip'))
+            cursor.insertText(f" {tr('transcript.btn_generate')} ", gfmt)
 
     def _activate(self, cursor):
         row = cursor.block().userState()
@@ -580,8 +588,8 @@ class TranscriptView(QTextEdit):
         hfmt.setBottomBorderBrush(border_col)
         hcell.setFormat(hfmt)
         hc = hcell.firstCursorPosition()
-        hc.insertText('話題  ', _ink(topic_color, small=True, bold=True))
-        hc.insertText(INITIAL_SETUP_TOPIC.label, _ink('#f1f3f6', bold=True))
+        hc.insertText(f"{tr('transcript.topic_prefix')}  ", _ink(topic_color, small=True, bold=True))
+        hc.insertText(tr('transcript.initial_setup_topic'), _ink('#f1f3f6', bold=True))
         if INITIAL_SETUP_TOPIC.intents:
             hc.insertText('   ', _ink('#8f9baa', small=True))
             for intent in INITIAL_SETUP_TOPIC.intents:
@@ -604,7 +612,7 @@ class TranscriptView(QTextEdit):
         pc = pcell.firstCursorPosition()
         hint_fmt = _ink('#7d8a9c', small=True)
         hint_fmt.setFontItalic(True)
-        pc.insertText('音声を待機しています…（最初の発話から文字起こしがストリーム表示されます）', hint_fmt)
+        pc.insertText(tr('transcript.waiting_placeholder'), hint_fmt)
 
     def _render_topic_chat_a(self, cursor):
         """Plan A: Left/right chat bubbles (utterances) + tag-colored left topic rail + same-height backchannel chips."""
@@ -673,7 +681,7 @@ class TranscriptView(QTextEdit):
                 hfmt.setBottomBorderBrush(border_col)
                 hcell.setFormat(hfmt)
                 hc = hcell.firstCursorPosition()
-                hc.insertText('話題  ', _ink(topic.color, small=True, bold=True))
+                hc.insertText(f"{tr('transcript.topic_prefix')}  ", _ink(topic.color, small=True, bold=True))
                 hc.insertText(topic.label, _ink('#f1f3f6', bold=True))
                 if topic.intents:
                     hc.insertText('   ', _ink('#8f9baa', small=True))
@@ -746,7 +754,7 @@ class TranscriptView(QTextEdit):
             self._turn_row_cursors[turn_key] = QTextCursor(mc)
             time_txt = f'#{item.turn_index:02d}' if self._turn_numbers else elapsed(frag.start_ns)
             accent = _SPEAKER_COLORS[frag.speaker]
-            mc.insertText(f'{_LABELS[frag.speaker]} ', _ink(accent, small=True, bold=True))
+            mc.insertText(f'{_speaker_label(frag.speaker)} ', _ink(accent, small=True, bold=True))
             mc.insertText(f'{time_txt} ', _ink('#8f9baa', small=True))
             if stage == 'stt_interim':
                 mc.insertText('[認識中] ', _ink('#8f9baa', small=True))
@@ -789,7 +797,7 @@ class TranscriptView(QTextEdit):
                     chip_bg = QColor('#202733')
                     lead_fmt = _ink(bc_accent, small=True, bold=True)
                     lead_fmt.setBackground(chip_bg)
-                    sc.insertText(f' ↳ {_LABELS[bc_frag.speaker]} ', lead_fmt)
+                    sc.insertText(f' ↳ {_speaker_label(bc_frag.speaker)} ', lead_fmt)
                     if self._turn_numbers:
                         num_fmt = _ink('#8f9baa', small=True)
                         num_fmt.setBackground(chip_bg)
@@ -852,7 +860,7 @@ class TranscriptView(QTextEdit):
         for row, (continuation, run) in enumerate(runs):
             first = run[0]
             accent = _SPEAKER_COLORS[first.speaker]
-            role = _LABELS[first.speaker]
+            role = _speaker_label(first.speaker)
             time = f'#{turn_number:02d}' if self._turn_numbers else elapsed(first.start_ns)
             turn_number += len(run)
             if timeline:

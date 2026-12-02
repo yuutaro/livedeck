@@ -157,7 +157,7 @@ class _LLMConnectionTestThread(QThread):
         import httpx
 
         if not self._base_url:
-            self.finished_result.emit(False, 'LLM 接続先 URL を入力してください。')
+            self.finished_result.emit(False, tr('settings.test_llm_missing_url'))
             return
         headers = {'Authorization': f'Bearer {self._api_key}'} if self._api_key else {}
         try:
@@ -173,14 +173,17 @@ class _LLMConnectionTestThread(QThread):
                 preview = ', '.join(ids[:3])
                 self.finished_result.emit(
                     True,
-                    f'接続OK（ただし指定モデル "{self._model_id}" は一覧に未掲載。利用可能: {preview}）',
+                    tr('settings.test_llm_ok_unlisted', model=self._model_id, sample=preview),
                 )
             elif ids:
-                self.finished_result.emit(True, f'接続OK（モデル応答確認済み: {self._model_id or ids[0]}）')
+                self.finished_result.emit(
+                    True,
+                    tr('settings.test_llm_ok_model', model=self._model_id or ids[0]),
+                )
             else:
-                self.finished_result.emit(True, '接続OK（エンドポイント応答確認済み）')
+                self.finished_result.emit(True, tr('settings.test_llm_ok_endpoint'))
         except Exception as exc:
-            self.finished_result.emit(False, f'接続エラー: {exc}')
+            self.finished_result.emit(False, tr('settings.test_llm_error', error=exc))
 
 
 class _ToastOverlay(QFrame):
@@ -296,84 +299,50 @@ class SettingsPage(QWidget):
             form.addRow(lbl, field)
 
         # --- Section 1: 音声入力 ---
-        form.addRow(_settings_section_header('音声入力', top_margin=0))
+        form.addRow(_settings_section_header(tr('settings.section_audio'), top_margin=0))
         self.monitor, self.mic = QComboBox(), QComboBox()
-        _add_tip_row(
-            "相手の音声",
-            self.monitor,
-            "面接官の声が流れているスピーカーのモニター入力、または会議アプリ／ブラウザの再生ストリームを選択します。",
-        )
-        _add_tip_row(
-            "本人のマイク",
-            self.mic,
-            "応募者（自分）の発話を録音するマイク入力デバイスを選択します。",
-        )
-        refresh = QPushButton("音声一覧を更新")
-        refresh.setToolTip("接続中の音声デバイスと再生中アプリのリストを再取得します。")
+        _add_tip_row(tr('settings.monitor_label'), self.monitor, tr('settings.monitor_tooltip'))
+        _add_tip_row(tr('settings.mic_label'), self.mic, tr('settings.mic_tooltip'))
+        refresh = QPushButton(tr('settings.refresh_audio'))
+        refresh.setToolTip(tr('settings.refresh_audio_tooltip'))
         refresh.clicked.connect(self.refresh_sources)
         form.addRow("", refresh)
 
         # --- Section 2: LLM 接続 ---
-        form.addRow(_settings_section_header('LLM 接続'))
+        form.addRow(_settings_section_header(tr('settings.section_llm')))
         self.url = QLineEdit(storage.value("llm/url", "http://127.0.0.1:8000/v1"))
         self.model = QLineEdit(storage.value("llm/model", "nvidia/Qwen3.6-35B-A3B-NVFP4"))
-        self.thinking = QCheckBox("対応する Qwen API の推論モードを無効にする")
+        self.thinking = QCheckBox(tr('settings.disable_thinking'))
         self.thinking.setChecked(storage.value("llm/disable_thinking", True, type=bool))
-        self.thinking.setToolTip(
-            "Qwen3 系の思考トークン（thinking）出力を無効化し、面接中の応答速度を優先します。"
-        )
+        self.thinking.setToolTip(tr('settings.disable_thinking_tooltip'))
         self.key = QLineEdit(os.environ.get("OPENAI_API_KEY", ""))
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key.setPlaceholderText("認証不要なら空欄・ディスクには保存しません")
-        _add_tip_row(
-            "LLM 接続先",
-            self.url,
-            "OpenAI 互換 API のベース URL を指定します（例: http://127.0.0.1:8000/v1）。",
-        )
-        _add_tip_row(
-            "モデル ID",
-            self.model,
-            "文章整形・話題解析・回答案生成に使用する LLM のモデル ID を指定します。",
-        )
-        _add_tip_row(
-            "API キー",
-            self.key,
-            "接続先 API の認証キーです。ディスクには保存せず起動中のメモリ内でのみ保持します（環境変数 OPENAI_API_KEY から自動読込）。",
-        )
+        self.key.setPlaceholderText(tr('settings.llm_key_placeholder'))
+        _add_tip_row(tr('settings.llm_url_label'), self.url, tr('settings.llm_url_tooltip'))
+        _add_tip_row(tr('settings.llm_model_label'), self.model, tr('settings.llm_model_tooltip'))
+        _add_tip_row(tr('settings.llm_key_label'), self.key, tr('settings.llm_key_tooltip'))
         llm_opts = QHBoxLayout()
         llm_opts.setSpacing(10)
         llm_opts.addWidget(self.thinking, 1)
-        self.test_llm_btn = QPushButton('接続テスト')
-        self.test_llm_btn.setToolTip('指定した LLM 接続先・API キーで /models への疎通とモデル応答を確認します。')
+        self.test_llm_btn = QPushButton(tr('settings.test_llm'))
+        self.test_llm_btn.setToolTip(tr('settings.test_llm_tooltip'))
         self.test_llm_btn.clicked.connect(self.test_llm_connection)
         llm_opts.addWidget(self.test_llm_btn)
         form.addRow("", llm_opts)
 
         # --- Section 3: 認識・解析パイプライン ---
-        form.addRow(_settings_section_header('認識・解析パイプライン'))
+        form.addRow(_settings_section_header(tr('settings.section_pipeline')))
         self.stt_backend = QComboBox()
-        self.stt_backend.setAccessibleName('STT モデル')
+        self.stt_backend.setAccessibleName(tr('settings.stt_backend_label'))
         self.stt_backend.currentIndexChanged.connect(self._on_stt_backend_changed)
-        _add_tip_row(
-            'STT モデル',
-            self.stt_backend,
-            '音声を文字起こしするローカル音声認識モデルを選択します。変更すると STT ワーカーが自動で再起動します。',
-        )
+        _add_tip_row(tr('settings.stt_backend_label'), self.stt_backend, tr('settings.stt_backend_tooltip'))
         self.stt_segmenter = QComboBox()
-        self.stt_segmenter.setAccessibleName('STT セグメンタ')
+        self.stt_segmenter.setAccessibleName(tr('settings.stt_segmenter_label'))
         self.stt_segmenter.currentIndexChanged.connect(self._on_stt_segmenter_changed)
-        _add_tip_row(
-            'STT セグメンタ',
-            self.stt_segmenter,
-            '音声ストリームをどの区切り方で発話チャンクに確定するかの方式を選択します。通常は auto（モデル既定）がおすすめです。',
-        )
-        silence_tip = (
-            '面接官の発話が止まってから文字起こしを確定し、文章整形・話題解析・回答案の自動生成を\n'
-            f'開始するまでの無音待ち時間です（既定: {DEFAULT_INTERVIEWER_SILENCE_MS} ms）。\n'
-            '短いほど応答が速くなりますが、息継ぎで途中切れしやすくなります。'
-        )
+        _add_tip_row(tr('settings.stt_segmenter_label'), self.stt_segmenter, tr('settings.stt_segmenter_tooltip'))
+        silence_tip = tr('settings.silence_tooltip', default_ms=DEFAULT_INTERVIEWER_SILENCE_MS)
         self.interviewer_silence_ms = QSpinBox()
-        self.interviewer_silence_ms.setAccessibleName('面接官の無音区切り')
+        self.interviewer_silence_ms.setAccessibleName(tr('settings.silence_label'))
         self.interviewer_silence_ms.setRange(200, 3000)
         self.interviewer_silence_ms.setSingleStep(50)
         self.interviewer_silence_ms.setSuffix(' ms')
@@ -383,11 +352,11 @@ class SettingsPage(QWidget):
         self.interviewer_silence_ms.setToolTip(silence_tip)
         self.interviewer_silence_ms.editingFinished.connect(self._on_stt_silence_changed)
         self.interviewer_silence_ms.valueChanged.connect(self._sync_silence_default_hint)
-        self.silence_default_hint = QLabel(f'既定: {DEFAULT_INTERVIEWER_SILENCE_MS} ms')
+        self.silence_default_hint = QLabel(tr('settings.silence_default_hint', default_ms=DEFAULT_INTERVIEWER_SILENCE_MS))
         self.silence_default_hint.setStyleSheet('color: #8f9baa; font-size: 12px;')
         self.silence_default_hint.setToolTip(silence_tip)
-        self.silence_reset_btn = QPushButton('既定に戻す')
-        self.silence_reset_btn.setToolTip(f'面接官の無音区切りを既定値（{DEFAULT_INTERVIEWER_SILENCE_MS} ms）に戻します。')
+        self.silence_reset_btn = QPushButton(tr('common.reset_default'))
+        self.silence_reset_btn.setToolTip(tr('settings.silence_reset_tooltip', default_ms=DEFAULT_INTERVIEWER_SILENCE_MS))
         self.silence_reset_btn.clicked.connect(self._reset_stt_silence)
         silence_row = QHBoxLayout()
         silence_row.setSpacing(8)
@@ -396,7 +365,7 @@ class SettingsPage(QWidget):
         silence_row.addWidget(self.silence_reset_btn)
         silence_row.addStretch(1)
         self._sync_silence_default_hint()
-        _add_tip_row('無音区切り（面接官）', silence_row, silence_tip)
+        _add_tip_row(tr('settings.silence_label'), silence_row, silence_tip)
         self.refresh_stt_backends(selected=storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND))
         self.refresh_stt_segmenters(selected=storage.value('dev/stt_segmenter', 'auto'))
         self.stt_language = QComboBox()
@@ -406,32 +375,20 @@ class SettingsPage(QWidget):
         saved_stt_lang = str(storage.value('stt/language', 'auto') or 'auto')
         self.stt_language.setCurrentIndex(max(0, self.stt_language.findData(saved_stt_lang)))
         self.stt_language.currentIndexChanged.connect(self._on_stt_language_changed)
-        _add_tip_row(
-            tr('settings.stt_language_label'),
-            self.stt_language,
-            tr('settings.stt_language_tooltip'),
-        )
+        _add_tip_row(tr('settings.stt_language_label'), self.stt_language, tr('settings.stt_language_tooltip'))
         self.refiner = QComboBox()
-        self.refiner.setAccessibleName('文章整形器')
+        self.refiner.setAccessibleName(tr('settings.refiner_label'))
         self.refiner.currentIndexChanged.connect(self._on_refiner_changed)
-        _add_tip_row(
-            '文章整形器',
-            self.refiner,
-            'STT の生チャンクを結合・分割し、固有名詞辞書を使って誤字修正を行う前段モジュールを選択します。',
-        )
+        _add_tip_row(tr('settings.refiner_label'), self.refiner, tr('settings.refiner_tooltip'))
         self.refresh_refiners(selected=storage.value('dev/refiner', DEFAULT_REFINER))
         self.analyzer = QComboBox()
-        self.analyzer.setAccessibleName('中段アナライザ')
+        self.analyzer.setAccessibleName(tr('settings.analyzer_label'))
         self.analyzer.currentIndexChanged.connect(self._on_analyzer_changed)
-        _add_tip_row(
-            '中段アナライザ',
-            self.analyzer,
-            '会話の流れから話題の切り替わり（SHIFT / CONTINUE / WAIT）・話題タイトル・質問タグを判定するモジュールを選択します。',
-        )
+        _add_tip_row(tr('settings.analyzer_label'), self.analyzer, tr('settings.analyzer_tooltip'))
         self.refresh_analyzers(selected=storage.value('dev/analyzer', DEFAULT_ANALYZER))
 
         # --- Section 4: 動作オプション ---
-        form.addRow(_settings_section_header('動作オプション'))
+        form.addRow(_settings_section_header(tr('settings.section_options')))
         self.ui_language = QComboBox()
         self.ui_language.setAccessibleName(tr('settings.ui_language_label'))
         for code in UI_LANGUAGE_CHOICES:
@@ -439,38 +396,22 @@ class SettingsPage(QWidget):
         saved_ui_lang = str(storage.value('ui/language', 'auto') or 'auto')
         self.ui_language.setCurrentIndex(max(0, self.ui_language.findData(saved_ui_lang)))
         self.ui_language.currentIndexChanged.connect(self._on_ui_language_changed)
-        _add_tip_row(
-            tr('settings.ui_language_label'),
-            self.ui_language,
-            tr('settings.ui_language_tooltip'),
-        )
-        self.auto = QCheckBox("相手の発話が指定の無音時間止まり文字起こしが確定したら、自動で解析・回答案を生成する")
+        _add_tip_row(tr('settings.ui_language_label'), self.ui_language, tr('settings.ui_language_tooltip'))
+        self.auto = QCheckBox(tr('settings.auto_answer_check'))
         self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
-        _add_tip_row(
-            "自動生成",
-            self.auto,
-            "ON にすると面接官の無音区切り確定ごとに自動で解析・回答生成します。OFF の場合は「今すぐ生成」ボタン押下時のみ生成します。",
-        )
-        self.avoid_repetition = QCheckBox("同じ話題で既に話した内容の重複提案を抑える")
+        _add_tip_row(tr('settings.auto_answer_label'), self.auto, tr('settings.auto_answer_tooltip'))
+        self.avoid_repetition = QCheckBox(tr('settings.avoid_repetition_check'))
         self.avoid_repetition.setChecked(storage.value("interview/avoid_repetition", True, type=bool))
-        _add_tip_row(
-            "重複防止",
-            self.avoid_repetition,
-            "同じ話題の中で応募者が既に話した要点を記録し、深掘り質問の回答案で同じ内容を繰り返さないようにします。",
-        )
-        self.developer_mode = QCheckBox('評価タブ・パイプライン状態パネルを表示する')
+        _add_tip_row(tr('settings.avoid_repetition_label'), self.avoid_repetition, tr('settings.avoid_repetition_tooltip'))
+        self.developer_mode = QCheckBox(tr('settings.developer_mode_check'))
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
-        _add_tip_row(
-            '開発者モード',
-            self.developer_mode,
-            '精度検証用の評価タブ（STT / 文章整形 / 対話解析 / 回答案評価）および面接画面のパイプライン状態パネルを表示します。',
-        )
-        save = QPushButton("設定を保存")
+        _add_tip_row(tr('settings.developer_mode_label'), self.developer_mode, tr('settings.developer_mode_tooltip'))
+        save = QPushButton(tr('settings.save_btn'))
         save.setProperty("primary", True)
         save.clicked.connect(self.save)
         layout.addWidget(save, alignment=Qt.AlignmentFlag.AlignRight)
-        disclosure = label("回答生成時に、実際の会話と関連資料の抜粋を指定した API に送信します。音声はローカル処理です。")
+        disclosure = label(tr('settings.privacy_disclosure'))
         disclosure.setProperty("muted", True)
         layout.addWidget(disclosure)
         layout.addStretch()
@@ -487,7 +428,7 @@ class SettingsPage(QWidget):
         try:
             sources = self.sources()
         except (ValueError, OSError, SubprocessError):
-            self.show_notice("音声入力元を取得できません。PipeWire と pactl を確認してください。", "warning")
+            self.show_notice(tr('settings.audio_list_error'), "warning")
             return
         try:
             streams = self.playback_streams()
@@ -499,7 +440,7 @@ class SettingsPage(QWidget):
         ]:
             selected = combo.currentData() or self.storage.value(key, default)
             combo.clear()
-            combo.addItem("システムデフォルト", default)
+            combo.addItem(tr('common.system_default'), default)
             if monitor:
                 for stream in streams:
                     combo.addItem(stream.label, stream)
@@ -507,7 +448,7 @@ class SettingsPage(QWidget):
                 if source.monitor == monitor:
                     combo.addItem(source.label, source.name)
             if isinstance(selected, PlaybackStream) and combo.findData(selected) < 0:
-                combo.addItem(f"{selected.label}（未接続）", selected)
+                combo.addItem(f"{selected.label}{tr('common.disconnected_suffix')}", selected)
             combo.setCurrentIndex(max(0, combo.findData(selected)))
         self.show_notice("")
 
@@ -539,9 +480,9 @@ class SettingsPage(QWidget):
         )
         self.storage.sync()
         if self.storage.status() == QSettings.Status.NoError:
-            self.show_notice("設定を保存しました。")
+            self.show_notice(tr('settings.saved_notice'))
         else:
-            self.show_notice("設定をディスクに保存できませんでした。", "error")
+            self.show_notice(tr('settings.save_error_notice'), "error")
 
     def refresh_analyzers(self, selected: str | None = None):
         target = selected or self.analyzer.currentData() or DEFAULT_ANALYZER
@@ -549,7 +490,7 @@ class SettingsPage(QWidget):
         try:
             self.analyzer.clear()
             for spec in list_analyzers():
-                text = f'{spec.id}（既定）' if spec.id == DEFAULT_ANALYZER else spec.id
+                text = f"{spec.id}{tr('common.default_suffix')}" if spec.id == DEFAULT_ANALYZER else spec.id
                 self.analyzer.addItem(text, spec.id)
                 self.analyzer.setItemData(self.analyzer.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.analyzer.findData(target)
@@ -582,7 +523,7 @@ class SettingsPage(QWidget):
         try:
             self.refiner.clear()
             for spec in list_refiners():
-                text = f'{spec.id}（既定）' if spec.id == DEFAULT_REFINER else spec.id
+                text = f"{spec.id}{tr('common.default_suffix')}" if spec.id == DEFAULT_REFINER else spec.id
                 self.refiner.addItem(text, spec.id)
                 self.refiner.setItemData(self.refiner.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.refiner.findData(target)
@@ -617,7 +558,7 @@ class SettingsPage(QWidget):
             for spec in list_asr_backends():
                 if spec.id == 'openai_api':
                     continue
-                text = f'{spec.label}（既定）' if spec.id == DEFAULT_ASR_BACKEND else spec.label
+                text = f"{spec.label}{tr('common.default_suffix')}" if spec.id == DEFAULT_ASR_BACKEND else spec.label
                 self.stt_backend.addItem(text, spec.id)
                 self.stt_backend.setItemData(self.stt_backend.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.stt_backend.findData(target)
@@ -635,11 +576,11 @@ class SettingsPage(QWidget):
             self.stt_segmenter.addItem(f'auto ({model_default})', 'auto')
             self.stt_segmenter.setItemData(
                 0,
-                f'選択中の STT モデル既定のセグメンタ（{model_default}）を自動選択します。',
+                tr('settings.stt_segmenter_auto_tip', seg=model_default),
                 Qt.ItemDataRole.ToolTipRole,
             )
             for spec in list_segmenters_for(backend):
-                text = f'{spec.id}（既定）' if spec.id == model_default else spec.id
+                text = f"{spec.id}{tr('common.default_suffix')}" if spec.id == model_default else spec.id
                 self.stt_segmenter.addItem(text, spec.id)
                 self.stt_segmenter.setItemData(self.stt_segmenter.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
             idx = self.stt_segmenter.findData(target)
@@ -651,7 +592,7 @@ class SettingsPage(QWidget):
         if self._conn_test_thread is not None and self._conn_test_thread.isRunning():
             return
         self.test_llm_btn.setEnabled(False)
-        self.show_notice('LLM 接続先を確認しています…')
+        self.show_notice(tr('settings.test_llm_checking'))
         t = _LLMConnectionTestThread(self.url.text(), self.model.text(), self.key.text(), self)
         t.finished_result.connect(self._on_llm_test_finished)
         self._conn_test_thread = t
@@ -698,9 +639,9 @@ class SettingsPage(QWidget):
     def _sync_silence_default_hint(self, *_):
         is_default = self.interviewer_silence_ms.value() == DEFAULT_INTERVIEWER_SILENCE_MS
         self.silence_default_hint.setText(
-            f'既定: {DEFAULT_INTERVIEWER_SILENCE_MS} ms（適用中）'
+            tr('settings.silence_default_active', default_ms=DEFAULT_INTERVIEWER_SILENCE_MS)
             if is_default
-            else f'既定: {DEFAULT_INTERVIEWER_SILENCE_MS} ms'
+            else tr('settings.silence_default_hint', default_ms=DEFAULT_INTERVIEWER_SILENCE_MS)
         )
         self.silence_reset_btn.setEnabled(not is_default)
 
@@ -952,7 +893,7 @@ class InterviewPage(QWidget):
         layout.setSpacing(8)
         header_row = QHBoxLayout()
         header_row.setSpacing(12)
-        self.heading = label(title_text or ("回答の評価結果" if review else "面接セッション"))
+        self.heading = label(title_text or (tr('interview.eval_title') if review else tr('interview.title')))
         self.heading.setObjectName("headline")
         self.status = label()
         self.status.setObjectName("status")
@@ -964,18 +905,18 @@ class InterviewPage(QWidget):
         layout.addWidget(self.pipeline_panel)
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        self.start = QPushButton("面接を開始")
+        self.start = QPushButton(tr('interview.start'))
         self.start.setProperty("primary", True)
-        self.end = QPushButton("面接を終了")
-        self.replay_e2e = QPushButton("音声リプレイ（E2E）")
+        self.end = QPushButton(tr('interview.end'))
+        self.replay_e2e = QPushButton(tr('interview.replay_e2e'))
         self.replay_progress_label = label()
         self.replay_progress_label.setProperty("muted", True)
         self.replay_progress_label.hide()
-        self.shortcut_hint = label("Enter: 今すぐ生成 · ↑↓: 回答切替 · Esc: 最新")
+        self.shortcut_hint = label(tr('interview.shortcut_hint'))
         self.shortcut_hint.setWordWrap(False)
         self.shortcut_hint.setProperty("muted", True)
         self.shortcut_hint.setStyleSheet("color: #7d8a9c; font-size: 11px;")
-        self.ask = QPushButton("今すぐ回答案を生成")
+        self.ask = QPushButton(tr('interview.ask_now'))
         self.ask.setObjectName("ask")
         for btn in (self.start, self.end, self.replay_e2e, self.ask):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1002,17 +943,17 @@ class InterviewPage(QWidget):
         sb_row = QHBoxLayout(self.save_session_bar)
         sb_row.setContentsMargins(12, 8, 12, 8)
         sb_row.setSpacing(8)
-        self.save_session_label = QLabel('このセッションを履歴に保存しますか？')
+        self.save_session_label = QLabel(tr('interview.save_prompt'))
         self.save_session_label.setTextFormat(Qt.TextFormat.PlainText)
         self.save_session_label.setStyleSheet('color: #e6ebf2; font-size: 12px; font-weight: bold; background: transparent; border: 0;')
         self.save_session_name = QLineEdit()
-        self.save_session_name.setPlaceholderText('セッション名（例: 一次面接）')
+        self.save_session_name.setPlaceholderText(tr('interview.save_name_placeholder'))
         self.save_session_name.setMinimumWidth(340)
         self.save_session_name.setMaximumWidth(480)
-        self.save_interview_btn = QPushButton('本番として保存')
+        self.save_interview_btn = QPushButton(tr('interview.save_as_interview'))
         self.save_interview_btn.setProperty('primary', True)
-        self.save_practice_btn = QPushButton('練習として保存')
-        self.discard_save_btn = QPushButton('保存しない')
+        self.save_practice_btn = QPushButton(tr('interview.save_as_practice'))
+        self.discard_save_btn = QPushButton(tr('interview.discard_session'))
         self.discard_save_btn.clicked.connect(self.save_session_bar.hide)
         for w in (
             self.save_session_label,
@@ -1041,7 +982,7 @@ class InterviewPage(QWidget):
         self.conversation_panel = conversation
         history_layout = QVBoxLayout(conversation)
         history_layout.setContentsMargins(16, 14, 16, 14)
-        history_title = label("会話")
+        history_title = label(tr('interview.conversation_heading'))
         history_title.setProperty("section", True)
         history_header = QHBoxLayout()
         history_header.addWidget(history_title)
@@ -1059,12 +1000,12 @@ class InterviewPage(QWidget):
         answer_layout = QVBoxLayout(answer)
         answer_layout.setContentsMargins(12, 12, 12, 12)
         answer_layout.setSpacing(8)
-        answer_title = label("回答案")
+        answer_title = label(tr('interview.answer_heading'))
         answer_title.setProperty("section", True)
         answer_header = QHBoxLayout()
         answer_header.addWidget(answer_title)
         answer_header.addStretch()
-        self.latest_button = QPushButton("最新に戻る")
+        self.latest_button = QPushButton(tr('interview.back_to_latest'))
         self.latest_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.latest_button.hide()
         self.latest_button.clicked.connect(self.clear_answer_selection)
@@ -1105,7 +1046,7 @@ class InterviewPage(QWidget):
         source_layout = QVBoxLayout(self.source_card)
         source_layout.setContentsMargins(9, 5, 9, 5)
         source_layout.setSpacing(4)
-        self.sources_toggle = QPushButton("▸ 出典")
+        self.sources_toggle = QPushButton(tr('interview.citations_toggle'))
         self.sources_toggle.setObjectName('sourcesToggle')
         self.sources_toggle.setCheckable(True)
         self.sources_toggle.setChecked(False)
@@ -1649,7 +1590,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.session = session
         self.model_factory = model_factory
-        self.setWindowTitle("面接チートシート")
+        storage = storage if storage is not None else TomlSettings(config_file())
+        set_language(str(storage.value('ui/language', 'auto') or 'auto'))
+        self.setWindowTitle(tr('nav.window_title'))
         self.resize(*DESIGN_WINDOW_SIZE)
         palette = self.palette()
         for role, color in {
@@ -1665,16 +1608,14 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         self.interview = InterviewPage()
-        storage = storage if storage is not None else TomlSettings(config_file())
-        set_language(str(storage.value('ui/language', 'auto') or 'auto'))
         self.settings = SettingsPage(storage, sources, playback_streams)
-        self.tabs.addTab(self.interview, "面接")
+        self.tabs.addTab(self.interview, tr('nav.interview'))
         self.workspace_page = WorkspacePage(self.settings, workspace_path)
-        self.tabs.addTab(self.workspace_page, 'ワークスペース')
+        self.tabs.addTab(self.workspace_page, tr('nav.workspace'))
         self.workspace_labels, self.workspace_buttons, self.workspace_switchers = [], [], []
         self.interview.controls.addLayout(self._workspace_bar())
         self._build_review()
-        self.tabs.addTab(self.settings, '設定')
+        self.tabs.addTab(self.settings, tr('nav.settings'))
         self.workspace_page.changed.connect(self._sync_workspace)
         self.tabs.currentChanged.connect(self._workspace_tab_changed)
         self._sync_workspace()
@@ -1715,12 +1656,12 @@ class MainWindow(QMainWindow):
         switcher = QComboBox()
         switcher.setMinimumWidth(180)
         switcher.setMaximumWidth(280)
-        switcher.setToolTip('ワークスペースを切り替え（新規作成・フォルダを開くも可）')
+        switcher.setToolTip(tr('interview.workspace_switcher_tooltip'))
         switcher.activated.connect(lambda idx, cb=switcher: self.workspace_page.handle_switcher_activated(cb, idx))
         summary = label()
         summary.setWordWrap(True)
         summary.setTextFormat(Qt.TextFormat.PlainText)
-        button = QPushButton('ワークスペース管理')
+        button = QPushButton(tr('interview.workspace_manage'))
         button.clicked.connect(self._open_workspace)
         bar.addWidget(switcher)
         bar.addWidget(summary, 1)
@@ -1765,18 +1706,18 @@ class MainWindow(QMainWindow):
         self.replay.controls.insertWidget(1, self.replay_open)
         replay_layout.addWidget(self.replay, 1)
         self.replay.busy_changed.connect(self._buttons)
-        self.review_tabs.addTab(replay_tab, '会話リプレイ')
+        self.review_tabs.addTab(replay_tab, tr('nav.replay'))
 
         self.single_turn_page = SingleTurnTestPage(self.settings.llm_config, repo_root=repo_root)
         self.single_turn_page.busy_changed.connect(self._buttons)
-        self.review_tabs.addTab(self.single_turn_page, '単発テスト')
+        self.review_tabs.addTab(self.single_turn_page, tr('nav.single_turn'))
 
         self.answer_report = AnswerReportWidget(repo_root=repo_root)
-        self.review_tabs.addTab(self.answer_report, 'レポート')
+        self.review_tabs.addTab(self.answer_report, tr('nav.report'))
 
         self.stt_eval_page = STTEvalPage(self.settings.llm_config, repo_root=repo_root)
         self.stt_eval_page.busy_changed.connect(self._buttons)
-        self.tabs.addTab(self.stt_eval_page, 'STT 評価')
+        self.tabs.addTab(self.stt_eval_page, tr('nav.stt_eval'))
         self.refiner_eval_page = RefinerEvalPage(
             repo_root=repo_root,
             llm_config_provider=self.settings.llm_config,
@@ -1785,11 +1726,11 @@ class MainWindow(QMainWindow):
             ),
         )
         self.refiner_eval_page.busy_changed.connect(self._buttons)
-        self.tabs.addTab(self.refiner_eval_page, '文章整形評価')
+        self.tabs.addTab(self.refiner_eval_page, tr('nav.refiner_eval'))
         self.dialogue_eval_page = DialogueEvalPage(self.settings.llm_config, repo_root=repo_root)
         self.dialogue_eval_page.busy_changed.connect(self._buttons)
-        self.tabs.addTab(self.dialogue_eval_page, 'アナライザ評価')
-        self.tabs.addTab(self.review, '回答案評価')
+        self.tabs.addTab(self.dialogue_eval_page, tr('nav.dialogue_eval'))
+        self.tabs.addTab(self.review, tr('nav.answer_eval'))
         self.settings.refiner_changed.connect(self._sync_refiner)
         self.refiner_eval_page.refiner_changed.connect(self._sync_refiner)
         self._sync_refiner(self.settings.refiner.currentData() or DEFAULT_REFINER)
@@ -1812,7 +1753,7 @@ class MainWindow(QMainWindow):
         current = self.replay.workspace
         if current is not None and (workspace is None or current.root != workspace.root):
             self.replay.clear_conversation()
-        summary = 'ワークスペース未選択'
+        summary = tr('interview.workspace_none')
         path = ''
         if workspace is not None:
             path = str(workspace.root)
@@ -1820,15 +1761,15 @@ class MainWindow(QMainWindow):
                 config = workspace.config()
                 try:
                     if self.workspace_page.job is not None:
-                        state = '資料を準備中'
+                        state = tr('interview.workspace_preparing')
                     else:
                         workspace.load_index(config)
-                        state = '資料準備済み'
+                        state = tr('interview.workspace_ready')
                 except (ValueError, OSError) as exc:
                     state = str(exc)
                 summary = state
             except (ValueError, OSError):
-                summary = 'ワークスペースの設定を読み込めません。'
+                summary = tr('interview.workspace_load_error')
         for switcher in self.workspace_switchers:
             self.workspace_page.populate_switcher_combo(switcher)
         for widget in self.workspace_labels:
@@ -1928,7 +1869,7 @@ class MainWindow(QMainWindow):
     def _buttons(self):
         self.interview.start.setEnabled(self.session.can_start)
         self.interview.end.setEnabled(self.session.capture.running)
-        self.interview.end.setText("停止" if self.session.replay_running else "面接を終了")
+        self.interview.end.setText(tr('interview.stop') if self.session.replay_running else tr('interview.end'))
         self.interview.replay_e2e.setEnabled(self.session.can_start)
         if not self.session.replay_running:
             self.interview.replay_progress_label.hide()
@@ -1953,8 +1894,10 @@ class MainWindow(QMainWindow):
         units_count = len(self.session.dialogue.units)
         if ws is not None and units_count > 0:
             started = getattr(self, '_session_started_at', None) or datetime.now().astimezone()
-            self.interview.save_session_label.setText(f'このセッションを履歴に保存しますか？（発話 {units_count} 件）')
-            self.interview.save_session_name.setText(f'面接 {started.strftime("%Y-%m-%d %H:%M")}')
+            self.interview.save_session_label.setText(tr('interview.save_prompt_count', count=units_count))
+            self.interview.save_session_name.setText(
+                tr('interview.default_session_name', stamp=started.strftime('%Y-%m-%d %H:%M'))
+            )
             self.interview.save_session_bar.show()
 
     def _save_current_session(self, kind: str):
@@ -1963,7 +1906,9 @@ class MainWindow(QMainWindow):
             self.interview.save_session_bar.hide()
             return
         started = getattr(self, '_session_started_at', None) or datetime.now().astimezone()
-        name = self.interview.save_session_name.text().strip() or f'面接 {started.strftime("%Y-%m-%d %H:%M")}'
+        name = self.interview.save_session_name.text().strip() or tr(
+            'interview.default_session_name', stamp=started.strftime('%Y-%m-%d %H:%M')
+        )
         info = SessionInfo(
             name=name,
             kind='interview' if kind == 'interview' else 'practice',
@@ -1973,12 +1918,12 @@ class MainWindow(QMainWindow):
         try:
             saved = ConversationStore(ws.root).save_dialogue(info, self.session.dialogue, self.interview._answers)
         except (ValueError, OSError) as exc:
-            self._show_status(f'セッションの保存に失敗しました: {exc}')
+            self._show_status(tr('interview.save_session_error', error=exc))
             return
         self.interview.save_session_bar.hide()
         self.workspace_page.reload_workspace()
-        kind_ja = '本番' if info.kind == 'interview' else '練習'
-        self._show_status(f'セッションを保存しました（{kind_ja}: {saved.info.name}）')
+        kind_label = tr('interview.kind_interview') if info.kind == 'interview' else tr('interview.kind_practice')
+        self._show_status(tr('interview.saved_session_status', kind_label=kind_label, name=saved.info.name))
 
     def _start_replay_e2e(self):
         ws = self.workspace_page.workspace

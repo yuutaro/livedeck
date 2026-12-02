@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
+from .i18n import tr
 from .paths import models_dir
 from .stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS, Event, MAX_CHUNK, SPEAKERS
 
@@ -46,7 +47,7 @@ class LocalSTT(QObject):
         self.process.finished.connect(self._finished)
         self.process.errorOccurred.connect(self._process_error)
         self.timer = QTimer(self, singleShot=True)
-        self.timer.timeout.connect(lambda: self._fail("文字起こしサービスから時間内に応答がありません。"))
+        self.timer.timeout.connect(lambda: self._fail(tr('stt.timeout')))
         self.buffer = bytearray()
         self.is_ready = False
         self.stopping = False
@@ -147,13 +148,13 @@ class LocalSTT(QObject):
 
     def _process_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
-            self._fail("文字起こし用 Python を起動できません。セットアップ手順を確認してください。")
+            self._fail(tr('stt.start_failed'))
         else:
-            self._fail("文字起こしサービスとの接続が切れました。")
+            self._fail(tr('stt.disconnected'))
 
     def _finished(self, *_):
         self._read()
-        self._fail("文字起こしサービスが終了しました。")
+        self._fail(tr('stt.exited'))
 
     def _diagnostics(self):
         data = bytes(self.process.readAllStandardError())
@@ -170,16 +171,16 @@ class LocalSTT(QObject):
                     raise ValueError("oversize event")
                 self._event(json.loads(line))
             except (ValueError, TypeError, KeyError):
-                self._fail("文字起こしサービスの応答形式が不正です。")
+                self._fail(tr('stt.invalid_response'))
         if len(self.buffer) > 16_384:
-            self._fail("文字起こしサービスの応答形式が不正です。")
+            self._fail(tr('stt.invalid_response'))
 
     def _event(self, event: Event):
         if not isinstance(event, dict):
             raise ValueError("expected an object")
         kind = event["type"]
         if kind == "error":
-            self._fail(event["message"] if isinstance(event["message"], str) else "文字起こしエラー")
+            self._fail(event["message"] if isinstance(event["message"], str) else tr('stt.generic_error'))
         elif kind == "ready" and not self.is_ready:
             self.timer.stop()
             self.is_ready = True
@@ -201,11 +202,11 @@ class LocalSTT(QObject):
 
     def _write(self, event: Event) -> bool:
         if self.process.bytesToWrite() > 2 * 1024 * 1024:
-            self._fail("文字起こしの処理が音声入力に追いつきません。")
+            self._fail(tr('stt.lagging'))
             return False
         data = (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8")
         if self.process.write(data) != len(data):
-            self._fail("文字起こしサービスへの送信に失敗しました。")
+            self._fail(tr('stt.send_failed'))
             return False
         return True
 

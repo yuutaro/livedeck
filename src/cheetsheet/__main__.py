@@ -76,6 +76,9 @@ def main():
     parser.add_argument('--workspace', type=Path)
     args, qt_args = parser.parse_known_args()
     app = QApplication([sys.argv[0], *qt_args])
+    from .i18n import set_language
+    from .paths import TomlSettings, config_file
+    set_language(str(TomlSettings(config_file()).value('ui/language', 'auto') or 'auto'))
     stt = LocalSTT(root)
     capture = PulseCapture(stt.audio, stt.flush)
     session = Session(stt, capture)

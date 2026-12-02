@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 from .answer_view import AnswerViewHost
 from .conversations import ConversationStore, SavedConversation
 from .glossary import CATEGORY_PRIORITY, build_stt_initial_prompt, format_glossary_hints
+from .i18n import tr
 from .tag_editor import LineNumberPlainTextEdit, TagSettingsWidget
 from .transcript_topics import topic_map_from_dialogue_state
 from .transcript_view import TranscriptView
@@ -242,7 +243,9 @@ def _make_pill(text: str, color: str) -> QLabel:
 
 def _make_mode_chip(mode: str) -> QLabel:
     is_fixed = mode == 'fixed'
-    lbl = QLabel('固定' if is_fixed else '検索')
+    lbl = QLabel(
+        tr('workspace.records_mode_pill_fixed') if is_fixed else tr('workspace.records_mode_pill_searchable')
+    )
     lbl.setTextFormat(Qt.TextFormat.PlainText)
     if is_fixed:
         lbl.setStyleSheet(
@@ -272,7 +275,8 @@ def _record_row_widget(rec: Record, link_status: RecordLinkStatus | None = None)
     # Row 1: Color dot + wide title + monochrome mode chip on the right
     top = QHBoxLayout()
     top.setSpacing(6)
-    k_label, k_color = KIND_STYLE.get(rec.kind, (rec.kind, '#aab3bf'))
+    _, k_color = KIND_STYLE.get(rec.kind, (rec.kind, '#aab3bf'))
+    k_label = tr(f'kind.{rec.kind}') if rec.kind in KIND_STYLE else rec.kind
 
     dot = QLabel('●')
     dot.setStyleSheet(f'background: transparent; color: {k_color}; font-size: 11px;')
@@ -315,7 +319,7 @@ def _record_row_widget(rec: Record, link_status: RecordLinkStatus | None = None)
         bottom.addWidget(drift)
 
     if rec.cautions:
-        caut = QLabel(f'注意 {len(rec.cautions)}')
+        caut = QLabel(tr('workspace.records_caution_pill', count=len(rec.cautions)))
         caut.setTextFormat(Qt.TextFormat.PlainText)
         caut.setStyleSheet(
             'background: rgba(255, 207, 112, 0.14); color: #ffcf70; '
@@ -421,8 +425,9 @@ def _render_coverage_html(
         if idx in span_starts:
             flush_table()
             for sr in span_starts[idx]:
-                k_label, k_color = KIND_STYLE.get(sr.kind, (sr.kind, '#aab3bf'))
-                m_label, _ = MODE_STYLE.get(sr.mode, (sr.mode, '#aab3bf'))
+                _, k_color = KIND_STYLE.get(sr.kind, (sr.kind, '#aab3bf'))
+                k_label = tr(f'kind.{sr.kind}') if sr.kind in KIND_STYLE else sr.kind
+                m_label = tr('workspace.records_mode_fixed').split(' (', 1)[0] if sr.mode == 'fixed' else tr('workspace.records_mode_searchable').split(' (', 1)[0]
                 st = statuses.get(sr.id)
                 border_col = '#fcb700' if (st and st.has_warning) else k_color
                 blocks.append(
@@ -437,7 +442,8 @@ def _render_coverage_html(
                 )
 
         if rec is not None:
-            k_label, k_color = KIND_STYLE.get(rec.kind, (rec.kind, '#aab3bf'))
+            _, k_color = KIND_STYLE.get(rec.kind, (rec.kind, '#aab3bf'))
+            k_label = tr(f'kind.{rec.kind}') if rec.kind in KIND_STYLE else rec.kind
             bg = '#1b222d'
             border = f'border-left: 3px solid {k_color};'
             tag_html = f'<span style="color: {k_color}; font-size: 11px;">{escape(k_label)}</span>'
@@ -648,7 +654,7 @@ class WorkspacePage(QWidget):
 
         title_line = QHBoxLayout()
         title_line.setSpacing(8)
-        self.name = QLabel('ワークスペース未選択')
+        self.name = QLabel(tr('workspace.workspace_not_selected'))
         self.name.setObjectName('wsTitle')
         self.name.setTextFormat(Qt.TextFormat.PlainText)
         title_line.addWidget(self.name)
@@ -666,7 +672,7 @@ class WorkspacePage(QWidget):
         title_box.addWidget(self.path_label)
         top_row.addLayout(title_box, 1)
 
-        self.status_badge = QLabel('未選択')
+        self.status_badge = QLabel('')
         self.status_badge.setTextFormat(Qt.TextFormat.PlainText)
         self.status_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         top_row.addWidget(self.status_badge, 0, Qt.AlignmentFlag.AlignTop)
@@ -678,19 +684,19 @@ class WorkspacePage(QWidget):
         self.ws_switcher = QComboBox()
         self.ws_switcher.setMinimumWidth(200)
         self.ws_switcher.setMaximumWidth(340)
-        self.ws_switcher.setToolTip('登録済み・既定フォルダ内のワークスペースを切り替え')
+        self.ws_switcher.setToolTip(tr('interview.workspace_switcher_tooltip'))
         self.ws_switcher.activated.connect(lambda idx: self.handle_switcher_activated(self.ws_switcher, idx))
-        self.open_btn = QPushButton('開く')
+        self.open_btn = QPushButton(tr('workspace.open_ws_folder'))
         self.open_btn.clicked.connect(self.choose)
-        self.create_btn = QPushButton('新規作成')
+        self.create_btn = QPushButton(tr('workspace.create_btn'))
         self.create_btn.clicked.connect(self.create)
-        self.reload_btn = QPushButton('再読込')
+        self.reload_btn = QPushButton(tr('workspace.session_refresh'))
         self.reload_btn.setProperty('primary', True)
         self.reload_btn.clicked.connect(self.reload_workspace)
-        self.clear_btn = QPushButton('選択を解除')
+        self.clear_btn = QPushButton(tr('common.close'))
         self.clear_btn.clicked.connect(self.clear)
 
-        self.open_docs_btn = QPushButton('フォルダーを開く')
+        self.open_docs_btn = QPushButton(tr('workspace.docs_open_folder'))
         self.open_docs_btn.clicked.connect(self.open_documents)
         self.open_cfg_btn = QPushButton('workspace.json')
         self.open_cfg_btn.clicked.connect(self.open_config)
@@ -716,14 +722,14 @@ class WorkspacePage(QWidget):
         # --- Sub-tabs in user workflow order ---
         self.subtabs = QTabWidget()
         self.subtabs.setObjectName('wsTabs')
-        self.subtabs.addTab(self._build_documents_tab(), 'ドキュメント')
-        self.subtabs.addTab(self._build_records_tab(), '引用レコード')
+        self.subtabs.addTab(self._build_documents_tab(), tr('workspace.tab_documents'))
+        self.subtabs.addTab(self._build_records_tab(), tr('workspace.tab_records'))
         self.tag_settings = TagSettingsWidget()
         self.tag_settings.tags_changed.connect(self._on_tags_changed)
-        self.subtabs.addTab(self.tag_settings, 'タグ設定')
-        self.subtabs.addTab(self._build_glossary_tab(), '固有名詞辞書')
-        self.subtabs.addTab(self._build_sessions_tab(), 'セッション履歴')
-        self.subtabs.addTab(self._build_settings_tab(), '面接設定')
+        self.subtabs.addTab(self.tag_settings, tr('workspace.tab_tags'))
+        self.subtabs.addTab(self._build_glossary_tab(), tr('workspace.tab_glossary'))
+        self.subtabs.addTab(self._build_sessions_tab(), tr('workspace.tab_sessions'))
+        self.subtabs.addTab(self._build_settings_tab(), tr('workspace.tab_settings'))
         root.addWidget(self.subtabs, 1)
 
         configured = path if path is not None else settings.storage.value('interview/workspace', '')
@@ -749,7 +755,7 @@ class WorkspacePage(QWidget):
         l_layout.setSpacing(6)
         doc_btns = QHBoxLayout()
         doc_btns.setSpacing(6)
-        self.doc_add_btn = QPushButton('+ 新規ドキュメント')
+        self.doc_add_btn = QPushButton(tr('workspace.docs_new_doc'))
         self.doc_add_btn.clicked.connect(self._create_document)
         doc_btns.addWidget(self.doc_add_btn, 1)
         l_layout.addLayout(doc_btns)
@@ -768,25 +774,25 @@ class WorkspacePage(QWidget):
 
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(8)
-        self.cov_header = QLabel('ドキュメントを選択してください')
+        self.cov_header = QLabel(tr('workspace.docs_empty'))
         self.cov_header.setObjectName('wsDetailTitle')
         self.cov_header.setTextFormat(Qt.TextFormat.PlainText)
         hdr_row.addWidget(self.cov_header, 1)
 
-        self.doc_del_btn = QPushButton('削除')
+        self.doc_del_btn = QPushButton(tr('common.delete'))
         self.doc_del_btn.setObjectName('wsDangerBtn')
         self.doc_del_btn.clicked.connect(self._delete_document)
-        self.doc_mode_preview_btn = QPushButton('プレビュー')
+        self.doc_mode_preview_btn = QPushButton(tr('workspace.docs_preview'))
         self.doc_mode_preview_btn.setObjectName('wsToggleBtn')
         self.doc_mode_preview_btn.setCheckable(True)
         self.doc_mode_preview_btn.toggled.connect(lambda checked: self._set_doc_view_submode(1 if checked else 0))
-        self.doc_open_btn = QPushButton('外部で開く')
+        self.doc_open_btn = QPushButton(tr('common.open_external'))
         self.doc_open_btn.clicked.connect(self._open_selected_doc_external)
-        self.doc_edit_btn = QPushButton('編集')
+        self.doc_edit_btn = QPushButton(tr('common.edit'))
         self.doc_edit_btn.clicked.connect(lambda: self._set_doc_editing(True))
-        self.doc_cancel_btn = QPushButton('キャンセル')
+        self.doc_cancel_btn = QPushButton(tr('common.cancel'))
         self.doc_cancel_btn.clicked.connect(self._cancel_doc_edit)
-        self.doc_save_btn = QPushButton('保存')
+        self.doc_save_btn = QPushButton(tr('common.save'))
         self.doc_save_btn.setProperty('primary', True)
         self.doc_save_btn.clicked.connect(self._save_selected_doc)
 
@@ -880,9 +886,9 @@ class WorkspacePage(QWidget):
         self.kind_filter.currentIndexChanged.connect(self._apply_record_filters)
 
         self.mode_filter = QComboBox()
-        self.mode_filter.addItem('方式: すべて', '')
-        self.mode_filter.addItem('固定 (fixed)', 'fixed')
-        self.mode_filter.addItem('検索 (searchable)', 'searchable')
+        self.mode_filter.addItem(tr('workspace.records_mode_all'), '')
+        self.mode_filter.addItem(tr('workspace.records_mode_fixed'), 'fixed')
+        self.mode_filter.addItem(tr('workspace.records_mode_searchable'), 'searchable')
         self.mode_filter.currentIndexChanged.connect(self._apply_record_filters)
 
         self.doc_filter = QComboBox()
@@ -890,20 +896,20 @@ class WorkspacePage(QWidget):
         self.doc_filter.currentIndexChanged.connect(self._apply_record_filters)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText('タイトル・要約・本文・IDで絞り込み…')
+        self.search_input.setPlaceholderText(tr('workspace.records_search_placeholder'))
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._apply_record_filters)
 
-        self.warn_only_check = QCheckBox('乖離のみ')
+        self.warn_only_check = QCheckBox(tr('workspace.records_drift_only'))
         self.warn_only_check.toggled.connect(self._apply_record_filters)
 
         self.records_stats = QLabel('')
         self.records_stats.setObjectName('wsMeta')
         self.records_stats.setTextFormat(Qt.TextFormat.PlainText)
 
-        self.rec_open_btn = QPushButton('外部で開く')
+        self.rec_open_btn = QPushButton(tr('common.open_external'))
         self.rec_open_btn.clicked.connect(self.open_records)
-        self.rec_add_btn = QPushButton('+ レコード追加')
+        self.rec_add_btn = QPushButton(tr('workspace.records_add_btn'))
         self.rec_add_btn.clicked.connect(self._add_record)
 
         filters.addWidget(self.kind_filter)
@@ -947,14 +953,14 @@ class WorkspacePage(QWidget):
         self.rec_source_link_btn.clicked.connect(self._jump_to_record_source)
         self.rec_source_link_btn.hide()
         top_bar.addWidget(self.rec_source_link_btn)
-        self.rec_del_btn = QPushButton('削除')
+        self.rec_del_btn = QPushButton(tr('common.delete'))
         self.rec_del_btn.setObjectName('wsDangerBtn')
         self.rec_del_btn.clicked.connect(self._delete_selected_record)
-        self.rec_edit_btn = QPushButton('編集')
+        self.rec_edit_btn = QPushButton(tr('common.edit'))
         self.rec_edit_btn.clicked.connect(lambda: self._set_record_editing(True))
-        self.rec_cancel_btn = QPushButton('キャンセル')
+        self.rec_cancel_btn = QPushButton(tr('common.cancel'))
         self.rec_cancel_btn.clicked.connect(self._cancel_record_edit)
-        self.rec_save_btn = QPushButton('保存')
+        self.rec_save_btn = QPushButton(tr('common.save'))
         self.rec_save_btn.setProperty('primary', True)
         self.rec_save_btn.clicked.connect(self._save_selected_record)
         for b in (self.rec_del_btn, self.rec_edit_btn, self.rec_cancel_btn, self.rec_save_btn):
@@ -974,18 +980,18 @@ class WorkspacePage(QWidget):
         self.rec_drift_label.setWordWrap(True)
         self.rec_drift_label.setStyleSheet('color: #ffe299; font-size: 12px; border: 0;')
         drift_l.addWidget(self.rec_drift_label, 1)
-        self.rec_sync_lines_btn = QPushButton('行番号を自動同期')
+        self.rec_sync_lines_btn = QPushButton(tr('workspace.records_sync_lines_btn'))
         self.rec_sync_lines_btn.clicked.connect(self._repair_sync_lines)
-        self.rec_pull_doc_btn = QPushButton('原本の該当行で上書き')
+        self.rec_pull_doc_btn = QPushButton(tr('workspace.records_pull_doc_btn'))
         self.rec_pull_doc_btn.clicked.connect(self._repair_pull_from_doc)
-        self.rec_unlink_btn = QPushButton('リンク解除（独立化）')
+        self.rec_unlink_btn = QPushButton(tr('workspace.records_unlink_btn'))
         self.rec_unlink_btn.clicked.connect(self._repair_unlink_record)
         for b in (self.rec_sync_lines_btn, self.rec_pull_doc_btn, self.rec_unlink_btn):
             drift_l.addWidget(b)
         self.rec_drift_bar.hide()
         d_layout.addWidget(self.rec_drift_bar)
 
-        title_lbl = QLabel('タイトル (title)')
+        title_lbl = QLabel(tr('workspace.records_title_label'))
         title_lbl.setObjectName('wsSectionLabel')
         d_layout.addWidget(title_lbl)
         self.detail_title_edit = QLineEdit()
@@ -994,17 +1000,17 @@ class WorkspacePage(QWidget):
 
         meta_row = QHBoxLayout()
         meta_row.setSpacing(8)
-        kind_lbl = QLabel('種別')
+        kind_lbl = QLabel(tr('workspace.records_kind_label'))
         kind_lbl.setObjectName('wsSectionLabel')
         self.rec_kind_combo = QComboBox()
-        for k, (k_label, _) in KIND_STYLE.items():
-            self.rec_kind_combo.addItem(f'{k_label} ({k})', k)
-        mode_lbl = QLabel('注入方式')
+        for k in KIND_STYLE:
+            self.rec_kind_combo.addItem(f"{tr(f'kind.{k}')} ({k})", k)
+        mode_lbl = QLabel(tr('workspace.records_mode_label'))
         mode_lbl.setObjectName('wsSectionLabel')
         self.rec_mode_combo = QComboBox()
-        self.rec_mode_combo.addItem('固定注入 (fixed)', 'fixed')
-        self.rec_mode_combo.addItem('検索注入 (searchable)', 'searchable')
-        self.rec_locked_check = QCheckBox('再準備から保護')
+        self.rec_mode_combo.addItem(tr('workspace.records_mode_fixed'), 'fixed')
+        self.rec_mode_combo.addItem(tr('workspace.records_mode_searchable'), 'searchable')
+        self.rec_locked_check = QCheckBox(tr('workspace.records_locked_check'))
         meta_row.addWidget(kind_lbl)
         meta_row.addWidget(self.rec_kind_combo, 1)
         meta_row.addWidget(mode_lbl)
@@ -1012,24 +1018,24 @@ class WorkspacePage(QWidget):
         meta_row.addWidget(self.rec_locked_check)
         d_layout.addLayout(meta_row)
 
-        sum_hdr = QLabel('要約 (summary)')
+        sum_hdr = QLabel(tr('workspace.records_summary_label'))
         sum_hdr.setObjectName('wsSectionLabel')
         d_layout.addWidget(sum_hdr)
         self.detail_summary_edit = QLineEdit()
         self.detail_summary_edit.setObjectName('wsField')
-        self.detail_summary_edit.setPlaceholderText('このレコードの短い要約…')
+        self.detail_summary_edit.setPlaceholderText(tr('workspace.records_summary_placeholder'))
         d_layout.addWidget(self.detail_summary_edit)
 
-        caut_hdr = QLabel('注意・事実境界 (cautions · 1行1項目)')
+        caut_hdr = QLabel(tr('workspace.records_cautions_label'))
         caut_hdr.setStyleSheet('color: #ffcf70; font-size: 12px; font-weight: bold;')
         d_layout.addWidget(caut_hdr)
         self.detail_cautions_edit = QPlainTextEdit()
         self.detail_cautions_edit.setObjectName('wsExcerpt')
-        self.detail_cautions_edit.setPlaceholderText('例: 売上への影響は未計測のため断定しない')
+        self.detail_cautions_edit.setPlaceholderText(tr('workspace.records_cautions_placeholder'))
         self.detail_cautions_edit.setMaximumHeight(68)
         d_layout.addWidget(self.detail_cautions_edit)
 
-        exc_hdr = QLabel('本文 (text · RAG に注入される内容)')
+        exc_hdr = QLabel(tr('workspace.records_text_label'))
         exc_hdr.setObjectName('wsSectionLabel')
         d_layout.addWidget(exc_hdr)
         self.detail_excerpt = LineNumberPlainTextEdit()
@@ -1079,12 +1085,12 @@ class WorkspacePage(QWidget):
 
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(8)
-        c_hdr = QLabel('ワークスペース・面接設定 (workspace.json)')
+        c_hdr = QLabel(tr('workspace.interview_cfg_heading'))
         c_hdr.setObjectName('wsDetailTitle')
         hdr_row.addWidget(c_hdr, 1)
-        self.cfg_open_btn = QPushButton('外部で開く')
+        self.cfg_open_btn = QPushButton(tr('common.open_external'))
         self.cfg_open_btn.clicked.connect(self.open_config)
-        self.cfg_save_btn = QPushButton('設定を保存')
+        self.cfg_save_btn = QPushButton(tr('workspace.interview_cfg_save'))
         self.cfg_save_btn.setProperty('primary', True)
         self.cfg_save_btn.clicked.connect(self._save_settings)
         hdr_row.addWidget(self.cfg_open_btn)
@@ -1094,7 +1100,7 @@ class WorkspacePage(QWidget):
         name_row = QHBoxLayout()
         name_row.setSpacing(12)
         n_col = QVBoxLayout()
-        n_lbl = QLabel('ワークスペース表示名 (name)')
+        n_lbl = QLabel(tr('workspace.interview_cfg_name'))
         n_lbl.setObjectName('wsSectionLabel')
         self.cfg_name_edit = QLineEdit()
         self.cfg_name_edit.setObjectName('wsField')
@@ -1102,11 +1108,11 @@ class WorkspacePage(QWidget):
         n_col.addWidget(self.cfg_name_edit)
 
         t_col = QVBoxLayout()
-        t_lbl = QLabel('応募先 ID (target_id)')
+        t_lbl = QLabel(tr('workspace.interview_cfg_target'))
         t_lbl.setObjectName('wsSectionLabel')
         self.cfg_target_edit = QLineEdit()
         self.cfg_target_edit.setObjectName('wsField')
-        self.cfg_target_edit.setPlaceholderText('例: niihama-beverage')
+        self.cfg_target_edit.setPlaceholderText(tr('workspace.interview_cfg_target_placeholder'))
         t_col.addWidget(t_lbl)
         t_col.addWidget(self.cfg_target_edit)
 
@@ -1114,7 +1120,7 @@ class WorkspacePage(QWidget):
         name_row.addLayout(t_col, 1)
         c_layout.addLayout(name_row)
 
-        sit_lbl = QLabel('面接状況 (situation · 全プロンプトに共有される面接の前提)')
+        sit_lbl = QLabel(tr('workspace.interview_cfg_situation'))
         sit_lbl.setObjectName('wsSectionLabel')
         c_layout.addWidget(sit_lbl)
         self.cfg_situation = QPlainTextEdit()
@@ -1122,7 +1128,7 @@ class WorkspacePage(QWidget):
         self.cfg_situation.setMinimumHeight(110)
         c_layout.addWidget(self.cfg_situation, 1)
 
-        pol_lbl = QLabel('回答方針 (answer_policy · 話し方やトーンの基本方針)')
+        pol_lbl = QLabel(tr('workspace.interview_cfg_policy'))
         pol_lbl.setObjectName('wsSectionLabel')
         c_layout.addWidget(pol_lbl)
         self.cfg_policy = QPlainTextEdit()
@@ -1154,7 +1160,7 @@ class WorkspacePage(QWidget):
         s_layout = QVBoxLayout(stt_card)
         s_layout.setContentsMargins(12, 8, 12, 8)
         s_layout.setSpacing(4)
-        s_hdr = QLabel('STT 注入プレビュー (initial_prompt)')
+        s_hdr = QLabel(tr('workspace.glossary_stt_preview'))
         s_hdr.setObjectName('wsSectionLabel')
         self.glossary_prompt_view = QPlainTextEdit()
         self.glossary_prompt_view.setObjectName('wsExcerpt')
@@ -1168,7 +1174,7 @@ class WorkspacePage(QWidget):
         a_layout = QVBoxLayout(ana_card)
         a_layout.setContentsMargins(12, 8, 12, 8)
         a_layout.setSpacing(4)
-        a_hdr = QLabel('文章整形器 (Refiner) 注入プレビュー (誤字・固有名詞補正ヒント)')
+        a_hdr = QLabel(tr('workspace.glossary_refiner_preview'))
         a_hdr.setObjectName('wsSectionLabel')
         self.glossary_hints_view = QPlainTextEdit()
         self.glossary_hints_view.setObjectName('wsExcerpt')
@@ -1189,19 +1195,19 @@ class WorkspacePage(QWidget):
 
         bar = QHBoxLayout()
         bar.setSpacing(8)
-        self.glossary_meta = QLabel('固有名詞・重要語辞書 (glossary.json)')
+        self.glossary_meta = QLabel(tr('workspace.glossary_table_title'))
         self.glossary_meta.setObjectName('wsSectionLabel')
         bar.addWidget(self.glossary_meta, 1)
-        self.glossary_add_btn = QPushButton('+ 行を追加')
+        self.glossary_add_btn = QPushButton(tr('workspace.glossary_add'))
         self.glossary_add_btn.clicked.connect(self._add_glossary_row)
-        self.glossary_del_btn = QPushButton('選択行を削除')
+        self.glossary_del_btn = QPushButton(tr('workspace.glossary_delete'))
         self.glossary_del_btn.setObjectName('wsDangerBtn')
         self.glossary_del_btn.clicked.connect(self._delete_glossary_row)
-        self.glossary_reset_btn = QPushButton('自動抽出に戻す')
+        self.glossary_reset_btn = QPushButton(tr('workspace.glossary_reset'))
         self.glossary_reset_btn.clicked.connect(self._reset_glossary)
-        self.glossary_open_btn = QPushButton('外部で開く')
+        self.glossary_open_btn = QPushButton(tr('common.open_external'))
         self.glossary_open_btn.clicked.connect(self._open_glossary_external)
-        self.glossary_save_btn = QPushButton('辞書を保存')
+        self.glossary_save_btn = QPushButton(tr('workspace.glossary_save'))
         self.glossary_save_btn.setProperty('primary', True)
         self.glossary_save_btn.clicked.connect(self._save_glossary)
         for b in (
@@ -1216,7 +1222,11 @@ class WorkspacePage(QWidget):
 
         self.glossary_table = QTableWidget(0, 3)
         self.glossary_table.setObjectName('wsTable')
-        self.glossary_table.setHorizontalHeaderLabels(['用語 (term)', '読み (reading)', 'カテゴリ (category)'])
+        self.glossary_table.setHorizontalHeaderLabels([
+            tr('workspace.glossary_col_term'),
+            tr('workspace.glossary_col_reading'),
+            tr('workspace.glossary_col_category'),
+        ])
         self.glossary_table.setAlternatingRowColors(True)
         self.glossary_table.verticalHeader().setVisible(False)
         hdr = self.glossary_table.horizontalHeader()
@@ -1276,14 +1286,14 @@ class WorkspacePage(QWidget):
         known = self.known_workspaces()
         current_str = str(self.workspace.root) if self.workspace is not None else ''
         if not current_str:
-            combo.addItem('ワークスペース未選択', '')
+            combo.addItem(tr('workspace.workspace_not_selected'), '')
         for ws_path, ws_name in known:
             idx = combo.count()
             combo.addItem(ws_name, str(ws_path))
             combo.setItemData(idx, str(ws_path), Qt.ItemDataRole.ToolTipRole)
         combo.insertSeparator(combo.count())
-        combo.addItem('＋ 新規ワークスペースを作成…', _SWITCHER_ACTION_CREATE)
-        combo.addItem('📂 既存フォルダを開く…', _SWITCHER_ACTION_OPEN)
+        combo.addItem(tr('common.new_workspace'), _SWITCHER_ACTION_CREATE)
+        combo.addItem(tr('common.select_folder'), _SWITCHER_ACTION_OPEN)
         sel = combo.findData(current_str)
         combo.setCurrentIndex(sel if sel >= 0 else 0)
         combo.blockSignals(False)
@@ -1325,10 +1335,10 @@ class WorkspacePage(QWidget):
         self.rec_open_btn.setEnabled(bool(ws and ws.record_path.is_file()))
 
         if ws is None:
-            self.name.setText('ワークスペース未選択')
-            self.path_label.setText('「開く」または「新規作成」でワークスペースを選択してください。')
+            self.name.setText(tr('workspace.workspace_not_selected'))
+            self.path_label.setText(tr('workspace.select_or_create_hint'))
             self.target_badge.hide()
-            self._set_status('未選択', '#aab3bf')
+            self._set_status(tr('workspace.status_none'), '#aab3bf')
             self._populate_all_views()
             if emit_change:
                 self.changed.emit()
@@ -1357,7 +1367,7 @@ class WorkspacePage(QWidget):
         try:
             self._originals = ws.originals()
         except (ValueError, OSError) as exc:
-            self._set_status('ドキュメントエラー', '#ff627d')
+            self._set_status(tr('workspace.status_doc_error'), '#ff627d')
             self._show_notice(str(exc))
             self._populate_all_views()
             if emit_change:
@@ -1365,7 +1375,7 @@ class WorkspacePage(QWidget):
             return
 
         if not ws.record_path.is_file():
-            self._set_status(f'未変換 · {len(self._originals)}ドキュメント', '#fcb700')
+            self._set_status(tr('workspace.status_unconverted', docs=len(self._originals)), '#fcb700')
             self._show_notice('records/index.json がまだ作成されていません。外部エージェントで変換するか、「引用レコード」タブから直接追加してください。')
         else:
             try:
@@ -1379,16 +1389,29 @@ class WorkspacePage(QWidget):
                 drift_n = sum(1 for st in self._link_statuses.values() if st.has_warning)
                 if drift_n > 0:
                     self._set_status(
-                        f'準備済み · {len(self._originals)}資料 / {len(self._all_records)}件 (固定{fixed_n}・検索{search_n}) · ⚠ 乖離{drift_n}件',
+                        tr(
+                            'workspace.status_ready_drift',
+                            docs=len(self._originals),
+                            records=len(self._all_records),
+                            fixed=fixed_n,
+                            search=search_n,
+                            drift=drift_n,
+                        ),
                         '#fcb700',
                     )
                 else:
                     self._set_status(
-                        f'準備済み · {len(self._originals)}資料 / {len(self._all_records)}件 (固定{fixed_n}・検索{search_n})',
+                        tr(
+                            'workspace.status_ready',
+                            docs=len(self._originals),
+                            records=len(self._all_records),
+                            fixed=fixed_n,
+                            search=search_n,
+                        ),
                         '#71ddc1',
                     )
             except (ValueError, OSError) as exc:
-                self._set_status('レコード検証エラー', '#fcb700')
+                self._set_status(tr('workspace.status_validation_error'), '#fcb700')
                 self._show_notice(f'検証エラー: {exc}')
 
         self._populate_all_views()
@@ -1405,31 +1428,31 @@ class WorkspacePage(QWidget):
 
     def _populate_all_views(self):
         self.populate_switcher_combo(self.ws_switcher)
-        self.subtabs.setTabText(0, f'ドキュメント ({len(self._originals)})')
-        self.subtabs.setTabText(1, f'引用レコード ({len(self._all_records)})')
+        self.subtabs.setTabText(0, f"{tr('workspace.tab_documents')} ({len(self._originals)})")
+        self.subtabs.setTabText(1, f"{tr('workspace.tab_records')} ({len(self._all_records)})")
         self.tag_settings.set_workspace(self.workspace)
         en_tags, total_tags = self.tag_settings.tab_badge_counts()
-        self.subtabs.setTabText(2, f'タグ設定 ({en_tags}/{total_tags})')
+        self.subtabs.setTabText(2, f"{tr('workspace.tab_tags')} ({en_tags}/{total_tags})")
 
         prev_kind = self.kind_filter.currentData()
         self.kind_filter.blockSignals(True)
         self.kind_filter.clear()
-        self.kind_filter.addItem(f'種別: すべて ({len(self._all_records)})', '')
+        self.kind_filter.addItem(tr('workspace.records_kind_all', count=len(self._all_records)), '')
         counts_by_kind: dict[str, int] = {}
         for r in self._all_records:
             counts_by_kind[r.kind] = counts_by_kind.get(r.kind, 0) + 1
-        for kind, (label_ja, _) in KIND_STYLE.items():
+        for kind in KIND_STYLE:
             n = counts_by_kind.get(kind, 0)
             if n:
-                self.kind_filter.addItem(f'{label_ja} ({n})', kind)
+                self.kind_filter.addItem(f"{tr(f'kind.{kind}')} ({n})", kind)
         self.kind_filter.setCurrentIndex(max(0, self.kind_filter.findData(prev_kind)))
         self.kind_filter.blockSignals(False)
 
         prev_doc = self.doc_filter.currentData()
         self.doc_filter.blockSignals(True)
         self.doc_filter.clear()
-        self.doc_filter.addItem('出典: すべて', '')
-        self.doc_filter.addItem('手動作成のみ', '__manual__')
+        self.doc_filter.addItem(tr('workspace.records_doc_all'), '')
+        self.doc_filter.addItem(tr('workspace.records_doc_manual'), '__manual__')
         for path in self._originals:
             self.doc_filter.addItem(path, path)
         self.doc_filter.setCurrentIndex(max(0, self.doc_filter.findData(prev_doc)))
@@ -1479,7 +1502,7 @@ class WorkspacePage(QWidget):
         path = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
         if not path or path not in self._originals:
             self._selected_doc_path = ''
-            self.cov_header.setText('ドキュメントがありません')
+            self.cov_header.setText(tr('workspace.docs_empty'))
             self.cov_meta.setText('')
             self.doc_preview.setPlainText('')
             self.doc_editor.setPlainText('')
@@ -1646,7 +1669,9 @@ class WorkspacePage(QWidget):
         self._filtered_records = filtered
         fixed_n = sum(1 for r in filtered if r.mode == 'fixed')
         search_n = len(filtered) - fixed_n
-        self.records_stats.setText(f'{len(filtered)}件（固定{fixed_n} / 検索{search_n}）')
+        self.records_stats.setText(
+            tr('workspace.records_stats', count=len(filtered), fixed=fixed_n, search=search_n)
+        )
 
         self.record_list.blockSignals(True)
         self.record_list.clear()
@@ -1670,7 +1695,7 @@ class WorkspacePage(QWidget):
     def _show_selected_record(self, row: int):
         if not (0 <= row < len(self._filtered_records)):
             self._selected_record_id = ''
-            self.detail_meta.setText('表示するレコードがありません')
+            self.detail_meta.setText(tr('workspace.records_none'))
             self.rec_source_link_btn.hide()
             self.rec_drift_bar.hide()
             self.detail_title_edit.setText('')
@@ -1694,10 +1719,12 @@ class WorkspacePage(QWidget):
         st = self._link_statuses.get(rec.id) or evaluate_record_link(rec, self._originals)
         self.detail_meta.setText(f'ID: {rec.id}  ·  {len(rec.text):,}字  ·  {st.short_label}')
         if rec.path and rec.path in self._originals:
-            self.rec_source_link_btn.setText(f'出典: {rec.path} (L{rec.first_line}–{rec.last_line}) ↗')
+            self.rec_source_link_btn.setText(
+                tr('workspace.records_source_link', path=rec.path, first=rec.first_line, last=rec.last_line)
+            )
             self.rec_source_link_btn.show()
         elif rec.path:
-            self.rec_source_link_btn.setText(f'出典: {rec.path}（削除済み）')
+            self.rec_source_link_btn.setText(tr('workspace.records_source_deleted', path=rec.path))
             self.rec_source_link_btn.show()
         else:
             self.rec_source_link_btn.hide()
@@ -1905,7 +1932,7 @@ class WorkspacePage(QWidget):
 
     def _on_tags_changed(self):
         en_tags, total_tags = self.tag_settings.tab_badge_counts()
-        self.subtabs.setTabText(2, f'タグ設定 ({en_tags}/{total_tags})')
+        self.subtabs.setTabText(2, f"{tr('workspace.tab_tags')} ({en_tags}/{total_tags})")
         self.changed.emit()
 
     # --- Settings tab logic ---
@@ -1948,10 +1975,10 @@ class WorkspacePage(QWidget):
         ws = self.workspace
         self.glossary_table.setRowCount(0)
         if ws is None:
-            self.subtabs.setTabText(3, '固有名詞辞書 (0)')
+            self.subtabs.setTabText(3, f"{tr('workspace.tab_glossary')} (0)")
             self.glossary_prompt_view.setPlainText('')
             self.glossary_hints_view.setPlainText('')
-            self.glossary_meta.setText('固有名詞・重要語辞書 (glossary.json)')
+            self.glossary_meta.setText(tr('workspace.glossary_table_title'))
             return
 
         try:
@@ -1961,9 +1988,15 @@ class WorkspacePage(QWidget):
             entries = ()
 
         is_standalone = ws.glossary_path.is_file()
-        source_note = 'glossary.json（単独保存済み）' if is_standalone else '自動抽出 / レコード辞書（保存で glossary.json を作成）'
-        self.subtabs.setTabText(3, f'固有名詞辞書 ({len(entries)})')
-        self.glossary_meta.setText(f'固有名詞・重要語辞書 · {len(entries)}語（{source_note}）')
+        source_note = (
+            tr('workspace.glossary_source_standalone')
+            if is_standalone
+            else tr('workspace.glossary_source_auto')
+        )
+        self.subtabs.setTabText(3, f"{tr('workspace.tab_glossary')} ({len(entries)})")
+        self.glossary_meta.setText(
+            tr('workspace.glossary_meta_count', count=len(entries), source=source_note)
+        )
         self.glossary_prompt_view.setPlainText(build_stt_initial_prompt(entries))
         self.glossary_hints_view.setPlainText(' / '.join(format_glossary_hints(entries)))
 
@@ -1977,7 +2010,7 @@ class WorkspacePage(QWidget):
         self.glossary_table.setItem(row, 1, QTableWidgetItem(reading))
         combo = QComboBox()
         for cat in CATEGORY_PRIORITY:
-            combo.addItem(f'{GLOSSARY_CAT_LABELS.get(cat, cat)} ({cat})', cat)
+            combo.addItem(f"{tr(f'workspace.glossary_cat_{cat}')} ({cat})", cat)
         combo.setCurrentIndex(max(0, combo.findData(category)))
         self.glossary_table.setCellWidget(row, 2, combo)
 
@@ -2060,14 +2093,14 @@ class WorkspacePage(QWidget):
         filter_row = QHBoxLayout()
         filter_row.setSpacing(6)
         self.session_kind_filter = QComboBox()
-        self.session_kind_filter.addItem('種別: すべて', '')
-        self.session_kind_filter.addItem('本番のみ', 'interview')
-        self.session_kind_filter.addItem('練習のみ', 'practice')
-        self.session_kind_filter.addItem('サンプル', 'example')
+        self.session_kind_filter.addItem(tr('workspace.session_filter_all'), '')
+        self.session_kind_filter.addItem(tr('workspace.session_filter_interview'), 'interview')
+        self.session_kind_filter.addItem(tr('workspace.session_filter_practice'), 'practice')
+        self.session_kind_filter.addItem(tr('workspace.session_filter_example'), 'example')
         self.session_kind_filter.currentIndexChanged.connect(self._apply_session_filters)
-        self.session_open_dir_btn = QPushButton('フォルダを開く')
+        self.session_open_dir_btn = QPushButton(tr('workspace.open_ws_folder'))
         self.session_open_dir_btn.clicked.connect(self._open_selected_session_dir)
-        self.session_del_btn = QPushButton('削除')
+        self.session_del_btn = QPushButton(tr('workspace.session_delete'))
         self.session_del_btn.setObjectName('wsDangerBtn')
         self.session_del_btn.clicked.connect(self._delete_selected_session)
         filter_row.addWidget(self.session_kind_filter, 1)
@@ -2087,7 +2120,7 @@ class WorkspacePage(QWidget):
         r_layout.setContentsMargins(12, 10, 12, 10)
         r_layout.setSpacing(8)
 
-        self.session_header = QLabel('セッションを選択してください')
+        self.session_header = QLabel(tr('workspace.session_select_prompt'))
         self.session_header.setObjectName('wsDetailTitle')
         self.session_header.setTextFormat(Qt.TextFormat.PlainText)
         r_layout.addWidget(self.session_header)
@@ -2109,7 +2142,7 @@ class WorkspacePage(QWidget):
         ans_l = QVBoxLayout(ans_box)
         ans_l.setContentsMargins(0, 0, 0, 0)
         ans_l.setSpacing(6)
-        self.session_question = QLabel('回答案付き吹き出しをクリックすると当時の回答案を表示します')
+        self.session_question = QLabel(tr('workspace.session_click_answer_hint'))
         self.session_question.setObjectName('wsMeta')
         self.session_question.setTextFormat(Qt.TextFormat.PlainText)
         self.session_question.setWordWrap(True)
@@ -2138,7 +2171,7 @@ class WorkspacePage(QWidget):
                         continue
             except (ValueError, OSError):
                 pass
-        self.subtabs.setTabText(4, f'セッション履歴 ({len(self._all_sessions)})')
+        self.subtabs.setTabText(4, f"{tr('workspace.tab_sessions')} ({len(self._all_sessions)})")
         self._apply_session_filters()
 
     def _apply_session_filters(self):
@@ -2150,9 +2183,9 @@ class WorkspacePage(QWidget):
         self.session_list.blockSignals(True)
         self.session_list.clear()
         kind_badges = {
-            'interview': ('本番', '#ff8ea1'),
-            'practice': ('練習', '#71ddc1'),
-            'example': ('サンプル', '#81d4fa'),
+            'interview': (tr('workspace.session_badge_interview'), '#ff8ea1'),
+            'practice': (tr('workspace.session_badge_practice'), '#71ddc1'),
+            'example': (tr('workspace.session_badge_example'), '#81d4fa'),
         }
         for s in self._filtered_sessions:
             item = QListWidgetItem()
@@ -2175,7 +2208,15 @@ class WorkspacePage(QWidget):
             top.addWidget(title, 1)
             row_l.addLayout(top)
             when = s.info.started_at.astimezone().strftime('%Y-%m-%d %H:%M')
-            sub = QLabel(f'{when} · 発話 {len(s.speech_units)} · 話題 {len(s.topics)} · 回答 {len(s.answers)}')
+            sub = QLabel(
+                tr(
+                    'workspace.session_row_stats',
+                    when=when,
+                    units=len(s.speech_units),
+                    topics=len(s.topics),
+                    answers=len(s.answers),
+                )
+            )
             sub.setTextFormat(Qt.TextFormat.PlainText)
             sub.setStyleSheet('color: #8f9baa; font-size: 11px;')
             row_l.addWidget(sub)
@@ -2200,12 +2241,12 @@ class WorkspacePage(QWidget):
         self.session_del_btn.setEnabled(has_sel)
         self._selected_session_answers = {}
         if conv is None:
-            self.session_header.setText('セッションを選択してください')
-            self.session_meta.setText('ライブ面接を終了すると履歴に保存できます。')
+            self.session_header.setText(tr('workspace.session_select_prompt'))
+            self.session_meta.setText(tr('workspace.session_empty_hint'))
             self.session_transcript.set_topic_map({})
             self.session_transcript.set_turns(())
             self.session_transcript.set_answers((), None, {})
-            self.session_question.setText('回答案付き吹き出しをクリックすると当時の回答案を表示します')
+            self.session_question.setText(tr('workspace.session_click_answer_hint'))
             self.session_answer.set_proposal(None)
             return
 
@@ -2219,12 +2260,22 @@ class WorkspacePage(QWidget):
             for k, (_, prop, _) in self._selected_session_answers.items()
             if prop and prop.intents
         }
-        kind_ja = {'interview': '本番', 'practice': '練習', 'example': 'サンプル'}.get(conv.info.kind, conv.info.kind)
+        kind_label = {
+            'interview': tr('workspace.session_badge_interview'),
+            'practice': tr('workspace.session_badge_practice'),
+            'example': tr('workspace.session_badge_example'),
+        }.get(conv.info.kind, conv.info.kind)
         when = conv.info.started_at.astimezone().strftime('%Y-%m-%d %H:%M')
-        self.session_header.setText(f'[{kind_ja}] {conv.info.name}')
+        self.session_header.setText(f'[{kind_label}] {conv.info.name}')
         self.session_meta.setText(
-            f'ID: {conv.id} · 開始: {when} · 発話 {len(conv.speech_units)}件 · '
-            f'話題 {len(conv.topics)}件 · 回答案 {len(conv.answers)}件'
+            tr(
+                'workspace.session_detail_meta',
+                id=conv.id,
+                when=when,
+                units=len(conv.speech_units),
+                topics=len(conv.topics),
+                answers=len(conv.answers),
+            )
         )
         self.session_transcript.set_topic_map(topic_map_from_dialogue_state(state))
         self.session_transcript.set_turns(conv.display_fragments())
@@ -2240,7 +2291,7 @@ class WorkspacePage(QWidget):
         }
         self.session_transcript.set_answers(self._selected_session_answers, key, marks)
         if key is None or key not in self._selected_session_answers:
-            self.session_question.setText('回答案付き吹き出しをクリックすると当時の回答案を表示します')
+            self.session_question.setText(tr('workspace.session_click_answer_hint'))
             self.session_answer.set_proposal(None)
             return
         question, proposal, _ = self._selected_session_answers[key]

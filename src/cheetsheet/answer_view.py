@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .core import Proposal
+from .i18n import tr
 from .responders import DEFAULT_RESPONDER, get_responder
 from .taxonomy import DEFAULT_TAG_REGISTRY, HEX_COLOR_RE, TagRegistry
 
@@ -39,7 +40,8 @@ def _render_no_action_html() -> str:
 
 def _render_fixed_phrase_html(text: str, label: str, accent: str) -> str:
     col = _safe_color(accent)
-    eyebrow = f'{escape(label)} · 定型フレーズ（そのまま読み上げ · 0ms）' if label else '定型フレーズ（そのまま読み上げ · 0ms）'
+    hdr = tr('answer.fixed_phrase_header')
+    eyebrow = f'{escape(label)} · {escape(hdr)}' if label else escape(hdr)
     paragraphs = [ln.strip() for ln in text.splitlines() if ln.strip()]
     body_html = ''.join(
         f'<div style="font-size:19px;font-weight:bold;line-height:1.5;color:#ffffff;margin-top:4px;">{escape(p)}</div>'
@@ -58,7 +60,8 @@ def _render_fixed_phrase_html(text: str, label: str, accent: str) -> str:
 
 def _render_fixed_script_html(text: str, label: str, accent: str) -> str:
     col = _safe_color(accent)
-    eyebrow = f'{escape(label)} · 固定台本（事前用意 · 0ms表示）' if label else '固定台本（事前用意 · 0ms表示）'
+    hdr = tr('answer.fixed_script_header')
+    eyebrow = f'{escape(label)} · {escape(hdr)}' if label else escape(hdr)
     paragraphs = [ln.strip() for ln in text.splitlines() if ln.strip()]
     body_html = ''.join(
         f'<p style="margin:6px 0;font-size:16px;line-height:1.55;color:#f1f3f6;">{escape(p)}</p>'
@@ -75,12 +78,13 @@ def _render_fixed_script_html(text: str, label: str, accent: str) -> str:
     )
 
 
-def _render_caution_box(caution: str, title: str = '注意') -> str:
+def _render_caution_box(caution: str, title: str | None = None) -> str:
+    resolved_title = title if title is not None else tr('answer.caution_label')
     return (
         '<table width="100%" cellspacing="0" cellpadding="7" '
         'style="background:#1a2028;border:1px solid #262e3b;border-left:3px solid #8a7340;margin-top:10px;">'
         '<tr><td style="line-height:1.45;">'
-        f'<span style="color:#c9a85c;font-weight:bold;font-size:11px;letter-spacing:0.3px;">{escape(title)}&nbsp;&nbsp;</span>'
+        f'<span style="color:#c9a85c;font-weight:bold;font-size:11px;letter-spacing:0.3px;">{escape(resolved_title)}&nbsp;&nbsp;</span>'
         f'<span style="color:#c4cbd6;font-size:13px;">{escape(caution)}</span>'
         '</td></tr></table>'
     )
@@ -183,7 +187,7 @@ def _render_knowledge_card_html(payload: dict, accent: str = '#c9a7ff') -> str:
             '<table width="100%" cellspacing="0" cellpadding="10" '
             f'style="background:#222838;border-left:4px solid {col};margin-bottom:10px;">'
             '<tr><td>'
-            f'<div style="font-size:11px;color:{col};font-weight:bold;">一言結論（定義）</div>'
+            f'<div style="font-size:11px;color:{col};font-weight:bold;">{escape(tr("answer.conclusion_heading"))}</div>'
             f'<div style="font-size:18px;font-weight:bold;color:#ffffff;margin-top:4px;">{escape(conclusion)}</div>'
             '</td></tr></table>'
         )
@@ -192,7 +196,7 @@ def _render_knowledge_card_html(payload: dict, accent: str = '#c9a7ff') -> str:
     if flow:
         blocks.append(
             f'<div style="font-size:11px;color:{col};font-weight:bold;margin-top:4px;margin-bottom:6px;">'
-            '仕組み・流れ（フロー図）</div>'
+            f'{escape(tr("answer.flow_heading"))}</div>'
         )
         for idx, step in enumerate(flow, 1):
             title = escape(step.get('title', ''))
@@ -227,7 +231,7 @@ def _render_knowledge_card_html(payload: dict, accent: str = '#c9a7ff') -> str:
         padded_header = list(compare_header) + [''] * max(0, col_count - len(compare_header))
         blocks.append(
             f'<div style="font-size:11px;color:{col};font-weight:bold;margin-top:10px;margin-bottom:5px;">'
-            '比較テーブル</div>'
+            f'{escape(tr("answer.compare_heading"))}</div>'
         )
         th_cells = ''.join(
             f'<th align="left" style="padding:7px 9px;color:{col};font-size:13px;'
@@ -274,7 +278,7 @@ def _render_knowledge_card_html(payload: dict, accent: str = '#c9a7ff') -> str:
 
     caution = payload.get('caution', '')
     if caution:
-        blocks.append(_render_caution_box(caution, '補足・ポイント'))
+        blocks.append(_render_caution_box(caution, tr('answer.notes_heading')))
 
     extras = payload.get('extras') or []
     if extras:
@@ -290,20 +294,20 @@ def _render_choice_cards_html(payload: dict, accent: str = '#c2db89') -> str:
     if choices:
         blocks.append(
             f'<div style="font-size:11px;color:{col};font-weight:bold;margin-bottom:6px;">'
-            '質問候補（1つ選んで聞く）</div>'
+            f'{escape(tr("answer.choices_heading"))}</div>'
         )
         for idx, item in enumerate(choices, 1):
             question = escape(item.get('question', ''))
             aim = escape(item.get('aim', ''))
             aim_html = (
-                f'<div style="font-size:13px;color:#9fb0c4;margin-top:5px;">ねらい：{aim}</div>'
+                f'<div style="font-size:13px;color:#9fb0c4;margin-top:5px;">{escape(tr("answer.choice_aim_prefix"))}{aim}</div>'
                 if aim else ''
             )
             blocks.append(
                 '<table width="100%" cellspacing="0" cellpadding="11" '
                 f'style="background:#1c232e;border:1px solid #293241;border-left:4px solid {col};margin-bottom:9px;">'
                 '<tr><td>'
-                f'<div style="font-size:11px;color:{col};font-weight:bold;margin-bottom:5px;letter-spacing:0.3px;">候補 {idx}</div>'
+                f'<div style="font-size:11px;color:{col};font-weight:bold;margin-bottom:5px;letter-spacing:0.3px;">{escape(tr("answer.choice_item_prefix"))}{idx}</div>'
                 f'<div style="font-size:16px;font-weight:bold;color:#ffffff;line-height:1.5;">{question}</div>'
                 f'{aim_html}'
                 '</td></tr></table>'
@@ -311,7 +315,7 @@ def _render_choice_cards_html(payload: dict, accent: str = '#c2db89') -> str:
 
     caution = payload.get('caution', '')
     if caution:
-        blocks.append(_render_caution_box(caution, '注意'))
+        blocks.append(_render_caution_box(caution))
 
     extras = payload.get('extras') or []
     if extras:
