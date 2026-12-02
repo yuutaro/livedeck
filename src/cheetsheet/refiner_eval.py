@@ -216,6 +216,7 @@ async def evaluate_refiner_on_stt_report(
     """Run a TranscriptRefiner sequentially over `stt_report.raw_chunks` and score against gold turns."""
     active_refiner = refiner or build_refiner(refiner_id, llm_config)
     glossary_hints: tuple[str, ...] = ()
+    product_readings: tuple[tuple[str, str], ...] = ()
     glossary_terms: list[str] = []
     term_aliases: dict[str, tuple[str, ...]] = {}
     workspace_name = stt_report.workspace_name
@@ -230,6 +231,10 @@ async def evaluate_refiner_on_stt_report(
         )
         glossary_terms = [e.term for e in entries if e.term.strip()]
         term_aliases = load_workspace_term_aliases(workspace_dir)
+        try:
+            product_readings = ws.load_index().product_readings()
+        except Exception:
+            product_readings = ()
 
     state = DialogueState()
     sorted_chunks = sorted(stt_report.raw_chunks, key=lambda c: (c.start_ns, c.end_ns))
@@ -258,6 +263,7 @@ async def evaluate_refiner_on_stt_report(
                 state,
                 speaker,
                 glossary=glossary_hints,
+                products=product_readings,
                 target_unit_ids=(turn_id,),
             )
             elapsed_ms = (monotonic_ns() - t0) / 1_000_000

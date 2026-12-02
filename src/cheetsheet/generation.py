@@ -125,6 +125,7 @@ async def analyze_and_generate(
     working = state.clone()
     catalog = search.catalog() if hasattr(search, 'catalog') else ()
     glossary = search.glossary_hints() if hasattr(search, 'glossary_hints') else ()
+    products = search.product_readings() if hasattr(search, 'product_readings') else ()
     if refiner is not None and working.pending_interviewer_ids:
         try:
             ref_timeout = getattr(getattr(refiner, 'spec', None), 'timeout_s', 8.0)
@@ -134,6 +135,7 @@ async def analyze_and_generate(
                     working,
                     Speaker.INTERVIEWER,
                     glossary=glossary,
+                    products=products,
                     target_unit_ids=working.pending_interviewer_ids,
                 )
             if ref_result.changed:
@@ -147,7 +149,7 @@ async def analyze_and_generate(
         timeout_s = getattr(getattr(analyzer, 'spec', None), 'timeout_s', 12.0)
         async with asyncio.timeout(timeout_s):
             analysis = await invoke_analyzer(analyzer, working, settings, catalog=catalog, glossary=glossary,
-                                             products=search.product_readings() if hasattr(search, 'product_readings') else ())
+                                             products=products)
     except TimeoutError:
         return None, None, '対話状態の解析がタイムアウトしました。'
     except LLMError as exc:

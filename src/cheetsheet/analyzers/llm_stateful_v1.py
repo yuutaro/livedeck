@@ -38,9 +38,9 @@ def _build_llm_instructions(tags: TagRegistry) -> str:
   - 冒頭の挨拶・音声/映像の接続確認（例：「本日はお時間いただきありがとうございます。音声と映像大丈夫ですか？」）は wait にせず、`shift` + `parts: [{{"intent": "opening", "question": ""}}]`（opening タグが無効な場合は `no_action`）で確定する。
   - 面接の終了案内・今後の結果連絡・締めの挨拶（例：「ちょうどお時間になりましたので、最後に今後のご案内をさせていただきます…」「本日はありがとうございました」）は wait にせず、`shift` + `parts: [{{"intent": "closing", "question": ""}}]`（closing タグが無効な場合は `no_action`）で確定し、直前の逆質問などの話題から明確に切り離す。
 
-# 質問の統合と自然な補正（resolved_question）
-- action が continue / shift かつ実効的な意図タグ（no_action 以外）があるとき、「未確定の面接官発話」に含まれる分断された発話を 1 つの簡潔で自然な質問文（1〜2文）に統合する。
-- 明らかな音声認識の同音誤変換があれば会話文脈に沿って自然に補正してよいが、発話にない質問や新事実を勝手に補わない。
+# 質問の統合（resolved_question）
+- action が continue / shift かつ実効的な意図タグ（no_action 以外）があるとき、「未確定の面接官発話」（`shift_start_unit_id` を指定した場合はそれ以降）を 1 つの簡潔で自然な質問文（1〜2文）に統合する。発話にない質問や新事実を勝手に補わない。
+- 誤字・固有名詞・商品名の訂正は前段の文章整形器（Refiner）の責務であり、ここでは発話テキストをそのまま前提として対話構造の判断（話題遷移・タイトル・意図分類・質問統合）に専念する。
 - action が wait のときは resolved_question を空文字 ""、parts を空配列 [] にする。no_action のみのときは resolved_question を空文字 "" にする。
 
 # 意図タグ（parts[].intent）と境界ルール
@@ -111,7 +111,7 @@ class LLMDialogueAnalyzer:
         catalog: Sequence[str] = (),
         glossary: Sequence[str] = (),
     ) -> TurnAnalysis:
-        del settings
+        del settings, glossary
         pending = state.pending_interviewer_units()
         if not pending:
             return TurnAnalysis(action=TurnAction.WAIT)
@@ -140,14 +140,13 @@ class LLMDialogueAnalyzer:
         }
         if catalog:
             payload['応募者資料の話題カタログ'] = list(catalog[:48])
-        if glossary:
-            payload['固有名詞・重要語辞書'] = list(glossary[:32])
         try:
             raw = await self._complete(self._instructions(), payload, _build_llm_schema(self.tags))
             return _normalize_analysis(
                 raw,
                 pending_ids=tuple(unit.unit_id for unit in pending),
                 pending_text='\n'.join(unit.text for unit in pending),
+                pending_texts=tuple(unit.text for unit in pending),
                 has_active_topic=active is not None,
                 tags=self.tags,
                 active_topic_intents=() if active is None else active.intents,

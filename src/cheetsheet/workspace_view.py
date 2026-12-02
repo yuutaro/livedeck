@@ -1197,7 +1197,7 @@ class WorkspacePage(QWidget):
         a_layout = QVBoxLayout(ana_card)
         a_layout.setContentsMargins(12, 8, 12, 8)
         a_layout.setSpacing(4)
-        a_hdr = QLabel('アナライザ注入プレビュー (ASR補正ヒント)')
+        a_hdr = QLabel('文章整形器 (Refiner) 注入プレビュー (誤字・固有名詞補正ヒント)')
         a_hdr.setObjectName('wsSectionLabel')
         self.glossary_hints_view = QPlainTextEdit()
         self.glossary_hints_view.setObjectName('wsExcerpt')

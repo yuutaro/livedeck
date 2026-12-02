@@ -672,6 +672,7 @@ def _normalize_analysis(
     has_active_topic: bool,
     tags: TagRegistry,
     active_topic_intents: Sequence[str] = (),
+    pending_texts: Sequence[str] = (),
 ) -> TurnAnalysis:
     action_str = str(raw.get('action') or 'wait').strip()
     try:
@@ -729,7 +730,11 @@ def _normalize_analysis(
     if is_no_action:
         resolved_question = ''
     elif not resolved_question:
-        resolved_question = pending_text
+        if shift_start_unit_id and pending_texts and len(pending_texts) == len(pending_ids):
+            split_idx = pending_ids.index(shift_start_unit_id)
+            resolved_question = '\n'.join(t.strip() for t in pending_texts[split_idx:] if t.strip()) or pending_text
+        else:
+            resolved_question = pending_text
 
     return TurnAnalysis(
         action=action,

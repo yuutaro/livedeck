@@ -160,6 +160,27 @@ def test_llm_refiner_merge_typo_fix_and_safe_fallback():
     assert res_bad.changed is False
     assert res_bad.warning == 'partial_coverage'
 
+    # Product reading candidates are forwarded in payload when phonetically similar spans exist
+    seen_payloads: list[dict] = []
+
+    class CaptureRefiner(LLMTranscriptRefiner):
+        async def _complete(self, instructions, payload, schema):
+            del instructions, schema
+            seen_payloads.append(payload)
+            return {'units': [{'text': '澄み茶のパッケージを見ました。', 'source_unit_ids': ['t1'], 'merge_with_previous': False}]}
+
+    st_prod = DialogueState()
+    st_prod.record('t1', Utterance(Speaker.INTERVIEWER, 0, 2_000_000_000, 'すみちゃのパッケージを見ました。'))
+    cap = CaptureRefiner(LLMConfig(base_url='http://localhost/v1', model='mock'))
+    res_prod = asyncio.run(cap.refine(
+        st_prod,
+        Speaker.INTERVIEWER,
+        products=(('澄み茶', 'すみちゃ'), ('無関係飲料', 'むかんけいいんりょう')),
+    ))
+    assert res_prod.changed is True
+    assert seen_payloads and '商品名表記候補' in seen_payloads[0]
+    assert any(c['商品名'] == '澄み茶' for c in seen_payloads[0]['商品名表記候補'])
+
 
 def test_refiner_eval_results_and_charts(tmp_path: Path):
     stt_report = STTEvalReport(

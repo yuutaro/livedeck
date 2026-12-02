@@ -14,7 +14,7 @@ from ..taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 if TYPE_CHECKING:
     from ..dialogue import DialogueState, TurnAnalysis
 
-DEFAULT_ANALYZER = 'llm_product_fidelity_v1'
+DEFAULT_ANALYZER = 'llm_stateful_v1'
 
 
 @dataclass(frozen=True, slots=True)

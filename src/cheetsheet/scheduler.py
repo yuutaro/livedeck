@@ -25,6 +25,7 @@ class BackgroundRefinementWorker(QThread):
         state: DialogueState,
         *,
         glossary: Sequence[str] = (),
+        products: Sequence[tuple[str, str]] = (),
         target_unit_ids: tuple[str, ...] = (),
         parent: QObject | None = None,
     ) -> None:
@@ -34,6 +35,7 @@ class BackgroundRefinementWorker(QThread):
         self.refiner = refiner
         self.state = state.clone()
         self.glossary = tuple(glossary)
+        self.products = tuple(products)
         self.target_unit_ids = tuple(target_unit_ids)
         self._loop = None
         self._task = None
@@ -60,6 +62,7 @@ class BackgroundRefinementWorker(QThread):
                     self.state,
                     self.speaker,
                     glossary=self.glossary,
+                    products=self.products,
                     target_unit_ids=self.target_unit_ids,
                 )
         except Exception:
@@ -155,6 +158,7 @@ class TurnPipelineScheduler(QObject):
         backchannel: bool,
         refiner: TranscriptRefiner | None,
         glossary: Sequence[str] = (),
+        products: Sequence[tuple[str, str]] = (),
     ) -> bool:
         """Apply 0ms local refinement synchronously or proactively schedule async LLM refinement.
 
@@ -176,7 +180,14 @@ class TurnPipelineScheduler(QObject):
             return False
 
         # Proactively refine every finalized substantive chunk in the background (both USER & INTERVIEWER).
-        self._schedule_bg_refinement(speaker, state, refiner, glossary=glossary, target_unit_ids=(unit_id,))
+        self._schedule_bg_refinement(
+            speaker,
+            state,
+            refiner,
+            glossary=glossary,
+            products=products,
+            target_unit_ids=(unit_id,),
+        )
         return False
 
     def _emit_lane_state(self, speaker: Speaker, running: bool, unit_ids: tuple[str, ...]) -> None:
@@ -192,6 +203,7 @@ class TurnPipelineScheduler(QObject):
         refiner: TranscriptRefiner,
         *,
         glossary: Sequence[str] = (),
+        products: Sequence[tuple[str, str]] = (),
         target_unit_ids: tuple[str, ...] = (),
     ) -> None:
         self._bg_rev[speaker] += 1
@@ -204,6 +216,7 @@ class TurnPipelineScheduler(QObject):
             refiner,
             state,
             glossary=glossary,
+            products=products,
             target_unit_ids=target_unit_ids,
             parent=self,
         )

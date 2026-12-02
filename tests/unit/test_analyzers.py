@@ -23,7 +23,7 @@ from eval.runners.run_eval import main as run_eval_cli
 def test_builtin_analyzers_registered_and_llm_config_enforced():
     ids = [spec.id for spec in list_analyzers()]
     assert set(ids) == {'llm_product_fidelity_v1', 'llm_stateful_v1', 'heuristic_offline'}
-    assert DEFAULT_ANALYZER == 'llm_product_fidelity_v1'
+    assert DEFAULT_ANALYZER == 'llm_stateful_v1'
     spec = get_analyzer_spec(DEFAULT_ANALYZER)
     assert spec.requires_llm is True
     with pytest.raises(ValueError, match='LLM 設定が必要'):
@@ -31,9 +31,9 @@ def test_builtin_analyzers_registered_and_llm_config_enforced():
     assert run_eval_cli(['--list-analyzers']) == 0
 
 
-def test_default_analyzer_builds_product_fidelity():
+def test_default_analyzer_builds_stateful_v1():
     config = LLMConfig(base_url='http://localhost/v1', model='test-model')
-    assert build_analyzer(config=config).spec.id == 'llm_product_fidelity_v1'
+    assert build_analyzer(config=config).spec.id == 'llm_stateful_v1'
 
 
 def test_custom_analyzer_registration_and_parallel_execution():

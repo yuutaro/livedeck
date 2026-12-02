@@ -89,6 +89,7 @@ async def invoke_refiner(
     speaker: Speaker,
     *,
     glossary: Sequence[str] = (),
+    products: Sequence[tuple[str, str]] = (),
     target_unit_ids: tuple[str, ...] = (),
 ) -> RefinementResult:
     """Invoke `refiner.refine`, forwarding optional kwargs only when accepted."""
@@ -97,6 +98,8 @@ async def invoke_refiner(
     kwargs: dict[str, object] = {}
     if has_var_kw or 'glossary' in sig.parameters:
         kwargs['glossary'] = glossary
+    if has_var_kw or 'products' in sig.parameters:
+        kwargs['products'] = products
     if has_var_kw or 'target_unit_ids' in sig.parameters:
         kwargs['target_unit_ids'] = target_unit_ids
     return await refiner.refine(state, speaker, **kwargs)

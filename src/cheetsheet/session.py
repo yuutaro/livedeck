@@ -567,6 +567,7 @@ class Session(QObject):
                     first_token_prob=float(first_prob) if first_prob is not None else None,
                 )
                 glossary = self._search.glossary_hints() if (self._search is not None and hasattr(self._search, 'glossary_hints')) else ()
+                products = self._search.product_readings() if (self._search is not None and hasattr(self._search, 'product_readings')) else ()
                 self.scheduler.handle_final_unit(
                     self.dialogue,
                     speaker,
@@ -574,6 +575,7 @@ class Session(QObject):
                     backchannel=recorded.backchannel,
                     refiner=self._refiner,
                     glossary=glossary,
+                    products=products,
                 )
                 if self._avoid_repetition and speaker is Speaker.USER and not recorded.backchannel:
                     # When LLM refiner is active, spoken_points will also be refreshed after refinement completes.

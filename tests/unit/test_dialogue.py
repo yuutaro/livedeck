@@ -524,3 +524,23 @@ def test_apply_refinement_does_not_requeue_unchanged_consumed_unit():
     ))
     assert state.pending_interviewer_ids == ()
     assert state.resolve_unconsumed_interviewer_ids(('t0021',)) == ()
+
+
+def test_normalize_analysis_empty_resolved_question_respects_shift_start_unit_id():
+    res = _normalize_analysis(
+        {
+            'action': 'shift',
+            'topic_label': 'アルバイトエピソード',
+            'resolved_question': '',
+            'shift_start_unit_id': 't0045',
+            'parts': [{'intent': 'experience', 'question': ''}],
+        },
+        pending_ids=('t0044', 't0045'),
+        pending_text='なるほどですね。\n駅前スーパーの品出しアルバイトについて教えてください。',
+        pending_texts=('なるほどですね。', '駅前スーパーの品出しアルバイトについて教えてください。'),
+        has_active_topic=True,
+        tags=DEFAULT_TAG_REGISTRY,
+    )
+    assert res.action == TurnAction.SHIFT
+    assert res.shift_start_unit_id == 't0045'
+    assert res.resolved_question == '駅前スーパーの品出しアルバイトについて教えてください。'

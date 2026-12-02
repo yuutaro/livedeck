@@ -35,8 +35,9 @@ _INSTRUCTIONS = '''日本語の採用面接における音声文字起こしチ�
    - 結合時、チャンク境界に音声認識が誤挿入した不自然な句点 `。`（例：`グループチャットに。マルガル店`）は自然な読点 `、` または無句点に整える。
    - **非結合（重要）**：面接官の「前回の回答への感想・称賛・要約（例：なるほど〜ですね、ありがとうございます）」と「次の新しい質問・話題転換（例：ちなみに〜、じゃあ次に〜、あと〜、僕の方から〜）」は**必ず別吹き出し（`merge_with_previous: false`）**にする。
 2. **分割**：1 チャンク内に明確に独立した 2 つの話題・質問・文のまとまりが押し込まれている場合のみ、自然な境界で分割して複数 unit にする。不要な細分化はしない。
-3. **誤字修正（確度ヒントの活用）**：
-   - `uncertain_spans` に挙げられた語句は音声認識モデルが迷った低確度箇所である。会話文脈と「固有名詞・重要語辞書」から最優先で誤字修正を検討する（例：`請求`/`清境`/`盛況`→`生協`、`仙人`→`専任`、`者宅`→`社宅`、`若返し`→`若緒市`、`ひな出し`→`品出し`）。
+3. **誤字・固有名詞・商品名修正（確度ヒントと辞書の活用）**：
+   - `uncertain_spans` に挙げられた語句は音声認識モデルが迷った低確度箇所である。会話文脈と「固有名詞・重要語辞書」から最優先で誤字修正を検討する（例：`請求`/`清境`/`盛況`→`生協`、`仙人`→`専任`、`者宅`→`社宅`、`若返し`/`若葉`→`若緒市`、`ひな出し`→`品出し`）。
+   - `商品名表記候補` が提示された場合は、会話文脈上その商品を指す音声認識の誤変換・かな表記（例：`すみちゃ`→`澄み茶`）であれば**積極的に正しい商品名表記へ修正する**（人名・企業名・全く別の語である場合のみ除外）。
    - `uncertain_spans` 以外でも、文脈上明白な同音誤変換（例：`両半チャネル`→`量販チャネル`、`メカ`→`メーカー`、`スパ`→`スーパー`、`新浜支社`→`新居浜支社`）は修正してよい。
 4. **捏造・過剰置換・欠落の禁止**：
    - 発話に含まれない事実・数値・ツール名・理由・質問を絶対に追加しない。
@@ -278,6 +279,7 @@ class LLMTranscriptRefiner:
         speaker: Speaker,
         *,
         glossary: Sequence[str] = (),
+        products: Sequence[tuple[str, str]] = (),
         target_unit_ids: tuple[str, ...] = (),
     ) -> RefinementResult:
         prev_unit, targets = _select_targets(state, speaker, target_unit_ids)
@@ -313,6 +315,21 @@ class LLMTranscriptRefiner:
         }
         if glossary:
             payload['固有名詞・重要語辞書'] = list(glossary[:32])
+        if products:
+            from ..analyzers.llm_product_fidelity_v1 import _options, _product_keys
+
+            combined = '\n'.join(u.text for u in targets)
+            prod_keys = [(name, _product_keys(name, reading)) for name, reading in products]
+            opts = _options(combined, [u.text for u in targets], prod_keys)
+            if opts:
+                seen_pairs: set[tuple[str, str]] = set()
+                cand_rows: list[dict[str, str]] = []
+                for opt in opts:
+                    pair = (opt.source, opt.name)
+                    if pair not in seen_pairs:
+                        seen_pairs.add(pair)
+                        cand_rows.append({'原表記': opt.source, '商品名': opt.name})
+                payload['商品名表記候補'] = cand_rows[:12]
 
         t0 = monotonic_ns()
         try:
