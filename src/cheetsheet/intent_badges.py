@@ -208,7 +208,7 @@ class IntentBadges(QWidget):
                 chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
                 chip.setStyleSheet(
                     f'QLabel {{color:{color}; background:#252d39; border:1px solid {color};'
-                    ' border-radius:8px; padding:2px 7px; font-size:11px; font-weight:600;}}'
+                    ' border-radius:8px; padding:2px 7px; font-size:11px; font-weight:600;}'
                 )
                 chip.setToolTip(f'判定：{name}')
                 row.addWidget(chip)
