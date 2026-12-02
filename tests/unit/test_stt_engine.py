@@ -134,3 +134,92 @@ def test_skip_interim_under_backlog_preserves_final_output():
     assert [e["type"] for e in events] == ["final"]
     assert events[0]["text"] == "n=8"
     assert len(calls) == 1
+
+
+def test_model_dependent_segmenter_registry_and_compatibility():
+    from cheetsheet.stt import (
+        default_segmenter_for,
+        is_segmenter_compatible,
+        list_segmenters_for,
+        resolve_segmenter_id,
+    )
+
+    assert is_segmenter_compatible('qwen3_asr', 'vad_region_v1') is True
+    assert is_segmenter_compatible('qwen3_asr', 'vad_region_window_v1') is True
+    assert is_segmenter_compatible('kotoba', 'vad_region_v1') is False
+    assert is_segmenter_compatible('faster_whisper', 'vad_region_window_v1') is False
+    assert is_segmenter_compatible('kotoba', 'soft_pause_6s_cap18_relax_v1') is True
+
+    qwen_ids = [s.id for s in list_segmenters_for('qwen3_asr')]
+    assert 'vad_region_v1' in qwen_ids and 'vad_region_window_v1' in qwen_ids
+    assert qwen_ids[0] == default_segmenter_for('qwen3_asr')
+
+    kotoba_ids = [s.id for s in list_segmenters_for('kotoba')]
+    assert 'vad_region_v1' not in kotoba_ids
+    assert kotoba_ids[0] == default_segmenter_for('kotoba')
+    assert resolve_segmenter_id('kotoba', 'auto') == default_segmenter_for('kotoba')
+
+
+def test_vad_region_v1_does_not_split_on_short_breath_pause():
+    from cheetsheet.stt import SegmenterConfig, build_segmenter
+    from cheetsheet.stt_engine import SAMPLE_RATE
+
+    events = []
+    decode_lens = []
+    seg = build_segmenter(
+        'vad_region_v1',
+        lambda data: decode_lens.append(len(data) // 2) or f'frames={len(data) // 2}',
+        events.append,
+        SegmenterConfig(silence_frames=8800, interim_frames=19200, cap_frames=12 * SAMPLE_RATE),
+    )
+    # 7s of speech + 300ms breath pause (4800 frames < 8800) + 2s speech + 600ms final silence
+    step = 1600  # 100ms (< MAX_CHUNK)
+    cursor = 0
+    for _ in range(70):
+        seg.audio('u', cursor, pcm(800, step))
+        cursor += step
+    for _ in range(3):
+        seg.audio('u', cursor, pcm(0, step))
+        cursor += step
+    for _ in range(20):
+        seg.audio('u', cursor, pcm(800, step))
+        cursor += step
+    for _ in range(6):
+        seg.audio('u', cursor, pcm(0, step))
+        cursor += step
+
+    finals = [e for e in events if e['type'] == 'final']
+    assert len(finals) == 1
+    assert finals[0]['reason'] == 'pause'
+    assert finals[0]['pause'] is True
+    assert finals[0]['end_frame'] == cursor
+
+
+def test_vad_region_window_v1_uses_trailing_window_for_interim_and_full_audio_for_final():
+    from cheetsheet.stt import SegmenterConfig, build_segmenter
+    from cheetsheet.stt_engine import SAMPLE_RATE
+
+    events = []
+    decode_calls: list[int] = []
+    seg = build_segmenter(
+        'vad_region_window_v1',
+        lambda data: decode_calls.append(len(data) // 2) or f'len={len(data) // 2}',
+        events.append,
+        SegmenterConfig(silence_frames=8800, interim_frames=SAMPLE_RATE, cap_frames=12 * SAMPLE_RATE),
+    )
+    # Feed 11s of continuous speech -> interims past 8s must decode only 8s window
+    step = 1600  # 100ms
+    cursor = 0
+    for _ in range(110):
+        seg.audio('u', cursor, pcm(800, step))
+        cursor += step
+    # Final silence triggers full-region decode (> 11s)
+    for _ in range(6):
+        seg.audio('u', cursor, pcm(0, step))
+        cursor += step
+
+    interims = [e for e in events if e['type'] == 'interim']
+    finals = [e for e in events if e['type'] == 'final']
+    assert len(finals) == 1
+    assert any(e['text'] == f'len={8 * SAMPLE_RATE}' for e in interims)
+    assert finals[0]['text'] == f'len={cursor}'

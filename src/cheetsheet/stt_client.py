@@ -30,6 +30,8 @@ class LocalSTT(QObject):
         self.root = root
         self._custom_command = command
         self._initial_prompt = initial_prompt.strip()
+        self._backend = ""
+        self._segmenter = "auto"
         self.command = self._build_command()
         self.process = QProcess(self)
         self.process.setWorkingDirectory(str(root))
@@ -56,15 +58,30 @@ class LocalSTT(QObject):
         cmd: list[str] = [
             str(self.root / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
         ]
-        if qwen_dir.is_dir():
-            cmd.extend(["--backend", "qwen3_asr", "--model", str(qwen_dir)])
-        elif kotoba_dir.is_dir():
+        backend = self._backend
+        if not backend:
+            backend = "qwen3_asr" if qwen_dir.is_dir() else ("kotoba" if kotoba_dir.is_dir() else "qwen3_asr")
+        if backend == "qwen3_asr":
+            model_arg = str(qwen_dir) if qwen_dir.is_dir() else "Qwen/Qwen3-ASR-1.7B"
+            cmd.extend(["--backend", "qwen3_asr", "--model", model_arg])
+        elif backend == "kotoba":
             cmd.extend(["--backend", "kotoba", "--model-dir", str(kotoba_dir)])
         else:
-            cmd.extend(["--backend", "qwen3_asr", "--model", "Qwen/Qwen3-ASR-1.7B"])
+            cmd.extend(["--backend", backend])
+        if self._segmenter:
+            cmd.extend(["--segmenter", self._segmenter])
         if self._initial_prompt:
             cmd.extend(["--initial-prompt", self._initial_prompt])
         return tuple(cmd)
+
+    def set_stt_options(self, *, backend: str = "", segmenter: str = "auto") -> bool:
+        b = backend.strip()
+        s = segmenter.strip() or "auto"
+        changed = (b != self._backend) or (s != self._segmenter)
+        self._backend = b
+        self._segmenter = s
+        self.command = self._build_command()
+        return changed
 
     def set_initial_prompt(self, prompt: str) -> bool:
         cleaned = prompt.strip()

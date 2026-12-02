@@ -94,6 +94,8 @@ register_asr_backend(
         description='ローカル HuggingFace Transformers 版 Kotoba-Whisper v2.0（CUDA / CPU 両対応）。',
         requires_network=False,
         supports_cpu=True,
+        default_segmenter='soft_pause_6s_cap18_relax_v1',
+        max_chunk_sec=30,
     ),
     _build_kotoba,
 )
@@ -105,6 +107,8 @@ register_asr_backend(
         description='CTranslate2 量子化による高速ローカル推論。CPU INT8 でも実用的に動作（既定: kotoba-whisper-v2.0-faster）。',
         requires_network=False,
         supports_cpu=True,
+        default_segmenter='soft_pause_6s_cap18_relax_v1',
+        max_chunk_sec=30,
     ),
     _build_faster_whisper,
 )
@@ -116,6 +120,8 @@ register_asr_backend(
         description='ローカル Qwen3-ASR（既定: Qwen3-ASR-1.7B）。48トークン上限なしで固有名詞 context を注入可能。',
         requires_network=False,
         supports_cpu=True,
+        default_segmenter='soft_pause_6s_cap18_relax_v1',
+        max_chunk_sec=None,
     ),
     _build_qwen3_asr,
 )
@@ -127,6 +133,8 @@ register_asr_backend(
         description='外部 /v1/audio/transcriptions エンドポイント（大学 GPU サーバ・Whisper API 等）へ委譲。',
         requires_network=True,
         supports_cpu=True,
+        default_segmenter='soft_pause_6s_cap18_relax_v1',
+        max_chunk_sec=30,
     ),
     _build_openai_api,
 )

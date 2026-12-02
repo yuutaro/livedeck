@@ -30,7 +30,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .stt import DEFAULT_ASR_BACKEND, DEFAULT_SEGMENTER, list_asr_backends, list_segmenters
+from .stt import (
+    DEFAULT_ASR_BACKEND,
+    DEFAULT_SEGMENTER,
+    default_segmenter_for,
+    is_segmenter_compatible,
+    list_asr_backends,
+    list_segmenters_for,
+)
 from .stt_charts import STTChartCanvas, filter_stt_records
 from .stt_eval import (
     STTChunk,
@@ -514,13 +521,19 @@ class STTEvalPage(QWidget):
         self.backend_combo.setAccessibleName('ASR モデル / バックエンド')
         self.backend_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.backend_combo.setMinimumContentsLength(8)
-        self.refresh_backends()
 
         self.segmenter_combo = QComboBox()
         self.segmenter_combo.setAccessibleName('STT セグメンタ')
         self.segmenter_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.segmenter_combo.setMinimumContentsLength(8)
-        self.refresh_segmenters()
+
+        self.show_all_segmenters_check = QCheckBox('全セグメンタ')
+        self.show_all_segmenters_check.setToolTip('選択中の ASR モデル以外のセグメンタも比較用に表示する')
+        self.show_all_segmenters_check.toggled.connect(lambda _checked: self.refresh_segmenters())
+
+        self.refresh_backends()
+        self.backend_combo.currentIndexChanged.connect(self._on_backend_changed)
+        self.refresh_segmenters(selected=default_segmenter_for(self.backend_combo.currentData() or DEFAULT_ASR_BACKEND))
 
         self.device_combo = QComboBox()
         self.device_combo.setAccessibleName('STT デバイス')
@@ -550,7 +563,7 @@ class STTEvalPage(QWidget):
 
         for widget in (
             self.audio_label, self.pick_audio_btn,
-            self.backend_combo, self.segmenter_combo,
+            self.backend_combo, self.segmenter_combo, self.show_all_segmenters_check,
             self.device_combo, self.vad_combo,
             QLabel('無音'), self.interviewer_silence_spin,
             QLabel('上限'), self.cap_sec_spin,
@@ -766,13 +779,26 @@ class STTEvalPage(QWidget):
             self.backend_combo.setItemData(self.backend_combo.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
         self.backend_combo.setCurrentIndex(max(0, self.backend_combo.findData(target)))
 
+    def _on_backend_changed(self):
+        backend = self.backend_combo.currentData() or DEFAULT_ASR_BACKEND
+        self.refresh_segmenters(selected=default_segmenter_for(backend))
+
     def refresh_segmenters(self, selected: str | None = None):
-        target = selected or self.segmenter_combo.currentData() or DEFAULT_SEGMENTER
+        backend = self.backend_combo.currentData() or DEFAULT_ASR_BACKEND
+        include_all = self.show_all_segmenters_check.isChecked()
+        model_default = default_segmenter_for(backend)
+        target = selected or self.segmenter_combo.currentData() or model_default
         self.segmenter_combo.clear()
-        for spec in list_segmenters():
-            self.segmenter_combo.addItem(spec.label, spec.id)
+        for spec in list_segmenters_for(backend, include_incompatible=include_all):
+            prefix = '[既定] ' if spec.id == model_default else (
+                '' if is_segmenter_compatible(backend, spec.id) else '[他モデル向け] '
+            )
+            self.segmenter_combo.addItem(f'{prefix}{spec.label}', spec.id)
             self.segmenter_combo.setItemData(self.segmenter_combo.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
-        self.segmenter_combo.setCurrentIndex(max(0, self.segmenter_combo.findData(target)))
+        idx = self.segmenter_combo.findData(target)
+        if idx < 0:
+            idx = self.segmenter_combo.findData(model_default)
+        self.segmenter_combo.setCurrentIndex(max(0, idx))
 
     def set_workspace(self, workspace):
         self.workspace = workspace
@@ -818,6 +844,7 @@ class STTEvalPage(QWidget):
         self.pick_audio_btn.setEnabled(not running)
         self.backend_combo.setEnabled(not running)
         self.segmenter_combo.setEnabled(not running)
+        self.show_all_segmenters_check.setEnabled(not running)
         self.device_combo.setEnabled(not running)
         self.vad_combo.setEnabled(not running)
         self.interviewer_silence_spin.setEnabled(not running)

@@ -464,7 +464,7 @@ def run_worker(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", default=DEFAULT_ASR_BACKEND, help=f"ASR backend ID (default: {DEFAULT_ASR_BACKEND})")
-    parser.add_argument("--segmenter", default=DEFAULT_SEGMENTER, help=f"Segmenter strategy ID (default: {DEFAULT_SEGMENTER})")
+    parser.add_argument("--segmenter", default="auto", help="Segmenter strategy ID or 'auto' (model default)")
     parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     parser.add_argument("--model-dir", type=Path, help="Local Kotoba-Whisper model directory (for --backend kotoba)")
     parser.add_argument("--model", default="", help="Model ID for faster_whisper or openai_api")
@@ -502,12 +502,13 @@ def main(argv: list[str] | None = None) -> int:
     interviewer_silence_frames = max(1, int(args.interviewer_silence_ms * SAMPLE_RATE / 1000))
     interim_frames = 0 if args.interim_ms <= 0 else max(1, int(args.interim_ms * SAMPLE_RATE / 1000))
     cap_frames = max(SAMPLE_RATE, int(args.cap_sec * SAMPLE_RATE))
+    from .stt import resolve_segmenter_id
     return run_worker(
         make_decoder,
         sys.stdin,
         sys.stdout,
         load_vad=lambda: _load_vad_mode(args.vad),
-        segmenter_id=args.segmenter,
+        segmenter_id=resolve_segmenter_id(args.backend, args.segmenter),
         silence_frames=silence_frames,
         interviewer_silence_frames=interviewer_silence_frames,
         interim_frames=interim_frames,

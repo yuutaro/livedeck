@@ -7,7 +7,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
-from cheetsheet.stt import DEFAULT_ASR_BACKEND, DEFAULT_SEGMENTER, list_asr_backends, list_segmenters
+from cheetsheet.stt import (
+    DEFAULT_ASR_BACKEND,
+    list_asr_backends,
+    list_segmenters,
+    resolve_segmenter_id,
+)
 from cheetsheet.stt_eval import (
     compare_stt_reports,
     export_stt_conversation,
@@ -30,7 +35,7 @@ def build_parser(repo_root: Path) -> argparse.ArgumentParser:
                         help='Directory containing timeline.json, interviewer.wav, and applicant.wav')
     parser.add_argument('--workspace', type=Path, help='Optional workspace directory (for glossary & session export)')
     parser.add_argument('--backend', default=DEFAULT_ASR_BACKEND, help=f'ASR backend ID (default: {DEFAULT_ASR_BACKEND})')
-    parser.add_argument('--segmenter', default=DEFAULT_SEGMENTER, help=f'Segmenter strategy ID (default: {DEFAULT_SEGMENTER})')
+    parser.add_argument('--segmenter', default='auto', help="Segmenter strategy ID or 'auto' (model default)")
     parser.add_argument('--list-backends', action='store_true', help='List registered ASR backends and exit')
     parser.add_argument('--list-segmenters', action='store_true', help='List registered segmenter strategies and exit')
     parser.add_argument('--device', choices=('auto', 'cuda', 'cpu'), default='auto')
@@ -116,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         repo_root=repo_root,
         workspace_dir=args.workspace,
         backend=args.backend,
-        segmenter=args.segmenter,
+        segmenter=resolve_segmenter_id(args.backend, args.segmenter),
         device=args.device,
         model_dir=args.model_dir,
         model=args.model,

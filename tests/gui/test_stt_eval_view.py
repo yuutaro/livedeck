@@ -74,6 +74,16 @@ def test_stt_eval_page_two_tabs_inspector_and_matplotlib_report(qt_app, tmp_path
     assert page.conversation_view.bubble_count() == 4
     assert page.segmenter_combo.count() >= 3
     assert page.backend_combo.count() >= 3
+
+    # Model-dependent segmenter filtering: qwen3_asr includes vad_region_v1, kotoba hides it unless show_all is checked
+    page.backend_combo.setCurrentIndex(page.backend_combo.findData('qwen3_asr'))
+    assert page.segmenter_combo.findData('vad_region_v1') >= 0
+    assert page.segmenter_combo.findData('vad_region_window_v1') >= 0
+    page.backend_combo.setCurrentIndex(page.backend_combo.findData('kotoba'))
+    assert page.segmenter_combo.findData('vad_region_v1') == -1
+    page.show_all_segmenters_check.setChecked(True)
+    assert page.segmenter_combo.findData('vad_region_v1') >= 0
+    page.show_all_segmenters_check.setChecked(False)
     assert '分割倍率' in page.summary_bar.text()
     assert 'トリガー再現' in page.summary_bar.text()
     assert 'reason=cap' in page.chunks_view.toPlainText()

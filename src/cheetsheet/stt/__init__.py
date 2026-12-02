@@ -18,6 +18,8 @@ class SegmenterSpec:
     id: str
     label: str
     description: str
+    supported_backends: tuple[str, ...] = ()
+    max_segment_sec: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +91,8 @@ class ASRSpec:
     description: str
     requires_network: bool = False
     supports_cpu: bool = True
+    default_segmenter: str = DEFAULT_SEGMENTER
+    max_chunk_sec: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +143,56 @@ def build_asr_decoder(backend_id: str, config: ASRConfig) -> Callable[[bytes], s
         raise ValueError(f'不明な ASR バックエンドです: {backend_id}（利用可能: {available}）')
     _, factory = entry
     return factory(config)
+
+
+def default_segmenter_for(backend_id: str) -> str:
+    """Return the recommended default segmenter ID for the given ASR backend."""
+    entry = _ASR_REGISTRY.get(backend_id)
+    if entry is None:
+        return DEFAULT_SEGMENTER
+    spec = entry[0]
+    if spec.default_segmenter and spec.default_segmenter in _SEGMENTER_REGISTRY:
+        return spec.default_segmenter
+    return DEFAULT_SEGMENTER
+
+
+def is_segmenter_compatible(backend_id: str, segmenter_id: str) -> bool:
+    """Return True when `segmenter_id` is compatible with `backend_id`."""
+    seg_entry = _SEGMENTER_REGISTRY.get(segmenter_id)
+    if seg_entry is None:
+        return False
+    seg_spec = seg_entry[0]
+    if seg_spec.supported_backends and backend_id not in seg_spec.supported_backends:
+        return False
+    asr_entry = _ASR_REGISTRY.get(backend_id)
+    if asr_entry is not None:
+        asr_spec = asr_entry[0]
+        if (
+            asr_spec.max_chunk_sec is not None
+            and seg_spec.max_segment_sec is not None
+            and seg_spec.max_segment_sec > asr_spec.max_chunk_sec
+        ):
+            return False
+    return True
+
+
+def list_segmenters_for(backend_id: str, *, include_incompatible: bool = False) -> tuple[SegmenterSpec, ...]:
+    """Return segmenters ordered with the backend's default first, optionally filtered by compatibility."""
+    default_id = default_segmenter_for(backend_id)
+    specs = [
+        spec for spec in list_segmenters()
+        if include_incompatible or is_segmenter_compatible(backend_id, spec.id)
+    ]
+    specs.sort(key=lambda s: (0 if s.id == default_id else 1 if is_segmenter_compatible(backend_id, s.id) else 2))
+    return tuple(specs)
+
+
+def resolve_segmenter_id(backend_id: str, segmenter_id: str | None) -> str:
+    """Resolve 'auto' or empty segmenter_id to the backend's default segmenter."""
+    cleaned = (segmenter_id or '').strip()
+    if not cleaned or cleaned == 'auto':
+        return default_segmenter_for(backend_id)
+    return cleaned
 
 
 # Register built-in segmenters and ASR backends on import.

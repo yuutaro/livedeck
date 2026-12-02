@@ -35,6 +35,13 @@ from .session import AnswerGeneration, DialogueAnswerGeneration
 from .single_turn_view import SingleTurnTestPage
 from .llm import LLMConfig, OpenAIAnswerModel
 from .search import DocumentIndex
+from .stt import (
+    DEFAULT_ASR_BACKEND,
+    default_segmenter_for,
+    list_asr_backends,
+    list_segmenters_for,
+    resolve_segmenter_id,
+)
 from .stt_eval_view import STTEvalPage
 from .taxonomy import TagRegistry, default_tag_registry
 from .transcript_layout import Fragment
@@ -122,6 +129,7 @@ def text_view():
 class SettingsPage(QWidget):
     analyzer_changed = Signal(str)
     refiner_changed = Signal(str)
+    stt_options_changed = Signal(str, str)
 
     def __init__(self, storage: QSettings, sources, playback_streams):
         super().__init__()
@@ -171,6 +179,16 @@ class SettingsPage(QWidget):
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
         form.addRow('開発者モード', self.developer_mode)
+        self.stt_backend = QComboBox()
+        self.stt_backend.setAccessibleName('STT モデル')
+        self.stt_backend.currentIndexChanged.connect(self._on_stt_backend_changed)
+        form.addRow('STT モデル', self.stt_backend)
+        self.stt_segmenter = QComboBox()
+        self.stt_segmenter.setAccessibleName('STT セグメンタ')
+        self.stt_segmenter.currentIndexChanged.connect(self._on_stt_segmenter_changed)
+        form.addRow('STT セグメンタ', self.stt_segmenter)
+        self.refresh_stt_backends(selected=storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND))
+        self.refresh_stt_segmenters(selected=storage.value('dev/stt_segmenter', 'auto'))
         self.refiner = QComboBox()
         self.refiner.setAccessibleName('文章整形器')
         self.refiner.currentIndexChanged.connect(self._on_refiner_changed)
@@ -312,7 +330,64 @@ class SettingsPage(QWidget):
             self.storage.setValue('dev/refiner', name)
             self.refiner_changed.emit(name)
 
+    def refresh_stt_backends(self, selected: str | None = None):
+        target = selected or self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
+        self.stt_backend.blockSignals(True)
+        try:
+            self.stt_backend.clear()
+            for spec in list_asr_backends():
+                if spec.id == 'openai_api':
+                    continue
+                self.stt_backend.addItem(spec.label, spec.id)
+                self.stt_backend.setItemData(self.stt_backend.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+            idx = self.stt_backend.findData(target)
+            self.stt_backend.setCurrentIndex(max(0, idx))
+        finally:
+            self.stt_backend.blockSignals(False)
+
+    def refresh_stt_segmenters(self, selected: str | None = None):
+        backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
+        model_default = default_segmenter_for(backend)
+        target = selected if selected is not None else (self.stt_segmenter.currentData() or 'auto')
+        self.stt_segmenter.blockSignals(True)
+        try:
+            self.stt_segmenter.clear()
+            self.stt_segmenter.addItem(f'モデル既定におまかせ ({model_default})', 'auto')
+            for spec in list_segmenters_for(backend):
+                prefix = '[既定] ' if spec.id == model_default else ''
+                self.stt_segmenter.addItem(f'{prefix}{spec.label}', spec.id)
+                self.stt_segmenter.setItemData(self.stt_segmenter.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
+            idx = self.stt_segmenter.findData(target)
+            self.stt_segmenter.setCurrentIndex(max(0, idx))
+        finally:
+            self.stt_segmenter.blockSignals(False)
+
+    def _on_stt_backend_changed(self):
+        backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
+        self.storage.setValue('dev/stt_backend', backend)
+        self.refresh_stt_segmenters(selected='auto')
+        self.storage.setValue('dev/stt_segmenter', 'auto')
+        self.stt_options_changed.emit(backend, 'auto')
+
+    def _on_stt_segmenter_changed(self):
+        backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
+        seg = self.stt_segmenter.currentData() or 'auto'
+        self.storage.setValue('dev/stt_segmenter', seg)
+        self.stt_options_changed.emit(backend, seg)
+
+    def selected_stt_backend(self) -> str:
+        if not self.developer_mode.isChecked():
+            return DEFAULT_ASR_BACKEND
+        return self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
+
+    def selected_stt_segmenter(self) -> str:
+        if not self.developer_mode.isChecked():
+            return 'auto'
+        return self.stt_segmenter.currentData() or 'auto'
+
     def _update_developer_rows(self, enabled: bool):
+        self.form.setRowVisible(self.stt_backend, enabled)
+        self.form.setRowVisible(self.stt_segmenter, enabled)
         self.form.setRowVisible(self.refiner, enabled)
         self.form.setRowVisible(self.analyzer, enabled)
 
@@ -1121,7 +1196,9 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._workspace_tab_changed)
         self._sync_workspace()
         self.settings.developer_mode.toggled.connect(self._developer_mode)
+        self.settings.stt_options_changed.connect(self._apply_stt_options)
         self._developer_mode(self.settings.developer_mode.isChecked())
+        self._apply_stt_options(self.settings.selected_stt_backend(), self.settings.selected_stt_segmenter())
         view = self.interview
         view.start.clicked.connect(self._start)
         view.end.clicked.connect(session.end)
@@ -1298,6 +1375,12 @@ class MainWindow(QMainWindow):
         self.tabs.setTabVisible(self.tabs.indexOf(self.dialogue_eval_page), enabled)
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
         self.interview.pipeline_panel.setVisible(enabled)
+        self._apply_stt_options(self.settings.selected_stt_backend(), self.settings.selected_stt_segmenter())
+
+    def _apply_stt_options(self, backend: str, segmenter: str):
+        setter = getattr(self.session, 'set_stt_options', None)
+        if setter is not None:
+            setter(backend=backend, segmenter=segmenter)
 
     def _open_replay(self):
         if not self.settings.developer_mode.isChecked():
@@ -1410,6 +1493,11 @@ class MainWindow(QMainWindow):
                     'workspace': ws.root.name,
                     'audio_set': f'{audio_dir.parent.name}/{audio_dir.name}',
                     'model': llm_cfg.model,
+                    'stt_backend': self.settings.selected_stt_backend(),
+                    'stt_segmenter': resolve_segmenter_id(
+                        self.settings.selected_stt_backend(),
+                        self.settings.selected_stt_segmenter(),
+                    ),
                     'refiner': refiner_name if use_default else 'passthrough',
                     'analyzer': analyzer_name if use_default else 'custom',
                     'stt_initial_prompt': ws.stt_initial_prompt(),
