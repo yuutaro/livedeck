@@ -26,6 +26,7 @@ from .core import Cutoff, Interview, InterviewSettings, Proposal, Speaker
 from .dialogue import DialogueState, TurnAction, extract_spoken_points_local
 from .dialogue_eval_view import DialogueEvalPage
 from .generation import _StaticPlanner, dialogue_analyzer, routed_model
+from .i18n import STT_LANGUAGE_CHOICES, UI_LANGUAGE_CHOICES, set_language, tr
 from .intent import IntentPlanner
 from .intent_badges import IntentBadges
 from .paths import TomlSettings, config_file
@@ -262,7 +263,7 @@ def _settings_section_header(title: str, *, top_margin: int = 8) -> QLabel:
 class SettingsPage(QWidget):
     analyzer_changed = Signal(str)
     refiner_changed = Signal(str)
-    stt_options_changed = Signal(str, str, int)
+    stt_options_changed = Signal(str, str, int, str)
 
     def __init__(self, storage: QSettings, sources, playback_streams):
         super().__init__()
@@ -398,6 +399,18 @@ class SettingsPage(QWidget):
         _add_tip_row('無音区切り（面接官）', silence_row, silence_tip)
         self.refresh_stt_backends(selected=storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND))
         self.refresh_stt_segmenters(selected=storage.value('dev/stt_segmenter', 'auto'))
+        self.stt_language = QComboBox()
+        self.stt_language.setAccessibleName(tr('settings.stt_language_label'))
+        for code in STT_LANGUAGE_CHOICES:
+            self.stt_language.addItem(tr(f'stt_lang.{code}'), code)
+        saved_stt_lang = str(storage.value('stt/language', 'auto') or 'auto')
+        self.stt_language.setCurrentIndex(max(0, self.stt_language.findData(saved_stt_lang)))
+        self.stt_language.currentIndexChanged.connect(self._on_stt_language_changed)
+        _add_tip_row(
+            tr('settings.stt_language_label'),
+            self.stt_language,
+            tr('settings.stt_language_tooltip'),
+        )
         self.refiner = QComboBox()
         self.refiner.setAccessibleName('文章整形器')
         self.refiner.currentIndexChanged.connect(self._on_refiner_changed)
@@ -419,6 +432,18 @@ class SettingsPage(QWidget):
 
         # --- Section 4: 動作オプション ---
         form.addRow(_settings_section_header('動作オプション'))
+        self.ui_language = QComboBox()
+        self.ui_language.setAccessibleName(tr('settings.ui_language_label'))
+        for code in UI_LANGUAGE_CHOICES:
+            self.ui_language.addItem(tr(f'lang.{code}'), code)
+        saved_ui_lang = str(storage.value('ui/language', 'auto') or 'auto')
+        self.ui_language.setCurrentIndex(max(0, self.ui_language.findData(saved_ui_lang)))
+        self.ui_language.currentIndexChanged.connect(self._on_ui_language_changed)
+        _add_tip_row(
+            tr('settings.ui_language_label'),
+            self.ui_language,
+            tr('settings.ui_language_tooltip'),
+        )
         self.auto = QCheckBox("相手の発話が指定の無音時間止まり文字起こしが確定したら、自動で解析・回答案を生成する")
         self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
         _add_tip_row(
@@ -502,12 +527,15 @@ class SettingsPage(QWidget):
             "interview/auto_answer": self.auto.isChecked(),
             "interview/avoid_repetition": self.avoid_repetition.isChecked(),
             "interview/interviewer_silence_ms": self.interviewer_silence_ms.value(),
+            "stt/language": self.selected_stt_language(),
+            "ui/language": self.selected_ui_language(),
         }.items():
             self.storage.setValue(key, value)
         self.stt_options_changed.emit(
             self.selected_stt_backend(),
             self.selected_stt_segmenter(),
             self.selected_interviewer_silence_ms(),
+            self.selected_stt_language(),
         )
         self.storage.sync()
         if self.storage.status() == QSettings.Status.NoError:
@@ -638,13 +666,34 @@ class SettingsPage(QWidget):
         self.storage.setValue('dev/stt_backend', backend)
         self.refresh_stt_segmenters(selected='auto')
         self.storage.setValue('dev/stt_segmenter', 'auto')
-        self.stt_options_changed.emit(backend, 'auto', self.selected_interviewer_silence_ms())
+        lang = self.selected_stt_language()
+        if backend == 'kotoba' and lang == 'en':
+            self.show_notice(tr('settings.stt_kotoba_ja_only_note'), 'error')
+        self.stt_options_changed.emit(backend, 'auto', self.selected_interviewer_silence_ms(), lang)
 
     def _on_stt_segmenter_changed(self):
         backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
         seg = self.stt_segmenter.currentData() or 'auto'
         self.storage.setValue('dev/stt_segmenter', seg)
-        self.stt_options_changed.emit(backend, seg, self.selected_interviewer_silence_ms())
+        self.stt_options_changed.emit(
+            backend, seg, self.selected_interviewer_silence_ms(), self.selected_stt_language(),
+        )
+
+    def _on_stt_language_changed(self):
+        lang = self.selected_stt_language()
+        self.storage.setValue('stt/language', lang)
+        backend = self.selected_stt_backend()
+        if backend == 'kotoba' and lang == 'en':
+            self.show_notice(tr('settings.stt_kotoba_ja_only_note'), 'error')
+        self.stt_options_changed.emit(
+            backend, self.selected_stt_segmenter(), self.selected_interviewer_silence_ms(), lang,
+        )
+
+    def _on_ui_language_changed(self):
+        lang = self.selected_ui_language()
+        self.storage.setValue('ui/language', lang)
+        set_language(lang)
+        self.show_notice(tr('settings.ui_language_restart_toast'))
 
     def _sync_silence_default_hint(self, *_):
         is_default = self.interviewer_silence_ms.value() == DEFAULT_INTERVIEWER_SILENCE_MS
@@ -663,13 +712,24 @@ class SettingsPage(QWidget):
         ms = self.selected_interviewer_silence_ms()
         self._sync_silence_default_hint()
         self.storage.setValue('interview/interviewer_silence_ms', ms)
-        self.stt_options_changed.emit(self.selected_stt_backend(), self.selected_stt_segmenter(), ms)
+        self.stt_options_changed.emit(
+            self.selected_stt_backend(),
+            self.selected_stt_segmenter(),
+            ms,
+            self.selected_stt_language(),
+        )
 
     def selected_stt_backend(self) -> str:
         return self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
 
     def selected_stt_segmenter(self) -> str:
         return self.stt_segmenter.currentData() or 'auto'
+
+    def selected_stt_language(self) -> str:
+        return self.stt_language.currentData() or 'auto'
+
+    def selected_ui_language(self) -> str:
+        return self.ui_language.currentData() or 'auto'
 
     def selected_interviewer_silence_ms(self) -> int:
         return int(self.interviewer_silence_ms.value())
@@ -1606,6 +1666,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.tabs)
         self.interview = InterviewPage()
         storage = storage if storage is not None else TomlSettings(config_file())
+        set_language(str(storage.value('ui/language', 'auto') or 'auto'))
         self.settings = SettingsPage(storage, sources, playback_streams)
         self.tabs.addTab(self.interview, "面接")
         self.workspace_page = WorkspacePage(self.settings, workspace_path)
@@ -1624,6 +1685,7 @@ class MainWindow(QMainWindow):
             self.settings.selected_stt_backend(),
             self.settings.selected_stt_segmenter(),
             self.settings.selected_interviewer_silence_ms(),
+            self.settings.selected_stt_language(),
         )
         view = self.interview
         view.start.clicked.connect(self._start)
@@ -1820,12 +1882,24 @@ class MainWindow(QMainWindow):
             self.settings.selected_stt_backend(),
             self.settings.selected_stt_segmenter(),
             self.settings.selected_interviewer_silence_ms(),
+            self.settings.selected_stt_language(),
         )
 
-    def _apply_stt_options(self, backend: str, segmenter: str, interviewer_silence_ms: int | None = None):
+    def _apply_stt_options(
+        self,
+        backend: str,
+        segmenter: str,
+        interviewer_silence_ms: int | None = None,
+        language: str | None = None,
+    ):
         setter = getattr(self.session, 'set_stt_options', None)
         if setter is not None:
-            setter(backend=backend, segmenter=segmenter, interviewer_silence_ms=interviewer_silence_ms)
+            setter(
+                backend=backend,
+                segmenter=segmenter,
+                interviewer_silence_ms=interviewer_silence_ms,
+                language=language,
+            )
 
     def _open_replay(self):
         if not self.settings.developer_mode.isChecked():

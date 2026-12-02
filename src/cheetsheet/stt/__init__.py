@@ -93,6 +93,7 @@ class ASRSpec:
     supports_cpu: bool = True
     default_segmenter: str = DEFAULT_SEGMENTER
     max_chunk_sec: int | None = None
+    supported_languages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +105,7 @@ class ASRConfig:
     api_key: str = ''
     compute_type: str = ''
     initial_prompt: str = ''
-    language: str = 'ja'
+    language: str = 'auto'
     timeout_s: float = 30.0
     extra: dict[str, Any] | None = None
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from ..i18n import get_language, load_prompt
 from . import ResponderSpec, register_responder
 
 KNOWLEDGE_CARD_SPEC = ResponderSpec(
@@ -13,30 +14,14 @@ KNOWLEDGE_CARD_SPEC = ResponderSpec(
     format_id='knowledge_card',
 )
 
-_PROMPT_HEAD = '''面接中の応募者が一瞬で仕組みや違いを思い出せる「専門解説カード（図解用）」を自然な日本語で作る。
-長い文章は書かない。個人の経歴や会話履歴に引っ張られず、正確で分かりやすい一般・専門知識として整理する。
-資料を根拠に使った行の末尾だけに [[S1]] 形式で実際に使ったIDを付ける（一般知識だけなら付けない）。
-
-# 出力形式（厳守・前置きやマークダウン記号なし）
-結論: 質問に対する定義や結論を1行で端的に言い切る（毎回必須・1行目・35文字以内目安）
-※「流れ:」と「比較:」は原則どちらか適した一方のみを使う（両方無理に出さない）：
-- 仕組み・手順を問う質問なら「流れ:」（3〜6ステップを -> で繋ぐ。番号「1.」「①」は付けず、各ステップの重要語を括弧で添える）：
-流れ: ステップA(補足) -> ステップB(補足) -> ステップC(補足) -> ステップD(補足)
-- 違い・比較を問う質問なら「比較:」（1行目は必ず「観点 | 対象A | 対象B」の見出し、2〜4行目を比較行にし、全行の列数を揃える）：
-比較: 観点 | 対象A | 対象B
-比較: 項目1 | Aの特徴 | Bの特徴
-比較: 項目2 | Aの特徴 | Bの特徴
-※上記に収まらない重要点がある場合のみ「要点:」を最大2行まで書いてよい：
-要点: 重要なポイント（25文字以内）
-補足: 面接でつまずきやすい注意点や追加キーワード1つ（任意）
-
-この回答では次の方針に従う：'''
-
-_CONCLUSION_RE = re.compile(r'^(?:結論|一言|定義)\s*[:：]\s*(.+)$')
-_FLOW_RE = re.compile(r'^(?:流れ|手順|フロー)\s*[:：]\s*(.+)$')
-_COMPARE_RE = re.compile(r'^(?:比較|対比)\s*[:：]\s*(.+)$')
-_POINT_RE = re.compile(r'^(?:要点|ポイント|順\s*[1-3]|[1-3][.)）]|・|-)\s*[:：]?\s*(.+)$')
-_CAUTION_RE = re.compile(r'^(?:補足|注意|NG|ポイント注意)\s*[:：]\s*(.+)$')
+_CONCLUSION_RE = re.compile(r'^(?:結論|一言|定義|conclusion|takeaway|definition)\s*[:：]\s*(.+)$', re.IGNORECASE)
+_FLOW_RE = re.compile(r'^(?:流れ|手順|フロー|flow|steps|process)\s*[:：]\s*(.+)$', re.IGNORECASE)
+_COMPARE_RE = re.compile(r'^(?:比較|対比|compare|comparison)\s*[:：]\s*(.+)$', re.IGNORECASE)
+_POINT_RE = re.compile(
+    r'^(?:要点|ポイント|point|順\s*[1-3]|[1-3][.)）]|・|-)\s*[:：]?\s*(.+)$',
+    re.IGNORECASE,
+)
+_CAUTION_RE = re.compile(r'^(?:補足|注意|NG|ポイント注意|caution|note|pitfall)\s*[:：]\s*(.+)$', re.IGNORECASE)
 _ARROW_SPLIT_RE = re.compile(r'\s*(?:->|→|⇒|＞|>)\s*')
 _PAREN_NOTE_RE = re.compile(r'^(.+?)\s*[（(]([^）)]+)[）)]\s*$')
 _STEP_NUM_PREFIX_RE = re.compile(r'^(?:[①-⑳]|\d+\s*[.)）:：、])\s*')
@@ -119,7 +104,8 @@ class KnowledgeCardResponder:
 
     def build_prompt(self, instruction: str, *, effort: str = 'detailed') -> str:
         del effort
-        return _PROMPT_HEAD + instruction
+        head = load_prompt('responder_knowledge_card')
+        return f'{head} {instruction}' if get_language() != 'ja' else head + instruction
 
     def parse(self, text: str) -> dict | None:
         return parse_knowledge_card(text)

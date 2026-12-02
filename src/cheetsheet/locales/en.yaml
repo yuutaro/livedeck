@@ -1,0 +1,65 @@
+# English UI & metadata catalog (canonical template for adding new languages)
+
+lang:
+  auto: "Auto (OS Locale)"
+  ja: "日本語 (Japanese)"
+  en: "English"
+
+stt_lang:
+  auto: "Auto Detect"
+  ja: "Japanese (ja)"
+  en: "English (en)"
+
+settings:
+  ui_language_label: "Display Language"
+  ui_language_tooltip: "Select the application UI language. Changes take full effect after restarting the app."
+  ui_language_restart_toast: "Display language updated. Please restart the app to apply everywhere."
+  stt_language_label: "Speech Language"
+  stt_language_tooltip: "Language hint passed to the ASR engine (Auto / Japanese / English). Note: kotoba is Japanese-only."
+  stt_kotoba_ja_only_note: "Kotoba-Whisper v2.0 is Japanese-only; switch to Qwen3-ASR or faster-whisper for English."
+
+tags:
+  opening:
+    label: "Opening"
+    description: "Initial greetings, audio/video connection check, and icebreaker."
+  closing:
+    label: "Closing"
+    description: "Wrap-up, next-step logistics, and closing remarks."
+  self_intro:
+    label: "Self-Intro"
+    description: "Request for a brief self-introduction or background overview."
+  experience:
+    label: "Experience"
+    description: "Past projects, internships, research, achievements, and behavioral deep-dives."
+  motivation:
+    label: "Motivation"
+    description: "Why this company, why this role, and career goals."
+  knowledge:
+    label: "Knowledge"
+    description: "Technical, domain, or conceptual explanation questions."
+  values:
+    label: "Values"
+    description: "Strengths, weaknesses, work style, decision-making principles, and teamwork."
+  reverse_question:
+    label: "Q&A (Ask)"
+    description: "Questions from the candidate to the interviewer."
+  logistics:
+    label: "Logistics"
+    description: "Availability, location, relocation, compensation, or other process checks."
+  no_action:
+    label: "No Action"
+    description: "Backchannels, interviewer explanations, or remarks requiring no answer card."
+  unknown:
+    label: "Other"
+    description: "Fallback tag when intent cannot be classified."
+
+cues:
+  self_intro:
+    description: "Fixed script displayed in 0ms when asked for a self-introduction. If absent, AI generates a strategy card from your profile/self_intro records."
+  opening:
+    description: "Fixed script displayed in 0ms for opening greetings and audio/video checks."
+  closing:
+    description: "Fixed script displayed in 0ms for closing remarks."
+  generic:
+    description: "Fixed script displayed in 0ms when the '{label}' tag is detected."
+    template: "# {label}\n\nWrite what you want to say here.\n"

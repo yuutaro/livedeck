@@ -160,6 +160,7 @@ def load_faster_whisper(
     *,
     device: str = "auto",
     compute_type: str = "",
+    language: str = "auto",
     initial_prompt: str = "",
 ) -> Callable[[bytes], str]:
     import numpy as np
@@ -176,12 +177,14 @@ def load_faster_whisper(
     cpu_threads = min(8, os.cpu_count() or 4)
     model = WhisperModel(model_name, device=resolved_device, compute_type=resolved_compute, cpu_threads=cpu_threads)
     prompt = initial_prompt.strip() or None
+    lang_code = language.strip().lower()
+    resolved_lang = None if not lang_code or lang_code == "auto" else lang_code
 
     def decode(pcm: bytes) -> str:
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
         segments, _ = model.transcribe(
             samples,
-            language="ja",
+            language=resolved_lang,
             beam_size=1 if resolved_device == "cpu" else 3,
             vad_filter=False,
             condition_on_previous_text=False,
@@ -344,7 +347,7 @@ def load_openai_api(
     model: str,
     *,
     api_key: str = "",
-    language: str = "ja",
+    language: str = "auto",
     initial_prompt: str = "",
     timeout_s: float = 30.0,
 ) -> Callable[[bytes], str]:
@@ -354,10 +357,14 @@ def load_openai_api(
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     client = httpx.Client(timeout=timeout_s, follow_redirects=False)
     prompt = initial_prompt.strip()
+    lang_code = language.strip().lower()
+    resolved_lang = "" if not lang_code or lang_code == "auto" else lang_code
 
     def decode(pcm: bytes) -> str:
         wav_bytes = _pcm_to_wav_bytes(pcm, SAMPLE_RATE)
-        data = {"model": model, "language": language, "response_format": "json"}
+        data = {"model": model, "response_format": "json"}
+        if resolved_lang:
+            data["language"] = resolved_lang
         if prompt:
             data["prompt"] = prompt
         resp = client.post(
@@ -471,6 +478,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-url", default="", help="Base URL for OpenAI-compatible transcription API")
     parser.add_argument("--api-key", default="", help="API key for OpenAI-compatible transcription API (falls back to OPENAI_API_KEY)")
     parser.add_argument("--compute-type", default="", help="faster-whisper compute type (e.g. int8, float16)")
+    parser.add_argument("--language", default="auto", help="ASR language code ('auto', 'ja', 'en', ...)")
     parser.add_argument("--initial-prompt", default="", help="Optional vocabulary/domain hint prompt")
     parser.add_argument("--vad", choices=("auto", "silero", "rms"), default="auto")
     parser.add_argument("--silence-ms", type=int, default=550, help="Applicant silence threshold in ms (default: 550)")
@@ -499,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
             base_url=args.base_url,
             api_key=args.api_key or os.getenv("OPENAI_API_KEY", ""),
             compute_type=args.compute_type,
+            language=args.language,
             initial_prompt=args.initial_prompt,
         )
         return build_asr_decoder(args.backend, cfg)

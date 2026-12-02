@@ -30,6 +30,7 @@ def _build_faster_whisper(cfg: ASRConfig):
         model_id,
         device=cfg.device,
         compute_type=cfg.compute_type,
+        language=cfg.language,
         initial_prompt=cfg.initial_prompt,
     )
 
@@ -91,11 +92,12 @@ register_asr_backend(
     ASRSpec(
         id='kotoba',
         label='Kotoba-Whisper v2.0 (Transformers)',
-        description='ローカル HuggingFace Transformers 版 Kotoba-Whisper v2.0（CUDA / CPU 両対応）。',
+        description='ローカル HuggingFace Transformers 版 Kotoba-Whisper v2.0（CUDA / CPU 両対応・日本語専用）。',
         requires_network=False,
         supports_cpu=True,
         default_segmenter='soft_pause_6s_cap18_relax_v1',
         max_chunk_sec=30,
+        supported_languages=('ja',),
     ),
     _build_kotoba,
 )

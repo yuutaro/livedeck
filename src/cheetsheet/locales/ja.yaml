@@ -1,0 +1,65 @@
+# 日本語 UI・メタデータカタログ
+
+lang:
+  auto: "自動（OS 設定に従う）"
+  ja: "日本語"
+  en: "English (英語)"
+
+stt_lang:
+  auto: "自動判定"
+  ja: "日本語 (ja)"
+  en: "英語 (en)"
+
+settings:
+  ui_language_label: "表示言語"
+  ui_language_tooltip: "アプリの表示言語を選択します。全画面への反映にはアプリの再起動が必要です。"
+  ui_language_restart_toast: "表示言語を変更しました。全画面へ反映するにはアプリを再起動してください。"
+  stt_language_label: "音声認識言語"
+  stt_language_tooltip: "音声認識エンジンへ渡す言語ヒント（自動判定 / 日本語 / 英語）。※ kotoba は日本語専用です。"
+  stt_kotoba_ja_only_note: "Kotoba-Whisper v2.0 は日本語専用です。英語面接では Qwen3-ASR または faster-whisper を選択してください。"
+
+tags:
+  opening:
+    label: "オープニング"
+    description: "冒頭の挨拶・音声や映像の接続確認・アイスブレイク。"
+  closing:
+    label: "クロージング"
+    description: "面接終了時の案内・今後の選考連絡・締めの挨拶。"
+  self_intro:
+    label: "自己紹介"
+    description: "冒頭の自己紹介や経歴の簡単な説明を求められた場面。"
+  experience:
+    label: "経験・実績・研究"
+    description: "ガクチカ・アルバイト・ゼミ・研究・過去の取り組みや深掘り質問。"
+  motivation:
+    label: "志望動機・職種理解"
+    description: "志望理由・企業や商品への関心・職種理解・入社後のキャリア。"
+  knowledge:
+    label: "専門質問"
+    description: "技術・業界・概念の仕組みや違いを問う専門知識質問。"
+  values:
+    label: "価値観・判断軸"
+    description: "強み・弱み・行動特性・仕事上の判断軸やチームでの役割。"
+  reverse_question:
+    label: "逆質問"
+    description: "面接官から「最後に何か質問はありますか？」と聞かれた場面。"
+  logistics:
+    label: "勤務条件・事務確認"
+    description: "転勤・勤務地・運転免許・他社選考状況・入社時期などの条件確認。"
+  no_action:
+    label: "応答不要"
+    description: "相槌・感想・面接官からの説明など、回答案の生成が不要な発話。"
+  unknown:
+    label: "不明"
+    description: "いずれのタグにも分類できない場合のフォールバック。"
+
+cues:
+  self_intro:
+    description: "面接冒頭で自己紹介を求められたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。未作成の場合は、資料（profile / self_intro）をもとに AI が回答骨子カードを自動生成します。"
+  opening:
+    description: "面接冒頭の挨拶・接続確認に対して 0ms でそのまま表示する固定台本です。"
+  closing:
+    description: "面接終了時の挨拶に対して 0ms でそのまま表示する固定台本です。"
+  generic:
+    description: "「{label}」タグが検出されたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。"
+    template: "# {label}\n\nここに話す内容を入力してください。\n"

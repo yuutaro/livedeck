@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .core import Source
+from .i18n import load_cue_seed, tr
 from .taxonomy import DEFAULT_TAG_REGISTRY, NON_ACTIONABLE_TAG_IDS, TagRegistry
 
 CUES_DIRNAME = 'cues'
@@ -50,26 +51,25 @@ _BUILTIN_TEMPLATES: dict[str, tuple[str, str]] = {
 DEFAULT_SEEDED_CUE_IDS: tuple[str, ...] = ('opening', 'closing')
 
 
-def seed_default_cues(workspace_root: Path) -> None:
+def seed_default_cues(workspace_root: Path, *, lang: str | None = None) -> None:
     """Ensure default greeting cue markdown files (`cues/opening.md`, `cues/closing.md`) exist."""
     cues_dir = workspace_root / CUES_DIRNAME
     cues_dir.mkdir(parents=True, exist_ok=True)
     for cue_id in DEFAULT_SEEDED_CUE_IDS:
         path = cues_dir / f'{cue_id}.md'
         if not path.exists():
-            _, tmpl = _BUILTIN_TEMPLATES[cue_id]
+            tmpl = load_cue_seed(cue_id, lang=lang) or _BUILTIN_TEMPLATES[cue_id][1]
             path.write_text(tmpl, encoding='utf-8')
 
 
-def fixed_cue_spec_for(tag) -> FixedCueSpec:
+def fixed_cue_spec_for(tag, *, lang: str | None = None) -> FixedCueSpec:
     """Build a FixedCueSpec for any IntentTagSpec (including opening/closing or newly switched tags)."""
-    desc, tmpl = _BUILTIN_TEMPLATES.get(
-        tag.id,
-        (
-            f'「{tag.label}」タグが検出されたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。',
-            f'# {tag.label}\n\nここに話す内容を入力してください。\n',
-        ),
-    )
+    if tag.id in _BUILTIN_TEMPLATES:
+        desc = tr(f'cues.{tag.id}.description', lang=lang)
+        tmpl = load_cue_seed(tag.id, lang=lang) or _BUILTIN_TEMPLATES[tag.id][1]
+    else:
+        desc = tr('cues.generic.description', lang=lang, label=tag.label)
+        tmpl = tr('cues.generic.template', lang=lang, label=tag.label)
     return FixedCueSpec(
         id=tag.id,
         intent=tag.id,

@@ -381,3 +381,30 @@ def default_tag_registry() -> TagRegistry:
 
 
 DEFAULT_TAG_REGISTRY = default_tag_registry()
+_DEFAULT_SPEC_BY_ID: dict[str, IntentTagSpec] = {spec.id: spec for spec in DEFAULT_TAG_SPECS}
+
+
+def localized_tag_label(spec: IntentTagSpec, *, lang: str | None = None) -> str:
+    """Return localized display label for unmodified builtin tags; preserve custom user labels."""
+    from .i18n import tr
+
+    builtin = _DEFAULT_SPEC_BY_ID.get(spec.id)
+    if builtin is not None and spec.label == builtin.label:
+        key = f'tags.{spec.id}.label'
+        translated = tr(key, lang=lang)
+        if translated != key:
+            return translated
+    return spec.label
+
+
+def localized_tag_description(spec: IntentTagSpec, *, lang: str | None = None) -> str:
+    """Return localized description for unmodified builtin tags; preserve custom user descriptions."""
+    from .i18n import tr
+
+    builtin = _DEFAULT_SPEC_BY_ID.get(spec.id)
+    if builtin is not None and spec.description == builtin.description:
+        key = f'tags.{spec.id}.description'
+        translated = tr(key, lang=lang)
+        if translated != key:
+            return translated
+    return spec.description

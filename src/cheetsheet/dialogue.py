@@ -124,6 +124,10 @@ _BACKCHANNEL_TOKEN = (
 _BACKCHANNEL_RE = re.compile(
     rf'^(?:{_BACKCHANNEL_LEAD}[、,\s]*)?(?:{_BACKCHANNEL_TOKEN}(?:[、,\s]*{_BACKCHANNEL_TOKEN})*)[。！!？?\s]*$'
 )
+_EN_BACKCHANNEL_RE = re.compile(
+    r'^(?:uh[\-\s]?huh|mm[\-\s]?hmm|mhm|yeah|yep|yes|right|sure|okay|ok|got it|i see|makes sense|totally|great|nice)[.,!?\s]*$',
+    re.IGNORECASE,
+)
 
 
 def is_backchannel(text: str) -> bool:
@@ -131,7 +135,7 @@ def is_backchannel(text: str) -> bool:
     stripped = text.strip()
     if not stripped or len(stripped) > 28:
         return False
-    return bool(_BACKCHANNEL_RE.fullmatch(stripped))
+    return bool(_BACKCHANNEL_RE.fullmatch(stripped) or _EN_BACKCHANNEL_RE.fullmatch(stripped))
 
 
 _SENTENCE_SPLIT_RE = re.compile(r'[。！？!?]+|\n+')
