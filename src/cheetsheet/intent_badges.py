@@ -99,15 +99,24 @@ def _chips(flow, keys, *, tags: TagRegistry = DEFAULT_TAG_REGISTRY, muted: bool 
 
 
 class IntentBadges(QWidget):
-    def __init__(self, *, comparison=False, show_legend=False, tags: TagRegistry = DEFAULT_TAG_REGISTRY):
+    def __init__(
+        self,
+        *,
+        comparison=False,
+        show_legend=False,
+        compact=False,
+        tags: TagRegistry = DEFAULT_TAG_REGISTRY,
+    ):
         super().__init__()
         self.comparison = comparison
-        self.show_legend = show_legend or comparison
+        self.compact = compact and not comparison
+        self.show_legend = False if self.compact else (show_legend or comparison)
         self._tags = tags
-        self.stack = QHBoxLayout(self) if self.show_legend else QVBoxLayout(self)
+        self.stack = QHBoxLayout(self) if (self.show_legend or self.compact) else QVBoxLayout(self)
         self.stack.setContentsMargins(0, 0, 0, 0)
         self.stack.setSpacing(6)
         self.legend = None
+        self.legend_card = None
         if self.show_legend:
             card, layout = _card()
             layout.addWidget(QLabel('種別一覧'))
@@ -186,6 +195,26 @@ class IntentBadges(QWidget):
             layout.addLayout(row)
             layout.addStretch()
             self.stack.addWidget(self.result, 1)
+        elif self.compact and predicted:
+            bar = QWidget()
+            row = QHBoxLayout(bar)
+            row.setContentsMargins(0, 0, 0, 2)
+            row.setSpacing(5)
+            row.addStretch()
+            for key in predicted:
+                name, color = intent_style(key, self._tags)
+                chip = QLabel(name)
+                chip.setTextFormat(Qt.TextFormat.PlainText)
+                chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+                chip.setStyleSheet(
+                    f'QLabel {{color:{color}; background:#252d39; border:1px solid {color};'
+                    ' border-radius:8px; padding:2px 7px; font-size:11px; font-weight:600;}}'
+                )
+                chip.setToolTip(f'判定：{name}')
+                row.addWidget(chip)
+                self.dynamic.append(chip)
+            self.result = bar
+            self.stack.addWidget(bar, 1)
         elif predicted:
             self.result = self._summary_card('質問種別', predicted)
             self.stack.addWidget(self.result)

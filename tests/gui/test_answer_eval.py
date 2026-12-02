@@ -34,13 +34,15 @@ def click_timeline_record(view, row):
 
 def test_live_history_not_overwritten_by_incoming_stream(qt_app):
     view = InterviewPage()
-    assert not view.intent_badges.isHidden()
-    assert not view.intent_badges.legend_card.isHidden()
-    assert [w.text() for w in view.intent_badges.dynamic] == ['未判定']
+    assert view.intent_badges.compact is True
+    assert view.intent_badges.legend_card is None
+    assert view.intent_badges.isHidden()
+    assert view.intent_badges.parentWidget() is view.answer_card
     turns = tuple(Utterance(Speaker.INTERVIEWER, n - 1, n, f'質問{n}') for n in (1, 2))
     view.history.set_turns(tuple(Fragment(t.speaker, t.start_ns, t.end_ns, t.text) for t in turns))
     view.live_question('質問1')
     view.live_proposal(Proposal(Cutoff(1, turns[:1], '質問1'), '最初の案', intents=('experience',)))
+    assert not view.intent_badges.isHidden()
     assert '経験・実績・研究' in [w.text() for w in view.intent_badges.dynamic]
     view.select_answer(1)
     view.live_question('質問2')
@@ -50,8 +52,8 @@ def test_live_history_not_overwritten_by_incoming_stream(qt_app):
     assert view.answer.toPlainText() == '次の案'
     view.live_question('')
     assert not view._answers and not view.answer.toPlainText()
-    assert not view.intent_badges.isHidden()
-    assert [w.text() for w in view.intent_badges.dynamic] == ['未判定']
+    assert view.intent_badges.isHidden()
+    assert view.intent_badges.dynamic == []
     view.close()
     view.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

@@ -706,15 +706,21 @@ class InterviewPage(QWidget):
         question_layout.addWidget(self.question)
         self.question_card.hide()
         answer_layout.addWidget(self.question_card)
-        self.intent_badges = IntentBadges(comparison=compare_intents, show_legend=not review)
         self.compare_intents = compare_intents
-        answer_layout.addWidget(self.intent_badges)
+        if compare_intents:
+            self.intent_badges = IntentBadges(comparison=True, show_legend=True)
+            answer_layout.addWidget(self.intent_badges)
+        else:
+            self.intent_badges = IntentBadges(comparison=False, show_legend=False, compact=True)
         answer_card = QGroupBox()
         answer_card.setObjectName('answerCard')
         body_layout = QVBoxLayout(answer_card)
         body_layout.setContentsMargins(9, 8, 9, 8)
+        body_layout.setSpacing(4)
+        if not compare_intents:
+            body_layout.addWidget(self.intent_badges)
         self.answer = AnswerViewHost()
-        body_layout.addWidget(self.answer)
+        body_layout.addWidget(self.answer, 1)
         self.answer_card = answer_card
         answer_layout.addWidget(answer_card, 1)
         self.source_card = QGroupBox()
