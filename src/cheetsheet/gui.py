@@ -11,7 +11,7 @@ from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QCloseEvent, QPalette
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
     QVBoxLayout, QWidget,
 )
@@ -177,6 +177,73 @@ class _LLMConnectionTestThread(QThread):
             self.finished_result.emit(False, f'接続エラー: {exc}')
 
 
+class _ToastOverlay(QFrame):
+    """Floating top-right toast notification (click or timer to dismiss, zero layout shift)."""
+
+    _STYLES = {
+        'normal': ('✓', '#71ddc1', '#182926'),
+        'warning': ('⚠', '#fcb700', '#2b2416'),
+        'error': ('✕', '#ff627d', '#311b22'),
+    }
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setObjectName('toastOverlay')
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 8, 14, 8)
+        row.setSpacing(8)
+        self.icon_label = QLabel('')
+        self.icon_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.text_label = QLabel('')
+        self.text_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.text_label.setWordWrap(True)
+        row.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignTop)
+        row.addWidget(self.text_label, 1)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide)
+        self.hide()
+
+    def show_message(self, message: str, severity: str = 'normal', *, timeout_ms: int | None = None):
+        self._timer.stop()
+        if not message:
+            self.text_label.setText('')
+            self.hide()
+            return
+        icon, accent, bg = self._STYLES.get(severity, self._STYLES['normal'])
+        self.icon_label.setText(icon)
+        self.icon_label.setStyleSheet(f'color: {accent}; font-weight: bold; font-size: 13px; background: transparent; border: 0;')
+        self.text_label.setText(message)
+        self.text_label.setStyleSheet('color: #f1f3f6; font-size: 12px; font-weight: 600; background: transparent; border: 0;')
+        self.setStyleSheet(
+            f'QFrame#toastOverlay {{ background: {bg}; border: 1px solid {accent}; '
+            f'border-left: 4px solid {accent}; border-radius: 8px; }}'
+        )
+        self.reposition()
+        self.show()
+        self.raise_()
+        ms = timeout_ms if timeout_ms is not None else (3500 if severity == 'normal' else 6000)
+        if ms > 0:
+            self._timer.start(ms)
+
+    def reposition(self):
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        max_w = max(240, min(460, parent.width() - 40))
+        self.setMaximumWidth(max_w)
+        self.adjustSize()
+        x = max(16, parent.width() - self.width() - 20)
+        y = 14
+        self.move(x, y)
+
+    def mousePressEvent(self, event):
+        self._timer.stop()
+        self.hide()
+        super().mousePressEvent(event)
+
+
 def _settings_section_header(title: str, *, top_margin: int = 8) -> QLabel:
     hdr = QLabel(title)
     hdr.setTextFormat(Qt.TextFormat.PlainText)
@@ -215,12 +282,28 @@ class SettingsPage(QWidget):
         form.setVerticalSpacing(6)
         layout.addLayout(form)
 
+        def _add_tip_row(label_text: str, field, tip: str):
+            lbl = QLabel(label_text)
+            lbl.setToolTip(tip)
+            if isinstance(field, QWidget):
+                field.setToolTip(tip)
+            form.addRow(lbl, field)
+
         # --- Section 1: 音声入力 ---
         form.addRow(_settings_section_header('音声入力', top_margin=0))
         self.monitor, self.mic = QComboBox(), QComboBox()
-        form.addRow("相手の音声", self.monitor)
-        form.addRow("本人のマイク", self.mic)
+        _add_tip_row(
+            "相手の音声",
+            self.monitor,
+            "面接官の声が流れているスピーカーのモニター入力、または会議アプリ／ブラウザの再生ストリームを選択します。",
+        )
+        _add_tip_row(
+            "本人のマイク",
+            self.mic,
+            "応募者（自分）の発話を録音するマイク入力デバイスを選択します。",
+        )
         refresh = QPushButton("音声一覧を更新")
+        refresh.setToolTip("接続中の音声デバイスと再生中アプリのリストを再取得します。")
         refresh.clicked.connect(self.refresh_sources)
         form.addRow("", refresh)
 
@@ -230,16 +313,32 @@ class SettingsPage(QWidget):
         self.model = QLineEdit(storage.value("llm/model", "nvidia/Qwen3.6-35B-A3B-NVFP4"))
         self.thinking = QCheckBox("対応する Qwen API の推論モードを無効にする")
         self.thinking.setChecked(storage.value("llm/disable_thinking", True, type=bool))
+        self.thinking.setToolTip(
+            "Qwen3 系の思考トークン（thinking）出力を無効化し、面接中の応答速度を優先します。"
+        )
         self.key = QLineEdit(os.environ.get("OPENAI_API_KEY", ""))
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         self.key.setPlaceholderText("認証不要なら空欄・ディスクには保存しません")
-        form.addRow("LLM 接続先", self.url)
-        form.addRow("モデル ID", self.model)
-        form.addRow("API キー", self.key)
+        _add_tip_row(
+            "LLM 接続先",
+            self.url,
+            "OpenAI 互換 API のベース URL を指定します（例: http://127.0.0.1:8000/v1）。",
+        )
+        _add_tip_row(
+            "モデル ID",
+            self.model,
+            "文章整形・話題解析・回答案生成に使用する LLM のモデル ID を指定します。",
+        )
+        _add_tip_row(
+            "API キー",
+            self.key,
+            "接続先 API の認証キーです。ディスクには保存せず起動中のメモリ内でのみ保持します（環境変数 OPENAI_API_KEY から自動読込）。",
+        )
         llm_opts = QHBoxLayout()
         llm_opts.setSpacing(10)
         llm_opts.addWidget(self.thinking, 1)
         self.test_llm_btn = QPushButton('接続テスト')
+        self.test_llm_btn.setToolTip('指定した LLM 接続先・API キーで /models への疎通とモデル応答を確認します。')
         self.test_llm_btn.clicked.connect(self.test_llm_connection)
         llm_opts.addWidget(self.test_llm_btn)
         form.addRow("", llm_opts)
@@ -249,18 +348,24 @@ class SettingsPage(QWidget):
         self.stt_backend = QComboBox()
         self.stt_backend.setAccessibleName('STT モデル')
         self.stt_backend.currentIndexChanged.connect(self._on_stt_backend_changed)
-        form.addRow('STT モデル', self.stt_backend)
+        _add_tip_row(
+            'STT モデル',
+            self.stt_backend,
+            '音声を文字起こしするローカル音声認識モデルを選択します。変更すると STT ワーカーが自動で再起動します。',
+        )
         self.stt_segmenter = QComboBox()
         self.stt_segmenter.setAccessibleName('STT セグメンタ')
         self.stt_segmenter.currentIndexChanged.connect(self._on_stt_segmenter_changed)
-        form.addRow('STT セグメンタ', self.stt_segmenter)
+        _add_tip_row(
+            'STT セグメンタ',
+            self.stt_segmenter,
+            '音声ストリームをどの区切り方で発話チャンクに確定するかの方式を選択します。通常は auto（モデル既定）がおすすめです。',
+        )
         silence_tip = (
             '面接官の発話が止まってから文字起こしを確定し、文章整形・話題解析・回答案の自動生成を\n'
             f'開始するまでの無音待ち時間です（既定: {DEFAULT_INTERVIEWER_SILENCE_MS} ms）。\n'
             '短いほど応答が速くなりますが、息継ぎで途中切れしやすくなります。'
         )
-        silence_label = QLabel('無音区切り（面接官）')
-        silence_label.setToolTip(silence_tip)
         self.interviewer_silence_ms = QSpinBox()
         self.interviewer_silence_ms.setAccessibleName('面接官の無音区切り')
         self.interviewer_silence_ms.setRange(200, 3000)
@@ -276,6 +381,7 @@ class SettingsPage(QWidget):
         self.silence_default_hint.setStyleSheet('color: #8f9baa; font-size: 12px;')
         self.silence_default_hint.setToolTip(silence_tip)
         self.silence_reset_btn = QPushButton('既定に戻す')
+        self.silence_reset_btn.setToolTip(f'面接官の無音区切りを既定値（{DEFAULT_INTERVIEWER_SILENCE_MS} ms）に戻します。')
         self.silence_reset_btn.clicked.connect(self._reset_stt_silence)
         silence_row = QHBoxLayout()
         silence_row.setSpacing(8)
@@ -284,32 +390,52 @@ class SettingsPage(QWidget):
         silence_row.addWidget(self.silence_reset_btn)
         silence_row.addStretch(1)
         self._sync_silence_default_hint()
-        form.addRow(silence_label, silence_row)
+        _add_tip_row('無音区切り（面接官）', silence_row, silence_tip)
         self.refresh_stt_backends(selected=storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND))
         self.refresh_stt_segmenters(selected=storage.value('dev/stt_segmenter', 'auto'))
         self.refiner = QComboBox()
         self.refiner.setAccessibleName('文章整形器')
         self.refiner.currentIndexChanged.connect(self._on_refiner_changed)
-        form.addRow('文章整形器', self.refiner)
+        _add_tip_row(
+            '文章整形器',
+            self.refiner,
+            'STT の生チャンクを結合・分割し、固有名詞辞書を使って誤字修正を行う前段モジュールを選択します。',
+        )
         self.refresh_refiners(selected=storage.value('dev/refiner', DEFAULT_REFINER))
         self.analyzer = QComboBox()
         self.analyzer.setAccessibleName('中段アナライザ')
         self.analyzer.currentIndexChanged.connect(self._on_analyzer_changed)
-        form.addRow('中段アナライザ', self.analyzer)
+        _add_tip_row(
+            '中段アナライザ',
+            self.analyzer,
+            '会話の流れから話題の切り替わり（SHIFT / CONTINUE / WAIT）・話題タイトル・質問タグを判定するモジュールを選択します。',
+        )
         self.refresh_analyzers(selected=storage.value('dev/analyzer', DEFAULT_ANALYZER))
 
         # --- Section 4: 動作オプション ---
         form.addRow(_settings_section_header('動作オプション'))
         self.auto = QCheckBox("相手の発話が指定の無音時間止まり文字起こしが確定したら、自動で解析・回答案を生成する")
         self.auto.setChecked(storage.value("interview/auto_answer", True, type=bool))
-        form.addRow("自動生成", self.auto)
+        _add_tip_row(
+            "自動生成",
+            self.auto,
+            "ON にすると面接官の無音区切り確定ごとに自動で解析・回答生成します。OFF の場合は「今すぐ生成」ボタン押下時のみ生成します。",
+        )
         self.avoid_repetition = QCheckBox("同じ話題で既に話した内容の重複提案を抑える")
         self.avoid_repetition.setChecked(storage.value("interview/avoid_repetition", True, type=bool))
-        form.addRow("重複防止", self.avoid_repetition)
+        _add_tip_row(
+            "重複防止",
+            self.avoid_repetition,
+            "同じ話題の中で応募者が既に話した要点を記録し、深掘り質問の回答案で同じ内容を繰り返さないようにします。",
+        )
         self.developer_mode = QCheckBox('評価タブ・パイプライン状態パネルを表示する')
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
-        form.addRow('開発者モード', self.developer_mode)
+        _add_tip_row(
+            '開発者モード',
+            self.developer_mode,
+            '精度検証用の評価タブ（STT / 文章整形 / 対話解析 / 回答案評価）および面接画面のパイプライン状態パネルを表示します。',
+        )
         save = QPushButton("設定を保存")
         save.setProperty("primary", True)
         save.clicked.connect(self.save)
@@ -317,10 +443,15 @@ class SettingsPage(QWidget):
         disclosure = label("回答生成時に、実際の会話と関連資料の抜粋を指定した API に送信します。音声はローカル処理です。")
         disclosure.setProperty("muted", True)
         layout.addWidget(disclosure)
-        self.notice = label()
-        layout.addWidget(self.notice)
         layout.addStretch()
+        self._toast = _ToastOverlay(self)
+        self.notice = self._toast.text_label
         self.refresh_sources()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, '_toast') and self._toast.isVisible():
+            self._toast.reposition()
 
     def refresh_sources(self):
         try:
@@ -351,9 +482,7 @@ class SettingsPage(QWidget):
         self.show_notice("")
 
     def show_notice(self, message, severity="normal"):
-        tone(self.notice, "severity", severity)
-        self.notice.setText(message)
-        self.notice.setVisible(bool(message))
+        self._toast.show_message(message, severity)
 
     def save(self):
         monitor = self.monitor.currentData()
