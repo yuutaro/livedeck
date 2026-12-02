@@ -7,15 +7,14 @@
       "description": "面接の開始の挨拶（「本日はお時間をいただきありがとうございます。どうぞよろしくお願いいたします」など）。会話途中の相づちや感謝（「なるほど、ありがとうございます」）は opening ではなく no_action。",
       "color": "#81d4fa",
       "enabled": true,
-      "response_mode": "fixed_phrase",
+      "response_mode": "fixed_script",
       "instruction": "",
       "fixed": [],
       "searchable": [],
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": false,
-      "fixed_response": "よろしくお願いいたします。"
+      "include_full_history": false
     },
     {
       "id": "closing",
@@ -23,15 +22,14 @@
       "description": "面接の終了案内・締めの挨拶（「本日は以上です。結果連絡は後日ご案内します。ありがとうございました」のようなクロージング全体）。",
       "color": "#7dd3c8",
       "enabled": true,
-      "response_mode": "fixed_phrase",
+      "response_mode": "fixed_script",
       "instruction": "",
       "fixed": [],
       "searchable": [],
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": false,
-      "fixed_response": "本日は貴重なお時間をいただきありがとうございました。引き続きよろしくお願いいたします。"
+      "include_full_history": false
     },
     {
       "id": "self_intro",
@@ -49,8 +47,7 @@
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": false,
-      "fixed_response": ""
+      "include_full_history": false
     },
     {
       "id": "experience",
@@ -69,8 +66,7 @@
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": false,
-      "fixed_response": ""
+      "include_full_history": false
     },
     {
       "id": "motivation",
@@ -93,8 +89,7 @@
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": false,
-      "fixed_response": ""
+      "include_full_history": false
     },
     {
       "id": "knowledge",
@@ -111,8 +106,7 @@
       "effort": "detailed",
       "web_policy": "disabled",
       "isolate_context": true,
-      "include_full_history": false,
-      "fixed_response": ""
+      "include_full_history": false
     },
     {
       "id": "values",
@@ -133,8 +127,7 @@
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": false,
-      "fixed_response": ""
+      "include_full_history": false
     },
     {
       "id": "reverse_question",
@@ -157,8 +150,7 @@
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": true,
-      "fixed_response": ""
+      "include_full_history": true
     },
     {
       "id": "logistics",
@@ -177,8 +169,7 @@
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": false,
-      "fixed_response": ""
+      "include_full_history": false
     },
     {
       "id": "no_action",
@@ -193,8 +184,7 @@
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": false,
-      "fixed_response": ""
+      "include_full_history": false
     },
     {
       "id": "unknown",
@@ -202,15 +192,14 @@
       "description": "上記のいずれにも該当しない不明な要求。",
       "color": "#ff9b91",
       "enabled": true,
-      "response_mode": "fixed_phrase",
+      "response_mode": "fixed_script",
       "instruction": "",
       "fixed": [],
       "searchable": [],
       "effort": "fast",
       "web_policy": "disabled",
       "isolate_context": false,
-      "include_full_history": false,
-      "fixed_response": "質問の意図を確認してから答える。"
+      "include_full_history": false
     }
   ]
 }

@@ -1,4 +1,4 @@
-"""Workspace manager and in-app editor (Documents, Records, Tags, Fixed Cues, Settings, Glossary)."""
+"""Workspace manager and in-app editor (Documents, Records, Tags & Fixed Cues, Glossary, Settings)."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from html import escape
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QRect, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter
+from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -33,9 +33,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .fixed_cues import CUES_DIRNAME, FixedCueSpec, fixed_cue_specs_for
 from .glossary import CATEGORY_PRIORITY, build_stt_initial_prompt, format_glossary_hints
-from .tag_editor import TagSettingsWidget
+from .tag_editor import LineNumberPlainTextEdit, TagSettingsWidget
 from .workspace import (
     TARGET_KINDS,
     GlossaryEntry,
@@ -208,77 +207,6 @@ QTableWidget#wsTable QHeaderView::section {
     font-weight: bold;
 }
 """
-
-
-class _LineNumberArea(QWidget):
-    def __init__(self, editor: LineNumberPlainTextEdit):
-        super().__init__(editor)
-        self._editor = editor
-
-    def sizeHint(self) -> QSize:
-        return QSize(self._editor.line_number_area_width(), 0)
-
-    def paintEvent(self, event):
-        self._editor.paint_line_numbers(event)
-
-
-class LineNumberPlainTextEdit(QPlainTextEdit):
-    """VSCode-style wrapped plain-text editor with a left line-number gutter."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
-        self._gutter = _LineNumberArea(self)
-        self.blockCountChanged.connect(self._update_gutter_width)
-        self.updateRequest.connect(self._update_gutter_rect)
-        self.cursorPositionChanged.connect(self._gutter.update)
-        self._update_gutter_width(0)
-
-    def line_number_area_width(self) -> int:
-        digits = max(2, len(str(max(1, self.blockCount()))))
-        return 14 + self.fontMetrics().horizontalAdvance('9') * digits
-
-    def _update_gutter_width(self, _count: int):
-        self.setViewportMargins(self.line_number_area_width(), 0, 0, 0)
-
-    def _update_gutter_rect(self, rect: QRect, dy: int):
-        if dy:
-            self._gutter.scroll(0, dy)
-        else:
-            self._gutter.update(0, rect.y(), self._gutter.width(), rect.height())
-        if rect.contains(self.viewport().rect()):
-            self._update_gutter_width(0)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        cr = self.contentsRect()
-        self._gutter.setGeometry(QRect(cr.left(), cr.top(), self.line_number_area_width(), cr.height()))
-
-    def paint_line_numbers(self, event):
-        painter = QPainter(self._gutter)
-        painter.fillRect(event.rect(), QColor('#12171e'))
-        painter.setPen(QColor('#283242'))
-        painter.drawLine(self._gutter.width() - 1, event.rect().top(), self._gutter.width() - 1, event.rect().bottom())
-
-        block = self.firstVisibleBlock()
-        block_num = block.blockNumber()
-        top = round(self.blockBoundingGeometry(block).translated(self.contentOffset()).top())
-        bottom = top + round(self.blockBoundingRect(block).height())
-        cur_block = self.textCursor().blockNumber()
-        line_h = self.fontMetrics().height()
-
-        while block.isValid() and top <= event.rect().bottom():
-            if block.isVisible() and bottom >= event.rect().top():
-                painter.setPen(QColor('#d0d8e2') if block_num == cur_block and not self.isReadOnly() else QColor('#667488'))
-                painter.drawText(
-                    0, top, self._gutter.width() - 6, line_h,
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                    str(block_num + 1),
-                )
-            block = block.next()
-            top = bottom
-            bottom = top + round(self.blockBoundingRect(block).height())
-            block_num += 1
 
 
 def _hex_to_rgba(color: str, alpha: float) -> str:
@@ -572,8 +500,6 @@ class WorkspacePage(QWidget):
         self._doc_editing: bool = False
         self._doc_view_submode: int = 0  # 0: Coverage links (default), 1: Markdown/Text preview
         self._rec_editing: bool = False
-        self._cue_editing: bool = False
-        self._cue_specs: tuple[FixedCueSpec, ...] = ()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
@@ -660,7 +586,6 @@ class WorkspacePage(QWidget):
         self.tag_settings = TagSettingsWidget()
         self.tag_settings.tags_changed.connect(self._on_tags_changed)
         self.subtabs.addTab(self.tag_settings, 'タグ設定')
-        self.subtabs.addTab(self._build_fixed_cues_tab(), '固定台本')
         self.subtabs.addTab(self._build_glossary_tab(), '固有名詞辞書')
         self.subtabs.addTab(self._build_settings_tab(), '面接設定')
         root.addWidget(self.subtabs, 1)
@@ -1002,96 +927,6 @@ class WorkspacePage(QWidget):
         if row >= 0:
             self._show_selected_record(row)
 
-    # --- Tab 3: 固定台本 (<ws>/cues/*.md) ---
-
-    def _build_fixed_cues_tab(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 10, 0, 0)
-        layout.setSpacing(8)
-
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setHandleWidth(8)
-
-        self.cue_list = QListWidget()
-        self.cue_list.setObjectName('wsList')
-        self.cue_list.currentRowChanged.connect(self._show_selected_cue)
-        splitter.addWidget(self.cue_list)
-
-        right = QFrame()
-        right.setObjectName('wsCard')
-        r_layout = QVBoxLayout(right)
-        r_layout.setContentsMargins(14, 12, 14, 12)
-        r_layout.setSpacing(8)
-
-        top = QHBoxLayout()
-        top.setSpacing(8)
-        self.cue_header = QLabel('固定台本を選択してください')
-        self.cue_header.setObjectName('wsDetailTitle')
-        self.cue_header.setTextFormat(Qt.TextFormat.PlainText)
-        top.addWidget(self.cue_header, 1)
-        self.cue_open_btn = QPushButton('外部で開く')
-        self.cue_open_btn.clicked.connect(self._open_selected_cue_external)
-        self.cue_template_btn = QPushButton('ひな形を挿入')
-        self.cue_template_btn.clicked.connect(self._insert_cue_template)
-        self.cue_edit_btn = QPushButton('編集')
-        self.cue_edit_btn.clicked.connect(lambda: self._set_cue_editing(True))
-        self.cue_cancel_btn = QPushButton('キャンセル')
-        self.cue_cancel_btn.clicked.connect(self._cancel_cue_edit)
-        self.cue_save_btn = QPushButton('保存')
-        self.cue_save_btn.setProperty('primary', True)
-        self.cue_save_btn.clicked.connect(self._save_selected_cue)
-        for b in (self.cue_open_btn, self.cue_template_btn, self.cue_edit_btn, self.cue_cancel_btn, self.cue_save_btn):
-            top.addWidget(b)
-        r_layout.addLayout(top)
-
-        self.cue_meta = QLabel('')
-        self.cue_meta.setObjectName('wsMeta')
-        self.cue_meta.setTextFormat(Qt.TextFormat.PlainText)
-        self.cue_meta.setWordWrap(True)
-        r_layout.addWidget(self.cue_meta)
-
-        self.cue_stack = QStackedWidget()
-        self.cue_preview = QTextBrowser()
-        self.cue_preview.setObjectName('wsCoverage')
-        self.cue_preview.setOpenExternalLinks(False)
-        self.cue_preview.document().setDefaultStyleSheet(
-            'body { color: #e6ebf2; font-size: 14px; line-height: 1.65; }'
-            'h1, h2, h3 { color: #ffffff; margin-top: 8px; margin-bottom: 6px; }'
-            'p { margin: 8px 0; } li { margin: 4px 0; }'
-        )
-        self.cue_editor = LineNumberPlainTextEdit()
-        self.cue_editor.setObjectName('wsExcerpt')
-        self.cue_editor.setPlaceholderText('そのまま読み上げる固定台本を入力し、「保存」を押してください…')
-        self.cue_stack.addWidget(self.cue_preview)   # 0: Markdown preview
-        self.cue_stack.addWidget(self.cue_editor)    # 1: Line-numbered editor
-        r_layout.addWidget(self.cue_stack, 1)
-
-        splitter.addWidget(right)
-        splitter.setSizes([340, 820])
-        layout.addWidget(splitter, 1)
-        self._set_cue_editing(False)
-        return page
-
-    def _set_cue_editing(self, editing: bool):
-        spec = self._selected_cue_spec()
-        self._cue_editing = editing and spec is not None and self.workspace is not None
-        self.cue_edit_btn.setVisible(not self._cue_editing)
-        self.cue_template_btn.setVisible(self._cue_editing)
-        self.cue_cancel_btn.setVisible(self._cue_editing)
-        self.cue_save_btn.setVisible(self._cue_editing)
-        if self._cue_editing:
-            self.cue_stack.setCurrentIndex(1)
-            self.cue_editor.setFocus()
-        else:
-            self.cue_stack.setCurrentIndex(0)
-
-    def _cancel_cue_edit(self):
-        row = self.cue_list.currentRow()
-        self._set_cue_editing(False)
-        if row >= 0:
-            self._show_selected_cue(row)
-
     # --- Tab 4: 面接設定 (<ws>/workspace.json) ---
 
     def _build_settings_tab(self) -> QWidget:
@@ -1403,7 +1238,6 @@ class WorkspacePage(QWidget):
 
         self._populate_documents_list()
         self._apply_record_filters()
-        self._populate_fixed_cues_list()
         self._populate_settings_view()
         self._populate_glossary_view()
 
@@ -1867,145 +1701,12 @@ class WorkspacePage(QWidget):
         except (ValueError, OSError) as exc:
             self._show_notice(f'レコードを削除できませんでした: {exc}')
 
-    # --- Fixed cues tab logic ---
-
-    def _populate_fixed_cues_list(self):
-        self._cue_specs = fixed_cue_specs_for(self.tag_settings.registry)
-        self.cue_list.blockSignals(True)
-        self.cue_list.clear()
-        ws = self.workspace
-        created_count = 0
-        for spec in self._cue_specs:
-            path = (ws.cues_dir / f'{spec.id}.md') if ws is not None else None
-            exists = bool(path is not None and path.is_file() and not path.is_symlink())
-            chars = 0
-            if exists and path is not None:
-                try:
-                    chars = len(path.read_text(encoding='utf-8-sig').strip())
-                except OSError:
-                    exists = False
-            if exists:
-                created_count += 1
-            item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole, spec.id)
-            item.setSizeHint(QSize(0, 56))
-            self.cue_list.addItem(item)
-
-            row_w = QWidget()
-            row_l = QVBoxLayout(row_w)
-            row_l.setContentsMargins(8, 6, 8, 6)
-            row_l.setSpacing(3)
-            top = QHBoxLayout()
-            top.setContentsMargins(0, 0, 0, 0)
-            top.setSpacing(6)
-            badge = _make_pill('作成済み', '#71ddc1') if exists else _make_pill('未作成', '#7f8a99')
-            top.addWidget(badge)
-            title = QLabel(spec.label)
-            title.setTextFormat(Qt.TextFormat.PlainText)
-            title.setStyleSheet(
-                'color: #ffffff; font-size: 13px; font-weight: bold;'
-                if exists else 'color: #7f8a99; font-size: 13px;'
-            )
-            top.addWidget(title, 1)
-            row_l.addLayout(top)
-            sub_txt = f'{spec.rel_path} · {chars:,}字' if exists else f'{spec.rel_path}（未作成）'
-            sub = QLabel(sub_txt)
-            sub.setTextFormat(Qt.TextFormat.PlainText)
-            sub.setStyleSheet('color: #8f9baa; font-size: 11px;' if exists else 'color: #677280; font-size: 11px;')
-            row_l.addWidget(sub)
-            self.cue_list.setItemWidget(item, row_w)
-        self.cue_list.blockSignals(False)
-        self.subtabs.setTabText(3, f'固定台本 ({created_count}/{len(self._cue_specs)})')
-        if self.cue_list.count():
-            self.cue_list.setCurrentRow(0)
-            self._show_selected_cue(0)
-        else:
-            self._show_selected_cue(-1)
+    # --- Tag settings tab logic ---
 
     def _on_tags_changed(self):
         en_tags, total_tags = self.tag_settings.tab_badge_counts()
         self.subtabs.setTabText(2, f'タグ設定 ({en_tags}/{total_tags})')
-        self._populate_fixed_cues_list()
         self.changed.emit()
-
-    def _selected_cue_spec(self) -> FixedCueSpec | None:
-        item = self.cue_list.currentItem()
-        cue_id = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-        return next((s for s in self._cue_specs if s.id == cue_id), None)
-
-    def _show_selected_cue(self, row: int):
-        spec = self._cue_specs[row] if 0 <= row < len(self._cue_specs) else None
-        ws = self.workspace
-        if spec is None or ws is None:
-            self.cue_header.setText('固定台本を選択してください')
-            self.cue_meta.setText('')
-            self.cue_preview.setHtml('')
-            self.cue_editor.setPlainText('')
-            for b in (self.cue_edit_btn, self.cue_template_btn, self.cue_save_btn, self.cue_open_btn):
-                b.setEnabled(False)
-            self._set_cue_editing(False)
-            return
-
-        path = ws.cues_dir / f'{spec.id}.md'
-        exists = path.is_file() and not path.is_symlink()
-        self.cue_header.setText(f'固定台本：{spec.label}')
-        self.cue_edit_btn.setEnabled(True)
-        self.cue_template_btn.setEnabled(True)
-        self.cue_save_btn.setEnabled(True)
-        self.cue_open_btn.setEnabled(exists)
-        if exists:
-            try:
-                content = path.read_text(encoding='utf-8-sig')
-            except OSError as exc:
-                self.cue_meta.setText(f'読込エラー: {exc}')
-                self.cue_preview.setPlainText('')
-                self.cue_editor.setPlainText('')
-                self._set_cue_editing(False)
-                return
-            self.cue_meta.setText(f'ファイル: {spec.rel_path} · 対象タグ: {spec.intent} · {len(content.strip()):,}字（0ms即反映）')
-            self.cue_preview.setMarkdown(content)
-            self.cue_editor.setPlainText(content)
-        else:
-            self.cue_meta.setText(f'ファイル: {spec.rel_path}（未作成） · {spec.description}')
-            self.cue_preview.setHtml(
-                '<div style="padding:14px;color:#9ba8b8;font-size:13px;line-height:1.7;">'
-                f'<p style="color:#d0d8e2;font-weight:bold;">{escape(spec.rel_path)} はまだ作成されていません。</p>'
-                f'<p>{escape(spec.description)}</p>'
-                '<p>右上の「編集」を押して内容を入力し保存してください（編集中に「ひな形を挿入」も使えます）。</p>'
-                '</div>'
-            )
-            self.cue_editor.setPlainText('')
-        self._set_cue_editing(False)
-
-    def _insert_cue_template(self):
-        spec = self._selected_cue_spec()
-        if spec is not None:
-            self.cue_editor.setPlainText(spec.template)
-
-    def _save_selected_cue(self):
-        spec = self._selected_cue_spec()
-        ws = self.workspace
-        if spec is None or ws is None:
-            return
-        content = self.cue_editor.toPlainText()
-        path = ws.cues_dir / f'{spec.id}.md'
-        try:
-            ws.cues_dir.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding='utf-8')
-            self._set_cue_editing(False)
-            self._populate_fixed_cues_list()
-            self.changed.emit()
-        except OSError as exc:
-            self._show_notice(f'固定台本を保存できませんでした: {exc}')
-
-    def _open_selected_cue_external(self):
-        spec = self._selected_cue_spec()
-        ws = self.workspace
-        if spec is None or ws is None:
-            return
-        path = ws.cues_dir / f'{spec.id}.md'
-        if path.is_file():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     # --- Settings tab logic ---
 
@@ -2047,7 +1748,7 @@ class WorkspacePage(QWidget):
         ws = self.workspace
         self.glossary_table.setRowCount(0)
         if ws is None:
-            self.subtabs.setTabText(4, '固有名詞辞書 (0)')
+            self.subtabs.setTabText(3, '固有名詞辞書 (0)')
             self.glossary_prompt_view.setPlainText('')
             self.glossary_hints_view.setPlainText('')
             self.glossary_meta.setText('固有名詞・重要語辞書 (glossary.json)')
@@ -2061,7 +1762,7 @@ class WorkspacePage(QWidget):
 
         is_standalone = ws.glossary_path.is_file()
         source_note = 'glossary.json（単独保存済み）' if is_standalone else '自動抽出 / レコード辞書（保存で glossary.json を作成）'
-        self.subtabs.setTabText(4, f'固有名詞辞書 ({len(entries)})')
+        self.subtabs.setTabText(3, f'固有名詞辞書 ({len(entries)})')
         self.glossary_meta.setText(f'固有名詞・重要語辞書 · {len(entries)}語（{source_note}）')
         self.glossary_prompt_view.setPlainText(build_stt_initial_prompt(entries))
         self.glossary_hints_view.setPlainText(' / '.join(format_glossary_hints(entries)))

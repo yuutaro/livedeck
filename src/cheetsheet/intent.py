@@ -83,6 +83,13 @@ class RoutedPart:
     fixed_citations: tuple = ()
 
 
+_BUILTIN_FALLBACK_TEXT: dict[str, str] = {
+    'opening': 'よろしくお願いいたします。',
+    'closing': '本日は貴重なお時間をいただきありがとうございました。引き続きよろしくお願いいたします。',
+    'unknown': '質問の意図を確認してから答える。',
+}
+
+
 class IntentPlanner:
     def __init__(
         self,
@@ -138,15 +145,31 @@ class IntentPlanner:
                 emitted_ids.append(spec.id)
             if spec.response_mode == 'no_action':
                 continue
-            if spec.response_mode == 'fixed_phrase':
-                routed.append(RoutedPart(
-                    empty,
-                    fixed_text=spec.fixed_response or 'よろしくお願いいたします。',
-                    fixed_format_id='fixed_phrase',
-                ))
-                if spec.id in ('opening', 'closing'):
-                    break
-                continue
+
+            if spec.response_mode == 'fixed_script':
+                cue_src = search.fixed_cue_for(spec.id) if hasattr(search, 'fixed_cue_for') else None
+                if cue_src is not None:
+                    script_text = strip_cue_markdown_heading(cue_src.text)
+                    if script_text:
+                        routed.append(RoutedPart(
+                            AnswerRequest(sub, settings, (cue_src,), spoken_points=spoken_points),
+                            fixed_text=script_text,
+                            fixed_format_id='fixed_script',
+                            fixed_citations=(cue_src,),
+                        ))
+                        if spec.id in ('opening', 'closing'):
+                            break
+                        continue
+                fallback_text = _BUILTIN_FALLBACK_TEXT.get(spec.id, '')
+                if fallback_text:
+                    routed.append(RoutedPart(
+                        empty,
+                        fixed_text=fallback_text,
+                        fixed_format_id='fixed_script',
+                    ))
+                    if spec.id in ('opening', 'closing'):
+                        break
+                    continue
 
             route = Route(
                 instruction=spec.instruction,
@@ -170,19 +193,6 @@ class IntentPlanner:
                 evidence = injected + ranked
             else:
                 evidence = ranked = search.search(sub)[:3] if route.searchable else ()
-
-            if spec.response_mode == 'fixed_script':
-                cue_src = search.fixed_cue_for(spec.id) if hasattr(search, 'fixed_cue_for') else None
-                if cue_src is not None:
-                    script_text = strip_cue_markdown_heading(cue_src.text)
-                    if script_text:
-                        routed.append(RoutedPart(
-                            AnswerRequest(sub, answer_settings, (cue_src,), spoken_points=part_spoken),
-                            fixed_text=script_text,
-                            fixed_format_id='fixed_script',
-                            fixed_citations=(cue_src,),
-                        ))
-                        continue
 
             routed.append(RoutedPart(
                 AnswerRequest(sub, answer_settings, evidence, spoken_points=part_spoken),

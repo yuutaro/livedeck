@@ -46,6 +46,31 @@ def test_tag_settings_widget_edit_toggle_reset(tmp_path, qt_app):
     assert widget.tab_badge_counts() == (11, 11)
     assert ws.tags().get('knowledge').enabled is True
 
+    # fixed_script collapses LLM/RAG fallback by default and expands on toggle
+    intro_row = next(
+        i for i in range(widget.tag_list.count())
+        if widget.tag_list.item(i).data(256) == 'self_intro'
+    )
+    widget.tag_list.setCurrentRow(intro_row)
+    assert widget.mode_combo.currentData() == 'fixed_script'
+    assert not hasattr(widget, 'phrase_edit')
+    assert not widget.fallback_toggle.isHidden()
+    assert widget.llm_box.isHidden()
+    widget.fallback_toggle.setChecked(True)
+    assert not widget.llm_box.isHidden()
+    assert not widget.fallback_format_label.isHidden()
+    assert 'strategy_card' in widget.fallback_format_label.text()
+
+    # Inline fixed cue viewer/editor works for seeded opening.md as well
+    opening_row = next(
+        i for i in range(widget.tag_list.count())
+        if widget.tag_list.item(i).data(256) == 'opening'
+    )
+    widget.tag_list.setCurrentRow(opening_row)
+    assert widget.mode_combo.currentData() == 'fixed_script'
+    assert widget.cue_stack.currentWidget() is widget.cue_preview
+    assert 'よろしくお願いいたします' in widget.cue_editor.toPlainText()
+
     widget.close()
     widget.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

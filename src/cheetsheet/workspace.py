@@ -299,10 +299,13 @@ class Workspace:
 
     @classmethod
     def create(cls, root, config):
+        from .fixed_cues import seed_default_cues
+
         ws = cls(root)
         ws.root.mkdir(parents=True, exist_ok=False)
         ws.documents.mkdir()
         ws.records_dir.mkdir()
+        seed_default_cues(ws.root)
         atomic_json(ws.config_path, config)
         return ws
 

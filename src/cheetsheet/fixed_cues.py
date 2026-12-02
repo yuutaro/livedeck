@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .core import Source
-from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
+from .taxonomy import DEFAULT_TAG_REGISTRY, NON_ACTIONABLE_TAG_IDS, TagRegistry
 
 CUES_DIRNAME = 'cues'
 
@@ -28,7 +28,7 @@ _BUILTIN_TEMPLATES: dict[str, tuple[str, str]] = {
     'self_intro': (
         (
             '面接冒頭で自己紹介を求められたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。'
-            '未作成の場合は、資料（profile / self_intro）をもとに AI がカンペカードを自動生成します。'
+            '未作成の場合は、資料（profile / self_intro）をもとに AI が回答骨子カードを自動生成します。'
         ),
         (
             '# 自己紹介（45秒〜1分目安）\n\n'
@@ -37,29 +37,55 @@ _BUILTIN_TEMPLATES: dict[str, tuple[str, str]] = {
             '本日はどうぞよろしくお願いいたします。\n'
         ),
     ),
+    'opening': (
+        '面接冒頭の挨拶・接続確認に対して 0ms でそのまま表示する固定台本です。',
+        '# オープニング\n\nよろしくお願いいたします。\n',
+    ),
+    'closing': (
+        '面接終了時の挨拶に対して 0ms でそのまま表示する固定台本です。',
+        '# クロージング\n\n本日は貴重なお時間をいただきありがとうございました。引き続きよろしくお願いいたします。\n',
+    ),
 }
+
+DEFAULT_SEEDED_CUE_IDS: tuple[str, ...] = ('opening', 'closing')
+
+
+def seed_default_cues(workspace_root: Path) -> None:
+    """Ensure default greeting cue markdown files (`cues/opening.md`, `cues/closing.md`) exist."""
+    cues_dir = workspace_root / CUES_DIRNAME
+    cues_dir.mkdir(parents=True, exist_ok=True)
+    for cue_id in DEFAULT_SEEDED_CUE_IDS:
+        path = cues_dir / f'{cue_id}.md'
+        if not path.exists():
+            _, tmpl = _BUILTIN_TEMPLATES[cue_id]
+            path.write_text(tmpl, encoding='utf-8')
+
+
+def fixed_cue_spec_for(tag) -> FixedCueSpec:
+    """Build a FixedCueSpec for any IntentTagSpec (including opening/closing or newly switched tags)."""
+    desc, tmpl = _BUILTIN_TEMPLATES.get(
+        tag.id,
+        (
+            f'「{tag.label}」タグが検出されたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。',
+            f'# {tag.label}\n\nここに話す内容を入力してください。\n',
+        ),
+    )
+    return FixedCueSpec(
+        id=tag.id,
+        intent=tag.id,
+        label=tag.label,
+        description=desc,
+        template=tmpl,
+    )
 
 
 def fixed_cue_specs_for(tags: TagRegistry = DEFAULT_TAG_REGISTRY) -> tuple[FixedCueSpec, ...]:
     """Build FixedCueSpec entries for all tags whose response_mode is `fixed_script`."""
     specs: list[FixedCueSpec] = []
     for tag in tags:
-        if tag.response_mode != 'fixed_script':
+        if tag.response_mode != 'fixed_script' or tag.id in NON_ACTIONABLE_TAG_IDS:
             continue
-        desc, tmpl = _BUILTIN_TEMPLATES.get(
-            tag.id,
-            (
-                f'「{tag.label}」タグが検出されたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。',
-                f'# {tag.label}\n\nここに話す内容を入力してください。\n',
-            ),
-        )
-        specs.append(FixedCueSpec(
-            id=tag.id,
-            intent=tag.id,
-            label=tag.label,
-            description=desc,
-            template=tmpl,
-        ))
+        specs.append(fixed_cue_spec_for(tag))
     return tuple(specs)
 
 
@@ -81,8 +107,10 @@ def load_fixed_cues(workspace_root: Path, tags: TagRegistry = DEFAULT_TAG_REGIST
     if not cues_dir.is_dir() or cues_dir.is_symlink():
         return {}
     loaded: dict[str, Source] = {}
-    for spec in fixed_cue_specs_for(tags):
-        path = cues_dir / f'{spec.id}.md'
+    for tag in tags:
+        if tag.response_mode != 'fixed_script':
+            continue
+        path = cues_dir / f'{tag.id}.md'
         if not path.is_file() or path.is_symlink():
             continue
         try:
@@ -93,18 +121,19 @@ def load_fixed_cues(workspace_root: Path, tags: TagRegistry = DEFAULT_TAG_REGIST
         if not body:
             continue
         line_count = max(1, len(raw.splitlines()))
-        loaded[spec.intent] = Source(
-            id=f'C_{spec.id}',
-            path=spec.rel_path,
+        desc = _BUILTIN_TEMPLATES[tag.id][0] if tag.id in _BUILTIN_TEMPLATES else f'「{tag.label}」の固定台本です。'
+        loaded[tag.id] = Source(
+            id=f'C_{tag.id}',
+            path=f'{CUES_DIRNAME}/{tag.id}.md',
             first_line=1,
             last_line=line_count,
             text=raw.strip(),
-            document_id=f'cue:{spec.id}',
-            kind=spec.intent,
+            document_id=f'cue:{tag.id}',
+            kind=tag.id,
             target_id='',
-            headings=(spec.label,),
-            title=f'固定台本：{spec.label}',
-            summary=spec.description,
+            headings=(tag.label,),
+            title=f'固定台本：{tag.label}',
+            summary=desc,
             mode='fixed',
         )
     return loaded

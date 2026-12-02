@@ -81,6 +81,8 @@ def test_custom_tag_fixed_phrase_and_workspace_persistence(tmp_path):
     from cheetsheet.workspace import Workspace, WorkspaceConfig
 
     ws = Workspace.create(tmp_path / 'ws', WorkspaceConfig(name='カスタムテスト'))
+    assert (ws.cues_dir / 'opening.md').is_file()
+    assert (ws.cues_dir / 'closing.md').is_file()
     reg = ws.tags()
     assert reg.get('knowledge').label == '専門質問'
     assert reg.get('opening').label == 'オープニング'
@@ -92,8 +94,11 @@ def test_custom_tag_fixed_phrase_and_workspace_persistence(tmp_path):
         description='音声や映像の接続確認。',
         color='#5fd4e8',
         enabled=True,
-        response_mode='fixed_phrase',
-        fixed_response='はい、音声も映像も問題なく届いております。',
+        response_mode='fixed_script',
+    )
+    (ws.cues_dir / 'connectivity_check.md').write_text(
+        '# 接続確認\n\nはい、音声も映像も問題なく届いております。\n',
+        encoding='utf-8',
     )
     reg.register(custom)
     # Disable knowledge for a non-technical workspace
@@ -121,7 +126,11 @@ def test_custom_tag_fixed_phrase_and_workspace_persistence(tmp_path):
     cutoff = Cutoff(1, (), '音声届いていますか？')
 
     async def collect():
-        return [p async for p in Interview().propose(cutoff, InterviewSettings(), DocumentIndex(), planner)]
+        return [
+            p async for p in Interview().propose(
+                cutoff, InterviewSettings(), DocumentIndex(fixed_cues=ws.fixed_cues()), planner,
+            )
+        ]
 
     proposals = asyncio.run(collect())
     assert proposals[-1].text == 'はい、音声も映像も問題なく届いております。'

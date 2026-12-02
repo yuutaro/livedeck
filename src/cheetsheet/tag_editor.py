@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices
+from html import escape
+
+from PySide6.QtCore import QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -21,11 +23,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStackedWidget,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
-from .fixed_cues import CUES_DIRNAME, fixed_cue_specs_for
+from .fixed_cues import CUES_DIRNAME, FixedCueSpec, fixed_cue_spec_for
 from .taxonomy import (
     DEFAULT_TAG_REGISTRY,
     HEX_COLOR_RE,
@@ -56,6 +60,77 @@ _RAG_KINDS: tuple[tuple[str, str], ...] = (
 )
 
 _DEFAULT_FIXED_KINDS = frozenset({'profile', 'self_intro', 'values', 'constraints', 'reverse_question'})
+
+
+class _LineNumberArea(QWidget):
+    def __init__(self, editor: LineNumberPlainTextEdit):
+        super().__init__(editor)
+        self._editor = editor
+
+    def sizeHint(self) -> QSize:
+        return QSize(self._editor.line_number_area_width(), 0)
+
+    def paintEvent(self, event):
+        self._editor.paint_line_numbers(event)
+
+
+class LineNumberPlainTextEdit(QPlainTextEdit):
+    """VSCode-style wrapped plain-text editor with a left line-number gutter."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self._gutter = _LineNumberArea(self)
+        self.blockCountChanged.connect(self._update_gutter_width)
+        self.updateRequest.connect(self._update_gutter_rect)
+        self.cursorPositionChanged.connect(self._gutter.update)
+        self._update_gutter_width(0)
+
+    def line_number_area_width(self) -> int:
+        digits = max(2, len(str(max(1, self.blockCount()))))
+        return 14 + self.fontMetrics().horizontalAdvance('9') * digits
+
+    def _update_gutter_width(self, _count: int):
+        self.setViewportMargins(self.line_number_area_width(), 0, 0, 0)
+
+    def _update_gutter_rect(self, rect: QRect, dy: int):
+        if dy:
+            self._gutter.scroll(0, dy)
+        else:
+            self._gutter.update(0, rect.y(), self._gutter.width(), rect.height())
+        if rect.contains(self.viewport().rect()):
+            self._update_gutter_width(0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        cr = self.contentsRect()
+        self._gutter.setGeometry(QRect(cr.left(), cr.top(), self.line_number_area_width(), cr.height()))
+
+    def paint_line_numbers(self, event):
+        painter = QPainter(self._gutter)
+        painter.fillRect(event.rect(), QColor('#12171e'))
+        painter.setPen(QColor('#283242'))
+        painter.drawLine(self._gutter.width() - 1, event.rect().top(), self._gutter.width() - 1, event.rect().bottom())
+
+        block = self.firstVisibleBlock()
+        block_num = block.blockNumber()
+        top = round(self.blockBoundingGeometry(block).translated(self.contentOffset()).top())
+        bottom = top + round(self.blockBoundingRect(block).height())
+        cur_block = self.textCursor().blockNumber()
+        line_h = self.fontMetrics().height()
+
+        while block.isValid() and top <= event.rect().bottom():
+            if block.isVisible() and bottom >= event.rect().top():
+                painter.setPen(QColor('#d0d8e2') if block_num == cur_block and not self.isReadOnly() else QColor('#667488'))
+                painter.drawText(
+                    0, top, self._gutter.width() - 6, line_h,
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    str(block_num + 1),
+                )
+            block = block.next()
+            top = bottom
+            bottom = top + round(self.blockBoundingRect(block).height())
+            block_num += 1
 
 
 def _hex_to_rgba(color: str, alpha: float) -> str:
@@ -190,6 +265,7 @@ class TagSettingsWidget(QWidget):
         self.registry: TagRegistry = default_tag_registry()
         self._current_tag_id: str | None = None
         self._loading_form = False
+        self._cue_editing = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 10, 0, 0)
@@ -309,33 +385,66 @@ class TagSettingsWidget(QWidget):
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         r_layout.addWidget(self.mode_combo)
 
-        # Fixed phrase section
-        self.phrase_box = QFrame()
-        self.phrase_box.setObjectName('wsInnerCard')
-        p_layout = QVBoxLayout(self.phrase_box)
-        p_layout.setContentsMargins(10, 8, 10, 8)
-        p_layout.setSpacing(4)
-        p_lbl = QLabel('定型文テキスト（0ms 表示）')
-        p_lbl.setObjectName('wsSectionLabel')
-        p_layout.addWidget(p_lbl)
-        self.phrase_edit = QLineEdit()
-        self.phrase_edit.textEdited.connect(self._on_form_edited)
-        p_layout.addWidget(self.phrase_edit)
-        r_layout.addWidget(self.phrase_box)
-
-        # Fixed script section
+        # Fixed script section (`<ws>/cues/<tag_id>.md`) with inline viewer & editor
         self.script_box = QFrame()
         self.script_box.setObjectName('wsInnerCard')
-        s_layout = QHBoxLayout(self.script_box)
-        s_layout.setContentsMargins(10, 8, 10, 8)
-        s_layout.setSpacing(8)
+        s_layout = QVBoxLayout(self.script_box)
+        s_layout.setContentsMargins(10, 8, 10, 10)
+        s_layout.setSpacing(6)
+
+        s_top = QHBoxLayout()
+        s_top.setSpacing(6)
         self.script_label = QLabel('固定台本ファイル')
         self.script_label.setObjectName('wsMeta')
-        s_layout.addWidget(self.script_label, 1)
-        self.open_script_btn = QPushButton('固定台本を開く / 作成')
-        self.open_script_btn.clicked.connect(self._open_fixed_script)
-        s_layout.addWidget(self.open_script_btn)
+        self.script_label.setTextFormat(Qt.TextFormat.PlainText)
+        s_top.addWidget(self.script_label, 1)
+
+        self.cue_open_btn = QPushButton('外部で開く')
+        self.cue_open_btn.clicked.connect(self._open_current_cue_external)
+        self.cue_template_btn = QPushButton('ひな形を挿入')
+        self.cue_template_btn.clicked.connect(self._insert_cue_template)
+        self.cue_edit_btn = QPushButton('編集')
+        self.cue_edit_btn.clicked.connect(lambda: self._set_cue_editing(True))
+        self.cue_cancel_btn = QPushButton('キャンセル')
+        self.cue_cancel_btn.clicked.connect(self._cancel_cue_edit)
+        self.cue_save_btn = QPushButton('台本を保存')
+        self.cue_save_btn.setProperty('primary', True)
+        self.cue_save_btn.clicked.connect(self._save_current_cue)
+        for b in (self.cue_open_btn, self.cue_template_btn, self.cue_edit_btn, self.cue_cancel_btn, self.cue_save_btn):
+            s_top.addWidget(b)
+        s_layout.addLayout(s_top)
+
+        self.cue_stack = QStackedWidget()
+        self.cue_stack.setMinimumHeight(240)
+        self.cue_preview = QTextBrowser()
+        self.cue_preview.setObjectName('wsCoverage')
+        self.cue_preview.setOpenExternalLinks(False)
+        self.cue_preview.document().setDefaultStyleSheet(
+            'body { color: #e6ebf2; font-size: 14px; line-height: 1.65; }'
+            'h1, h2, h3 { color: #ffffff; margin-top: 8px; margin-bottom: 6px; }'
+            'p { margin: 8px 0; } li { margin: 4px 0; }'
+        )
+        self.cue_editor = LineNumberPlainTextEdit()
+        self.cue_editor.setObjectName('wsExcerpt')
+        self.cue_editor.setPlaceholderText('そのまま読み上げる固定台本を入力し、「台本を保存」を押してください…')
+        self.cue_stack.addWidget(self.cue_preview)   # 0: Markdown preview
+        self.cue_stack.addWidget(self.cue_editor)    # 1: Line-numbered editor
+        s_layout.addWidget(self.cue_stack, 1)
         r_layout.addWidget(self.script_box)
+
+        # Collapsible toggle for fixed_script LLM/RAG fallback
+        self.fallback_toggle = QPushButton('▸ 台本未作成時のフォールバック設定（任意）')
+        self.fallback_toggle.setCheckable(True)
+        self.fallback_toggle.setChecked(False)
+        self.fallback_toggle.setFlat(True)
+        self.fallback_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fallback_toggle.setStyleSheet(
+            'QPushButton { text-align: left; background: transparent; border: 0;'
+            ' color: #9aa7b8; font-size: 12px; font-weight: 600; padding: 2px 4px; }'
+            'QPushButton:hover { color: #d8e1ec; }'
+        )
+        self.fallback_toggle.toggled.connect(self._on_fallback_toggled)
+        r_layout.addWidget(self.fallback_toggle)
 
         # LLM / RAG / Prompt section
         self.llm_box = QFrame()
@@ -343,6 +452,11 @@ class TagSettingsWidget(QWidget):
         m_layout = QVBoxLayout(self.llm_box)
         m_layout.setContentsMargins(10, 8, 10, 8)
         m_layout.setSpacing(8)
+
+        self.fallback_format_label = QLabel('フォールバック時の出力形式：回答骨子カード (strategy_card)')
+        self.fallback_format_label.setObjectName('wsMeta')
+        self.fallback_format_label.hide()
+        m_layout.addWidget(self.fallback_format_label)
 
         rag_top = QHBoxLayout()
         rag_top.setSpacing(12)
@@ -423,13 +537,16 @@ class TagSettingsWidget(QWidget):
     def _set_editor_enabled(self, enabled: bool):
         for w in (
             self.enabled_check, self.label_edit, self.color_btn, self.color_edit, self.desc_edit,
-            self.mode_combo, self.phrase_edit, self.open_script_btn,
+            self.mode_combo, self.cue_open_btn, self.cue_edit_btn, self.cue_template_btn,
+            self.cue_cancel_btn, self.cue_save_btn, self.fallback_toggle,
             self.rag_enabled_check, self.isolate_check, self.instruction_edit,
             self.save_btn,
         ):
             w.setEnabled(enabled)
         for cb in self.kind_checks.values():
             cb.setEnabled(enabled)
+        if not enabled:
+            self._set_cue_editing(False)
 
     def _refresh_list(self, select_id: str | None = None):
         has_ws = self.workspace is not None
@@ -491,15 +608,16 @@ class TagSettingsWidget(QWidget):
             mode_idx = self.mode_combo.findData(spec.response_mode)
             self.mode_combo.setCurrentIndex(max(0, mode_idx))
 
-            self.phrase_edit.setText(spec.fixed_response)
-            self.script_label.setText(f'ファイル: {CUES_DIRNAME}/{spec.id}.md')
-
             selected_kinds = set(spec.fixed) | set(spec.searchable)
             self.rag_enabled_check.setChecked(bool(selected_kinds))
             self.isolate_check.setChecked(spec.isolate_context)
             for kind_id, cb in self.kind_checks.items():
                 cb.setChecked(kind_id in selected_kinds)
             self.instruction_edit.setPlainText(spec.instruction)
+            self.fallback_toggle.blockSignals(True)
+            self.fallback_toggle.setChecked(False)
+            self.fallback_toggle.blockSignals(False)
+            self._load_cue_for_current_tag()
             self._sync_mode_visibility()
             self._sync_rag_checkboxes()
             self.status_label.setText('')
@@ -536,6 +654,8 @@ class TagSettingsWidget(QWidget):
         self._on_form_edited()
 
     def _on_mode_changed(self, _index: int):
+        if self.mode_combo.currentData() == 'fixed_script':
+            self._load_cue_for_current_tag()
         self._sync_mode_visibility()
         self._on_form_edited()
 
@@ -543,11 +663,25 @@ class TagSettingsWidget(QWidget):
         self._sync_rag_checkboxes()
         self._on_form_edited()
 
+    def _on_fallback_toggled(self, expanded: bool):
+        arrow = '▾' if expanded else '▸'
+        self.fallback_toggle.setText(f'{arrow} 台本未作成時のフォールバック設定（任意）')
+        if self.mode_combo.currentData() == 'fixed_script':
+            self.llm_box.setVisible(expanded)
+
     def _sync_mode_visibility(self):
         mode = self.mode_combo.currentData()
-        self.phrase_box.setVisible(mode == 'fixed_phrase')
-        self.script_box.setVisible(mode == 'fixed_script')
-        self.llm_box.setVisible(mode in ('fixed_script', 'strategy_card', 'cue_card', 'knowledge_card', 'choice_cards'))
+        is_script = (mode == 'fixed_script')
+        is_llm = mode in ('strategy_card', 'cue_card', 'knowledge_card', 'choice_cards')
+        self.script_box.setVisible(is_script)
+        self.fallback_toggle.setVisible(is_script)
+        self.fallback_format_label.setVisible(is_script)
+        if is_script:
+            arrow = '▾' if self.fallback_toggle.isChecked() else '▸'
+            self.fallback_toggle.setText(f'{arrow} 台本未作成時のフォールバック設定（任意）')
+            self.llm_box.setVisible(self.fallback_toggle.isChecked())
+        else:
+            self.llm_box.setVisible(is_llm)
 
     def _sync_rag_checkboxes(self):
         active = self.workspace is not None and self.rag_enabled_check.isChecked()
@@ -594,7 +728,6 @@ class TagSettingsWidget(QWidget):
                 effort='detailed' if mode == 'knowledge_card' else prev.effort,
                 web_policy=prev.web_policy,
                 isolate_context=self.isolate_check.isChecked() if mode in llm_modes else False,
-                fixed_response=self.phrase_edit.text().strip() if mode == 'fixed_phrase' else '',
             )
             self.registry.replace(updated)
             self.workspace.save_tags(self.registry)
@@ -674,19 +807,96 @@ class TagSettingsWidget(QWidget):
         self.status_label.setText('デフォルトのタグ設定に戻しました')
         self.tags_changed.emit()
 
-    def _open_fixed_script(self):
-        if self.workspace is None or not self._current_tag_id:
+    def _current_cue_spec(self) -> FixedCueSpec | None:
+        if not self._current_tag_id or not self.registry.has(self._current_tag_id):
+            return None
+        return fixed_cue_spec_for(self.registry.get(self._current_tag_id))
+
+    def _set_cue_editing(self, editing: bool):
+        spec = self._current_cue_spec()
+        self._cue_editing = editing and spec is not None and self.workspace is not None
+        self.cue_edit_btn.setVisible(not self._cue_editing)
+        self.cue_template_btn.setVisible(self._cue_editing)
+        self.cue_cancel_btn.setVisible(self._cue_editing)
+        self.cue_save_btn.setVisible(self._cue_editing)
+        if self._cue_editing:
+            self.cue_stack.setCurrentIndex(1)
+            self.cue_editor.setFocus()
+        else:
+            self.cue_stack.setCurrentIndex(0)
+
+    def _load_cue_for_current_tag(self):
+        spec = self._current_cue_spec()
+        ws = self.workspace
+        if spec is None or ws is None:
+            self.script_label.setText('固定台本ファイル')
+            self.cue_preview.setHtml('')
+            self.cue_editor.setPlainText('')
+            for b in (self.cue_edit_btn, self.cue_template_btn, self.cue_save_btn, self.cue_open_btn):
+                b.setEnabled(False)
+            self._set_cue_editing(False)
             return
-        specs = {s.id: s for s in fixed_cue_specs_for(self.registry)}
-        spec = specs.get(self._current_tag_id)
-        path = self.workspace.cues_dir / f'{self._current_tag_id}.md'
-        if not path.is_file():
+
+        path = ws.cues_dir / f'{spec.id}.md'
+        exists = path.is_file() and not path.is_symlink()
+        self.cue_edit_btn.setEnabled(True)
+        self.cue_template_btn.setEnabled(True)
+        self.cue_save_btn.setEnabled(True)
+        self.cue_open_btn.setEnabled(exists)
+        if exists:
             try:
-                self.workspace.cues_dir.mkdir(parents=True, exist_ok=True)
-                template = spec.template if spec is not None else f'# {self.label_edit.text().strip() or self._current_tag_id}\n\nここに話す内容を入力してください。\n'
-                path.write_text(template, encoding='utf-8')
+                content = path.read_text(encoding='utf-8-sig')
             except OSError as exc:
-                self.status_label.setText(f'固定台本を作成できませんでした: {exc}')
+                self.script_label.setText(f'ファイル: {spec.rel_path}（読込エラー: {exc}）')
+                self.cue_preview.setPlainText('')
+                self.cue_editor.setPlainText('')
+                self._set_cue_editing(False)
                 return
-            self.tags_changed.emit()
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+            self.script_label.setText(f'ファイル: {spec.rel_path} · {len(content.strip()):,}字（0ms即反映）')
+            self.cue_preview.setMarkdown(content)
+            self.cue_editor.setPlainText(content)
+        else:
+            self.script_label.setText(f'ファイル: {spec.rel_path}（未作成）')
+            self.cue_preview.setHtml(
+                '<div style="padding:14px;color:#9ba8b8;font-size:13px;line-height:1.7;">'
+                f'<p style="color:#d0d8e2;font-weight:bold;">{escape(spec.rel_path)} はまだ作成されていません。</p>'
+                f'<p>{escape(spec.description)}</p>'
+                '<p>右上の「編集」を押して内容を入力し保存してください（編集中に「ひな形を挿入」も使えます）。</p>'
+                '</div>'
+            )
+            self.cue_editor.setPlainText('')
+        self._set_cue_editing(False)
+
+    def _cancel_cue_edit(self):
+        self._load_cue_for_current_tag()
+
+    def _insert_cue_template(self):
+        spec = self._current_cue_spec()
+        if spec is not None:
+            self.cue_editor.setPlainText(spec.template)
+
+    def _save_current_cue(self):
+        spec = self._current_cue_spec()
+        ws = self.workspace
+        if spec is None or ws is None:
+            return
+        content = self.cue_editor.toPlainText()
+        path = ws.cues_dir / f'{spec.id}.md'
+        try:
+            ws.cues_dir.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding='utf-8')
+        except OSError as exc:
+            self.status_label.setText(f'固定台本を保存できませんでした: {exc}')
+            return
+        self._load_cue_for_current_tag()
+        self.status_label.setText(f'{spec.rel_path} を保存しました')
+        self.tags_changed.emit()
+
+    def _open_current_cue_external(self):
+        spec = self._current_cue_spec()
+        ws = self.workspace
+        if spec is None or ws is None:
+            return
+        path = ws.cues_dir / f'{spec.id}.md'
+        if path.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))

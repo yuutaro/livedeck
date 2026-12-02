@@ -26,7 +26,6 @@ BuiltinTagId = Literal[
 
 ResponseMode = Literal[
     'no_action',
-    'fixed_phrase',
     'fixed_script',
     'strategy_card',
     'cue_card',
@@ -36,8 +35,7 @@ ResponseMode = Literal[
 
 RESPONSE_MODE_LABELS: dict[ResponseMode, str] = {
     'no_action': '応答不要（0ms スキップ）',
-    'fixed_phrase': '定型文（0ms 固定フレーズ）',
-    'fixed_script': '固定台本（0ms Markdown）',
+    'fixed_script': '固定台本（0ms 表示）',
     'strategy_card': '回答骨子カード（LLM · コア方針）',
     'cue_card': 'カンペ生成（LLM · 話し出し）',
     'knowledge_card': '専門解説（LLM · 図解/比較）',
@@ -53,6 +51,7 @@ BUILTIN_TAG_IDS: frozenset[str] = frozenset({
 })
 
 NON_DISABLEABLE_TAG_IDS: frozenset[str] = frozenset({'no_action', 'unknown'})
+NON_ACTIONABLE_TAG_IDS: frozenset[str] = frozenset({'opening', 'closing', 'no_action', 'unknown'})
 
 TAG_COLOR_PALETTE: tuple[tuple[str, str], ...] = (
     ('スカイ', '#81d4fa'),
@@ -87,7 +86,6 @@ class IntentTagSpec:
     web_policy: str = 'disabled'
     isolate_context: bool = False
     include_full_history: bool = False
-    fixed_response: str = ''
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.strip():
@@ -100,12 +98,17 @@ class IntentTagSpec:
             raise ValueError(f'タグ {self.id} には判定ルール説明が必要です。')
         if not HEX_COLOR_RE.fullmatch(self.color):
             raise ValueError(f'タグ {self.id} の色は #RRGGBB 形式で指定してください: {self.color}')
+        if self.response_mode == 'fixed_phrase':  # backwards-compatible alias
+            object.__setattr__(self, 'response_mode', 'fixed_script')
         if self.response_mode not in RESPONSE_MODE_LABELS:
             raise ValueError(f'不明な回答方式です: {self.response_mode}')
 
     @property
     def actionable(self) -> bool:
-        return self.response_mode in ('fixed_script', 'strategy_card', 'cue_card', 'knowledge_card', 'choice_cards')
+        return (
+            self.id not in NON_ACTIONABLE_TAG_IDS
+            and self.response_mode in ('fixed_script', 'strategy_card', 'cue_card', 'knowledge_card', 'choice_cards')
+        )
 
     @property
     def uses_llm(self) -> bool:
@@ -200,7 +203,6 @@ class TagRegistry:
                     'web_policy': spec.web_policy,
                     'isolate_context': spec.isolate_context,
                     'include_full_history': spec.include_full_history,
-                    'fixed_response': spec.fixed_response,
                 }
                 for spec in self._specs.values()
             ],
@@ -227,7 +229,6 @@ class TagRegistry:
                 web_policy=str(row.get('web_policy', 'disabled')),
                 isolate_context=bool(row.get('isolate_context', False)),
                 include_full_history=bool(row.get('include_full_history', False)),
-                fixed_response=str(row.get('fixed_response', '')),
             ))
         return cls(specs)
 
@@ -243,8 +244,7 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             '会話途中の相づちや感謝（「なるほど、ありがとうございます」）は opening ではなく no_action。'
         ),
         color='#81d4fa',
-        response_mode='fixed_phrase',
-        fixed_response='よろしくお願いいたします。',
+        response_mode='fixed_script',
     ),
     IntentTagSpec(
         id='closing',
@@ -254,8 +254,7 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
             'のようなクロージング全体）。'
         ),
         color='#7dd3c8',
-        response_mode='fixed_phrase',
-        fixed_response='本日は貴重なお時間をいただきありがとうございました。引き続きよろしくお願いいたします。',
+        response_mode='fixed_script',
     ),
     IntentTagSpec(
         id='self_intro',
@@ -366,15 +365,13 @@ DEFAULT_TAG_SPECS: tuple[IntentTagSpec, ...] = (
         ),
         color='#aab7ca',
         response_mode='no_action',
-        fixed_response='',
     ),
     IntentTagSpec(
         id='unknown',
         label='不明',
         description='上記のいずれにも該当しない不明な要求。',
         color='#ff9b91',
-        response_mode='fixed_phrase',
-        fixed_response='質問の意図を確認してから答える。',
+        response_mode='fixed_script',
     ),
 )
 

@@ -70,14 +70,13 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
         window.tabs.setCurrentWidget(ws_page)
         qt_app.processEvents()
 
-        # 6 tabs in user workflow order: ドキュメント -> 引用レコード -> タグ設定 -> 固定台本 -> 面接設定 -> 固有名詞辞書
-        assert ws_page.subtabs.count() == 6
+        # 5 tabs in user workflow order: ドキュメント -> 引用レコード -> タグ設定 -> 固有名詞辞書 -> 面接設定
+        assert ws_page.subtabs.count() == 5
         assert ws_page.subtabs.tabText(0).startswith('ドキュメント')
         assert ws_page.subtabs.tabText(1).startswith('引用レコード')
         assert ws_page.subtabs.tabText(2).startswith('タグ設定')
-        assert ws_page.subtabs.tabText(3).startswith('固定台本')
-        assert ws_page.subtabs.tabText(4).startswith('固有名詞辞書')
-        assert ws_page.subtabs.tabText(5) == '面接設定'
+        assert ws_page.subtabs.tabText(3).startswith('固有名詞辞書')
+        assert ws_page.subtabs.tabText(4) == '面接設定'
         assert not hasattr(ws_page, 'conversations')
 
         # Loaded all 35 records and 9 documents, without the old in-app prepare button.
@@ -111,8 +110,8 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
         assert ws_page.record_list.count() >= 1
         assert '案内POP' in ws_page.detail_title_edit.text() or '案内POP' in ws_page.detail_excerpt.toPlainText()
 
-        # Settings tab (index 5) shows target_id and situation
-        ws_page.subtabs.setCurrentIndex(5)
+        # Settings tab (index 4) shows target_id and situation
+        ws_page.subtabs.setCurrentIndex(4)
         qt_app.processEvents()
         assert ws_page.cfg_target_edit.text() == 'niihama-beverage'
         assert '新浜飲料' in ws_page.cfg_situation.toPlainText()
@@ -184,14 +183,21 @@ def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_gl
         ws_page._delete_selected_record()
         assert len(ws.records().records) == 1
 
-        # 3. Fixed cue defaults to preview mode; edit mode saves and returns to preview
-        assert ws_page.cue_stack.currentWidget() is ws_page.cue_preview
-        ws_page._set_cue_editing(True)
-        assert ws_page.cue_stack.currentWidget() is ws_page.cue_editor
-        ws_page.cue_editor.setPlainText('# 自己紹介\nテスト太郎と申します。')
-        ws_page._save_selected_cue()
+        # 3. Fixed cue editor is embedded inside TagSettingsWidget; edit saves and returns to preview
+        tag_ed = ws_page.tag_settings
+        intro_row = next(
+            i for i in range(tag_ed.tag_list.count())
+            if tag_ed.tag_list.item(i).data(Qt.ItemDataRole.UserRole) == 'self_intro'
+        )
+        tag_ed.tag_list.setCurrentRow(intro_row)
+        assert tag_ed.cue_stack.currentWidget() is tag_ed.cue_preview
+        assert isinstance(tag_ed.cue_editor, LineNumberPlainTextEdit)
+        tag_ed._set_cue_editing(True)
+        assert tag_ed.cue_stack.currentWidget() is tag_ed.cue_editor
+        tag_ed.cue_editor.setPlainText('# 自己紹介\nテスト太郎と申します。')
+        tag_ed._save_current_cue()
         assert (ws.cues_dir / 'self_intro.md').is_file()
-        assert ws_page.cue_stack.currentWidget() is ws_page.cue_preview
+        assert tag_ed.cue_stack.currentWidget() is tag_ed.cue_preview
 
         # 4. Edit & save workspace settings
         ws_page.cfg_name_edit.setText('更新後WS')
