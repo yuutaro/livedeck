@@ -108,6 +108,21 @@ def test_initial_topic_placeholder_and_first_interim_stream():
     assert '音声を待機しています' not in streamed_txt
 
 
+def test_interim_fragment_never_hijacked_into_side_backchannel():
+    # Even if an interim user fragment temporarily starts with "はい" (a backchannel token),
+    # it must remain its own streaming bubble rather than collapsing into the interviewer's side chip.
+    frags = [
+        Fragment(Speaker.INTERVIEWER, 0, 100, '運転免許はお持ちですか？', final=True),
+        Fragment(Speaker.USER, 100, 100, 'はい', final=False),
+    ]
+    tmap = {100: TopicMeta('topic-001', '運転免許の確認', ('logistics',))}
+    rows = build_topic_rows(frags, topic_map=tmap)
+    assert len(rows) == 2
+    assert rows[0].side_backchannels == ()
+    assert rows[1].fragment.speaker == Speaker.USER
+    assert rows[1].fragment.final is False
+
+
 def test_interim_interviewer_fragment_stays_in_previous_topic():
     frags = [
         Fragment(Speaker.INTERVIEWER, 0, 100, '自己紹介をお願いします。', final=True),

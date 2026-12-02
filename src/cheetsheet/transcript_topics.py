@@ -337,9 +337,9 @@ def build_topic_rows(
     for idx, frag in enumerate(frags, 1):
         meta = resolve_meta(idx, frag)
         info = get_info(meta)
-        bc = is_backchannel(frag.text)
-        # Attach short backchannel beside the immediately preceding opposite-speaker bubble
-        # so the primary speaker's topic flow stays visually unbroken.
+        bc = frag.final and is_backchannel(frag.text)
+        # Attach finalized short backchannel beside the immediately preceding opposite-speaker bubble
+        # so the primary speaker's topic flow stays visually unbroken without hijacking interim speech.
         if bc and raw_rows and raw_rows[-1]['fragment'].speaker != frag.speaker:
             raw_rows[-1]['side_backchannels'].append((idx, frag))
             continue

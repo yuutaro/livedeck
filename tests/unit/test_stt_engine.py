@@ -226,3 +226,39 @@ def test_vad_region_window_v1_uses_trailing_window_for_interim_and_full_audio_fo
     assert len(finals) == 1
     assert any(e['text'] == f'len={8 * SAMPLE_RATE}' for e in interims)
     assert finals[0]['text'] == f'len={cursor}'
+
+
+def test_flush_scoped_to_interviewer_preserves_in_progress_user_utterance():
+    from cheetsheet.stt_engine import SAMPLE_RATE
+
+    events = []
+    seg = Segmenter(
+        lambda pcm_bytes: f'len={len(pcm_bytes) // 2}',
+        events.append,
+        silence_frames=8800,
+        interim_frames=0,
+        cap_frames=16 * SAMPLE_RATE,
+        rms_threshold=200,
+    )
+    step = 1600  # 100ms
+    # Interviewer speaks 200ms, then user starts speaking 300ms while interviewer flush arrives
+    seg.audio('i', 0, pcm(800, step))
+    seg.audio('i', step, pcm(800, step))
+    seg.audio('u', 0, pcm(0, step))
+    seg.audio('u', step, pcm(800, step))
+    seg.audio('u', 2 * step, pcm(800, step))
+    seg.audio('u', 3 * step, pcm(800, step))
+
+    # Scoped flush for ('i',) must finalize 'i' and emit 'flushed' WITHOUT cutting 'u'
+    seg.handle({'type': 'flush', 'end_frame': 4 * step, 'request_id': 1, 'speakers': ['i']})
+    finals_after_flush = [e for e in events if e['type'] == 'final']
+    assert [e['speaker'] for e in finals_after_flush] == ['i']
+    assert any(e['type'] == 'flushed' and e['request_id'] == 1 for e in events)
+
+    # User continues speaking and then pauses -> emitted as ONE intact utterance
+    seg.audio('u', 4 * step, pcm(800, step))
+    for k in range(5, 11):
+        seg.audio('u', k * step, pcm(0, step))
+    user_finals = [e for e in events if e['type'] == 'final' and e['speaker'] == 'u']
+    assert len(user_finals) == 1
+    assert user_finals[0]['start_frame'] == step

@@ -182,11 +182,14 @@ class LocalSTT(QObject):
         return self._write({"type": "audio", "speaker": speaker, "start_frame": start,
                             "pcm": base64.b64encode(pcm).decode("ascii")})
 
-    def flush(self, cutoff: int, request_id: int) -> bool:
+    def flush(self, cutoff: int, request_id: int, speakers: tuple[str, ...] | None = None) -> bool:
         if not self.is_ready or self.pending is not None:
             return False
         self.pending = request_id, cutoff
-        if self._write({"type": "flush", "end_frame": cutoff, "request_id": request_id}):
+        payload = {"type": "flush", "end_frame": cutoff, "request_id": request_id}
+        if speakers is not None:
+            payload["speakers"] = list(speakers)
+        if self._write(payload):
             self.timer.start(8_000)
             return True
         return False

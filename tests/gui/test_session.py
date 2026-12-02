@@ -51,8 +51,10 @@ class Capture(QObject):
         self.running = True
         self.ready.emit()
 
-    def request_cut(self, id_):
+    def request_cut(self, id_, *, speakers=None):
         self.cuts.append(id_)
+        self.cut_speakers = getattr(self, 'cut_speakers', [])
+        self.cut_speakers.append(speakers)
         return self.frame
 
     def stop(self):

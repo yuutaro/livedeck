@@ -65,6 +65,13 @@ def test_backchannel_filter_is_conservative():
         'はい、若緒市の実家から通っています。',
         '来場者の滞留に気づいて配置を変えたんですね。',
         '何か質問はありますか？',
+        'う。',
+        'うん',
+        'うん。',
+        'あ。',
+        'あー。',
+        'ええと。',
+        'えーと',
     ):
         assert not is_backchannel(text), text
 

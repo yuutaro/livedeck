@@ -479,8 +479,9 @@ class Session(QObject):
             return
         self._seen_requests += 1
         started = monotonic_ns()
+        flush_speakers = None if force else ("i",)
         try:
-            frame = self.capture.request_cut(self._seen_requests)
+            frame = self.capture.request_cut(self._seen_requests, speakers=flush_speakers)
         except RuntimeError as exc:
             self._status(str(exc), "error")
             return

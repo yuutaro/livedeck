@@ -171,10 +171,13 @@ class Segmenter:
         elif self.interim_frames > 0 and track.frames - track.decoded_at >= self.interim_frames:
             self._result(speaker, track, track.frames, final=False, reason="interim")
 
-    def flush(self, cutoff: int, request_id: int) -> None:
+    def flush(self, cutoff: int, request_id: int, speakers: tuple[str, ...] | None = None) -> None:
         if cutoff < self.flushed_through or any(t.last_final > cutoff for t in self.tracks.values()):
             raise ValueError("cutoff precedes committed audio")
+        target_speakers = set(speakers) if speakers is not None else set(self.tracks)
         for speaker, track in self.tracks.items():
+            if speaker not in target_speakers:
+                continue
             self._drain_vad(speaker, track, cutoff, partial=True)
             track.preroll.clear()
             if track.audio and track.start < cutoff:
@@ -204,6 +207,13 @@ class Segmenter:
                 raise ValueError("invalid base64 PCM") from exc
             self.audio(speaker, _frame(command.get("start_frame")), pcm)
         elif kind == "flush":
-            self.flush(_frame(command.get("end_frame")), _frame(command.get("request_id")))
+            raw_speakers = command.get("speakers")
+            if raw_speakers is None:
+                speakers = None
+            elif isinstance(raw_speakers, list) and all(isinstance(s, str) for s in raw_speakers):
+                speakers = tuple(raw_speakers)
+            else:
+                raise ValueError("invalid flush speakers")
+            self.flush(_frame(command.get("end_frame")), _frame(command.get("request_id")), speakers=speakers)
         else:
             raise ValueError("unknown STT command")

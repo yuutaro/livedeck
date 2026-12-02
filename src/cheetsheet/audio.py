@@ -81,7 +81,7 @@ class CaptureBarrier:
         self._send = send
         self._flush = flush
         self._inputs = {speaker: _Input() for speaker in SPEAKERS}
-        self._cut: tuple[int, int] | None = None
+        self._cut: tuple[int, int, tuple[str, ...] | None] | None = None
 
     @property
     def ready(self) -> bool:
@@ -105,10 +105,10 @@ class CaptureBarrier:
             source.cursor += len(pcm) // 2
         del source.raw[:complete]
 
-    def cut(self, frame: int, request_id: int) -> None:
+    def cut(self, frame: int, request_id: int, speakers: tuple[str, ...] | None = None) -> None:
         if not self.ready or self._cut is not None:
             raise RuntimeError("音声入力はまだ区切れません。")
-        self._cut = frame, request_id
+        self._cut = frame, request_id, speakers
 
     def advance(self, now: int) -> None:
         for source in self._inputs.values():
@@ -127,9 +127,10 @@ class CaptureBarrier:
                 if split < len(pcm):
                     source.queue.appendleft((limit, pcm[split:]))
         if self._cut is not None:
-            cutoff, request_id = self._cut
+            cutoff, request_id, speakers = self._cut
             if all(source.cursor >= cutoff for source in self._inputs.values()):
-                if not self._flush(cutoff, request_id):
+                ok = self._flush(cutoff, request_id) if speakers is None else self._flush(cutoff, request_id, speakers)
+                if not ok:
                     raise RuntimeError("文字起こしの確定を要求できませんでした。")
                 self._cut = None
             elif now - cutoff > _STALL:
@@ -270,16 +271,17 @@ class PulseCapture(QObject):
             if not self._flush(total, REPLAY_EOF_ID):
                 raise RuntimeError("テスト音声の末尾を確定できませんでした。")
 
-    def request_cut(self, request_id: int) -> int:
+    def request_cut(self, request_id: int, *, speakers: tuple[str, ...] | None = None) -> int:
         if not self._running:
             raise RuntimeError("音声入力を区切れません。")
         if self._replay is not None:
             frame = self._replay_frame
-            if not self._flush(frame, request_id):
+            ok = self._flush(frame, request_id) if speakers is None else self._flush(frame, request_id, speakers)
+            if not ok:
                 raise RuntimeError("音声入力の区切りを送信できませんでした。")
             return frame
         frame = self.current_frame()
-        self._barrier.cut(frame, request_id)
+        self._barrier.cut(frame, request_id, speakers)
         # Do not run the barrier synchronously: return the ID and cutoff first.
         return frame
 

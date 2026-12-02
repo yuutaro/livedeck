@@ -115,13 +115,14 @@ class RecordedUtterance:
 
 # Layer 0 (0ms deterministic filter): short backchannels that must not break an interviewer's question
 # or trigger answer generation when spoken by the interviewer during the applicant's answer.
+_BACKCHANNEL_LEAD = r'(?:ああ|あー|あ)'
 _BACKCHANNEL_TOKEN = (
-    r'(?:はい|はいはい|ええ|うん|うんうん|なるほど|なるほどですね|そうですね|そうなんですね|'
-    r'ああ|あー|あ|ええと|えーと|承知しました|分かりました|わかりました|'
+    r'(?:はい|はいはい|ええ|うんうん|なるほど|なるほどですね|そうですね|そうなんですね|'
+    r'承知しました|分かりました|わかりました|'
     r'ありがとうございます|ありがとうございました|よろしくお願いいたします|よろしくお願いします)'
 )
 _BACKCHANNEL_RE = re.compile(
-    rf'^(?:{_BACKCHANNEL_TOKEN}(?:[、,\s]*{_BACKCHANNEL_TOKEN})*)[。！!？?\s]*$'
+    rf'^(?:{_BACKCHANNEL_LEAD}[、,\s]*)?(?:{_BACKCHANNEL_TOKEN}(?:[、,\s]*{_BACKCHANNEL_TOKEN})*)[。！!？?\s]*$'
 )
 
 
