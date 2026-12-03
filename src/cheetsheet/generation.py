@@ -3,9 +3,12 @@
 import asyncio
 from contextlib import aclosing
 from dataclasses import replace
+import logging
 import re
 from time import monotonic_ns
 from typing import NamedTuple
+
+_LOG = logging.getLogger(__name__)
 
 from .analyzers import DEFAULT_ANALYZER, DialogueAnalyzer, build_analyzer, invoke_analyzer
 from .core import AnswerPlan, Cutoff, Interview, Speaker
@@ -128,7 +131,7 @@ async def analyze_and_generate(
     products = search.product_readings() if hasattr(search, 'product_readings') else ()
     if refiner is not None and working.pending_interviewer_ids:
         try:
-            ref_timeout = getattr(getattr(refiner, 'spec', None), 'timeout_s', 8.0)
+            ref_timeout = getattr(getattr(refiner, 'spec', None), 'timeout_s', 12.0)
             async with asyncio.timeout(ref_timeout):
                 ref_result: RefinementResult = await invoke_refiner(
                     refiner,
@@ -139,12 +142,29 @@ async def analyze_and_generate(
                     target_unit_ids=working.pending_interviewer_ids,
                 )
             if ref_result.changed:
-                working.apply_refinement(ref_result)
-                if on_refinement is not None:
-                    on_refinement(ref_result)
-        except (TimeoutError, LLMError, Exception):
+                applied_units = working.apply_refinement(ref_result)
+                if applied_units and on_refinement is not None:
+                    # Forward the allocated unit IDs so worker & main thread stay 100% aligned.
+                    on_refinement(replace(ref_result, new_units=applied_units))
+            elif ref_result.warning:
+                _LOG.warning(
+                    'Inline refiner skipped (%s) for pending units %s',
+                    ref_result.warning,
+                    working.pending_interviewer_ids,
+                )
+        except TimeoutError:
+            _LOG.warning(
+                'Inline refiner timed out after %.1fs for pending units %s',
+                getattr(getattr(refiner, 'spec', None), 'timeout_s', 12.0),
+                working.pending_interviewer_ids,
+            )
+        except (LLMError, Exception) as exc:
             # Safe degradation: keep provisional SpeechUnits and continue to Analyzer.
-            pass
+            _LOG.warning(
+                'Inline refiner failed (%s) for pending units %s',
+                exc,
+                working.pending_interviewer_ids,
+            )
     try:
         timeout_s = getattr(getattr(analyzer, 'spec', None), 'timeout_s', 12.0)
         async with asyncio.timeout(timeout_s):

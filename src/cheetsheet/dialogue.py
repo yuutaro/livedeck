@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from enum import StrEnum
+from itertools import count
 import re
 
 from .core import Cutoff, Speaker, Utterance
@@ -285,19 +286,26 @@ class DialogueState:
         self._pending_interviewer_ids: list[str] = []
         self._consumed_interviewer_ids: set[str] = set()
         self._consumed_unit_texts: dict[str, str] = {}
-        self._next_unit_seq: int = 1
+        self._unit_seq = count(1)
         self._replaced_by: dict[str, tuple[str, ...]] = {}
+
+    def set_next_unit_seq(self, next_seq: int) -> None:
+        """Reset the monotonic unit ID counter (used when restoring a saved session)."""
+        self._unit_seq = count(max(1, int(next_seq)))
 
     def allocate_unit_id(self) -> str:
         """Allocate a unique monotonic Layer 2 SpeechUnit ID (`u0001`, `u0002`, ...)."""
         while True:
-            uid = f'u{self._next_unit_seq:04d}'
-            self._next_unit_seq += 1
+            uid = f'u{next(self._unit_seq):04d}'
             if uid not in self._units_by_id and uid not in self._replaced_by:
                 return uid
 
     def clone(self) -> DialogueState:
-        """Return an independent shallow copy safe to inspect/advance on a worker thread."""
+        """Return an independent shallow copy safe to inspect/advance on a worker thread.
+
+        Shares `_unit_seq` (`itertools.count`) with the parent so IDs allocated on a worker
+        thread never collide or drift when applied back to the main thread.
+        """
         copied = DialogueState()
         copied._raw_chunks = list(self._raw_chunks)
         copied._raw_by_id = dict(self._raw_by_id)
@@ -307,7 +315,7 @@ class DialogueState:
         copied._pending_interviewer_ids = list(self._pending_interviewer_ids)
         copied._consumed_interviewer_ids = set(self._consumed_interviewer_ids)
         copied._consumed_unit_texts = dict(self._consumed_unit_texts)
-        copied._next_unit_seq = self._next_unit_seq
+        copied._unit_seq = self._unit_seq
         copied._replaced_by = dict(self._replaced_by)
         return copied
 
@@ -712,7 +720,8 @@ class DialogueState:
         if analysis.action == TurnAction.WAIT:
             return self.active_topic
 
-        consumed_ids = tuple(analysis.utterance_ids or self._pending_interviewer_ids)
+        raw_consumed = tuple(analysis.utterance_ids or self._pending_interviewer_ids)
+        consumed_ids = self.resolve_unit_ids(raw_consumed) or raw_consumed
         self._consumed_interviewer_ids.update(consumed_ids)
         for uid in consumed_ids:
             unit = self._units_by_id.get(uid)
@@ -751,12 +760,15 @@ class DialogueState:
         # onward (plus any subsequent units that arrived while async analysis was in-flight) into the new topic.
         keep_ids: tuple[str, ...] = ()
         shift_ids: tuple[str, ...] = consumed_ids
-        if (
-            active is not None
-            and analysis.shift_start_unit_id
-            and analysis.shift_start_unit_id in consumed_ids
-        ):
-            split_idx = consumed_ids.index(analysis.shift_start_unit_id)
+        resolved_shift_start = ''
+        if active is not None and analysis.shift_start_unit_id:
+            if analysis.shift_start_unit_id in consumed_ids:
+                resolved_shift_start = analysis.shift_start_unit_id
+            else:
+                candidates = self.resolve_unit_ids((analysis.shift_start_unit_id,))
+                resolved_shift_start = next((cid for cid in candidates if cid in consumed_ids), '')
+        if active is not None and resolved_shift_start:
+            split_idx = consumed_ids.index(resolved_shift_start)
             if split_idx > 0:
                 keep_ids = consumed_ids[:split_idx]
                 shift_ids = consumed_ids[split_idx:]

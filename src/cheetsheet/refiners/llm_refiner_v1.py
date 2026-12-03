@@ -24,7 +24,7 @@ LLM_REFINER_SPEC = RefinerSpec(
     label='LLM Transcript Refiner (merge/split/typo fix)',
     description='Uses conversation context and workspace glossary to merge/split STT chunks and fix ASR homophone typos into clean SpeechUnits.',
     requires_llm=True,
-    timeout_s=8.0,
+    timeout_s=12.0,
 )
 
 

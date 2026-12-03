@@ -313,7 +313,7 @@ class SavedConversation:
             state._units_by_id[unit.unit_id] = unit
             if su.unit_id.startswith('u') and su.unit_id[1:].isdigit():
                 max_u_seq = max(max_u_seq, int(su.unit_id[1:]))
-        state._next_unit_seq = max(max_u_seq + 1, len(self.speech_units) + 1)
+        state.set_next_unit_seq(max(max_u_seq + 1, len(self.speech_units) + 1))
 
         for tp in self.topics:
             state._topics.append(TopicSegment(

@@ -697,3 +697,64 @@ def test_multi_step_split_resolves_provenance_graph():
     # Provenance graph resolves original u0001 across two split hops
     assert state.resolve_unit_ids((u1,)) == ('u0002', 'u0004', 'u0005')
     assert state.resolve_unconsumed_interviewer_ids((u1,)) == ('u0004', 'u0005')
+
+
+def test_worker_clone_refinement_and_main_backchannel_preserve_shift_start_unit_id():
+    from dataclasses import replace
+    from cheetsheet.dialogue import ChunkSpan, RefinementResult, SpeechUnit
+
+    # Reproduce 08:16 / 09:52 / 13:33 race:
+    # Main thread has topic 1 active; interviewer chunk arrives with reaction + new question.
+    main_state = DialogueState()
+    main_state.record('t0001', _u(1, Speaker.INTERVIEWER, 'アルバイトの失敗経験を教えてください。'))
+    main_state.apply_analysis(TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='アルバイト失敗経験',
+        resolved_question='アルバイトの失敗経験を教えてください。',
+        parts=(AnalyzedPart('experience'),),
+    ))
+    main_state.record('t0002', _u(2, Speaker.USER, 'メモ帳を持ち歩いてミスを防ぎました。'))
+    main_state.record('t0003', _u(3, Speaker.INTERVIEWER, 'なるほど立派ですね。あとゼミの調査について教えてください。'))
+    pending_u = main_state.units[-1].unit_id
+
+    # Worker clones state before applicant backchannel arrives on main thread.
+    working = main_state.clone()
+
+    # Main thread receives applicant backchannel while worker refiner is running.
+    main_state.record('t0004', _u(4, Speaker.USER, 'はい。'))
+    bc_u = main_state.units[-1].unit_id
+
+    # Worker refiner splits pending_u into (reaction, new_question) using shared unit ID counter.
+    raw_ref = RefinementResult(
+        replace_unit_ids=(pending_u,),
+        new_units=(
+            SpeechUnit('', Speaker.INTERVIEWER, 3, 4, 'なるほど立派ですね。', ('t0003',), False, True, source_spans=(ChunkSpan('t0003', 0, 10),)),
+            SpeechUnit('', Speaker.INTERVIEWER, 4, 5, 'あとゼミの調査について教えてください。', ('t0003',), False, True, source_spans=(ChunkSpan('t0003', 10, 28),)),
+        ),
+        refiner_id='llm_refiner_v1',
+        changed=True,
+    )
+    applied_on_worker = working.apply_refinement(raw_ref)
+    reaction_id, question_id = (u.unit_id for u in applied_on_worker)
+    assert bc_u != reaction_id and bc_u != question_id
+
+    # Forward allocated RefinementResult to main thread (just like generation.py does).
+    applied_on_main = main_state.apply_refinement(replace(raw_ref, new_units=applied_on_worker))
+    assert tuple(u.unit_id for u in applied_on_main) == (reaction_id, question_id)
+
+    # Worker analyzer returns SHIFT with shift_start_unit_id = question_id.
+    analysis = TurnAnalysis(
+        action=TurnAction.SHIFT,
+        topic_label='ゼミの調査内容',
+        resolved_question='ゼミの調査について教えてください。',
+        parts=(AnalyzedPart('experience'),),
+        utterance_ids=(reaction_id, question_id),
+        shift_start_unit_id=question_id,
+    )
+    next_topic = main_state.apply_analysis(analysis)
+    assert next_topic is not None
+    assert len(main_state.topics) == 2
+    # Reaction stays in topic 1; new question starts topic 2!
+    assert reaction_id in main_state.topics[0].unit_ids
+    assert question_id not in main_state.topics[0].unit_ids
+    assert main_state.topics[1].unit_ids[0] == question_id
