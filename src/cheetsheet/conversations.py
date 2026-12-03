@@ -338,7 +338,8 @@ class SavedConversation:
                 u.end_ns if u.end_ns is not None else (u.start_ns if u.start_ns is not None else idx),
                 u.text,
                 final=True,
-                stage='refined' if u.refined else 'stt_final',
+                # Backchannels intentionally skip Stage 1.5 refinement; style standalone bubbles as finalized.
+                stage='refined' if (u.refined or u.backchannel) else 'stt_final',
             )
             for idx, u in enumerate(self.speech_units, 1)
         )

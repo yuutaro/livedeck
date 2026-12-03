@@ -2537,7 +2537,9 @@ class MainWindow(QMainWindow):
             for unit in units:
                 if unit.unit_id in refining_ids:
                     stage = 'refining'
-                elif unit.refined:
+                elif unit.refined or unit.backchannel:
+                    # Backchannels intentionally skip Stage 1.5 refinement; if rendered as a
+                    # standalone bubble (e.g. following the same speaker), style with speaker color.
                     stage = 'refined'
                 else:
                     stage = 'stt_final'

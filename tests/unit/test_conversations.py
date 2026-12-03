@@ -105,3 +105,27 @@ def test_save_dialogue_five_entity_jsonl_roundtrip_and_delete(tmp_path):
 
     store.delete(saved.id)
     assert store.list_ids() == ()
+
+
+def test_display_fragments_styles_backchannel_as_finalized():
+    session = c.SavedConversation(
+        id='2027-04-15_05-30-00-bc1',
+        info=c.SessionInfo(name='bc', started_at=datetime.fromisoformat('2027-04-15T05:30:00Z')),
+        turns=(),
+        speech_units=(
+            c.SavedSpeechUnit(
+                unit_id='u0001', speaker='u', text='水野遥と申します。',
+                start_ns=1_000, end_ns=2_000, backchannel=False, refined=True,
+            ),
+            c.SavedSpeechUnit(
+                unit_id='u0002', speaker='u', text='よろしくお願いいたします。',
+                start_ns=2_000, end_ns=3_000, backchannel=True, refined=False,
+            ),
+            c.SavedSpeechUnit(
+                unit_id='u0003', speaker='u', text='普通自動車免許も取得済みです。',
+                start_ns=3_000, end_ns=4_000, backchannel=False, refined=False,
+            ),
+        ),
+    )
+    frags = session.display_fragments()
+    assert [f.stage for f in frags] == ['refined', 'refined', 'stt_final']
