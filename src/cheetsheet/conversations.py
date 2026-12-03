@@ -379,7 +379,7 @@ class ConversationStore:
         speech_units: Iterable[SavedSpeechUnit],
         topics: Iterable[SavedTopicSegment],
         answers: Iterable[SavedAnswer],
-        replace_suffix: str | None = None,
+        overwrite_session_id: str | None = None,
     ) -> SavedConversation:
         validated_units = _validate_speech_units(speech_units)
         raw_tuple = tuple(raw_chunks)
@@ -388,13 +388,14 @@ class ConversationStore:
         self.root.mkdir(exist_ok=True)
         if self.root.is_symlink():
             raise ValueError('sessions/ must be a regular directory.')
-        if replace_suffix is not None:
-            session_id = f'{_prefix(info.started_at)}-{replace_suffix}'
-            path = self._session_dir(session_id)
-            # Remove any previous run sharing the same fixed suffix so only the latest remains.
-            for existing in self.list_ids():
-                if existing.endswith(f'-{replace_suffix}'):
-                    self.delete(existing)
+        if overwrite_session_id is not None:
+            path = self._session_dir(overwrite_session_id)
+            if not overwrite_session_id.startswith(f'{_prefix(info.started_at)}-'):
+                raise ValueError('Session ID does not match started_at timestamp.')
+            if path.exists():
+                if not path.is_dir():
+                    raise ValueError('Invalid session directory.')
+                shutil.rmtree(path)
             path.mkdir(exist_ok=False)
             try:
                 _write_jsonl(path / RAW_CHUNKS_FILE, raw_tuple)
@@ -406,7 +407,7 @@ class ConversationStore:
                 shutil.rmtree(path, ignore_errors=True)
                 raise
             return SavedConversation(
-                id=session_id,
+                id=overwrite_session_id,
                 info=info,
                 turns=tuple(u.to_turn() for u in validated_units),
                 raw_chunks=raw_tuple,
@@ -482,7 +483,7 @@ class ConversationStore:
         state: DialogueState,
         answers: Mapping[int, tuple[str, Proposal | None, Any]] | None = None,
         *,
-        replace_suffix: str | None = None,
+        overwrite_session_id: str | None = None,
     ) -> SavedConversation:
         """Persist a live DialogueState (raw chunks, speech units, topics) and generated answers."""
         raw_chunks = [
@@ -557,7 +558,7 @@ class ConversationStore:
             speech_units=speech_units,
             topics=topics,
             answers=saved_answers,
-            replace_suffix=replace_suffix,
+            overwrite_session_id=overwrite_session_id,
         )
 
     def delete(self, session_id: str) -> None:

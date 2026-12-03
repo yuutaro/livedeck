@@ -196,27 +196,24 @@ def test_save_dialogue_overwrites_fixed_sample_session_id(tmp_path: Path):
     ws_dir = tmp_path / 'ws'
     ws_dir.mkdir()
     store = ConversationStore(ws_dir)
+    fixed_id = '2027-04-15_05-30-00-demo1'
+    fixed_ts = datetime(2027, 4, 15, 5, 30, 0, tzinfo=timezone.utc)
 
     def _state_with(text: str) -> DialogueState:
         st = DialogueState()
         st.record('t0001', Utterance(Speaker.INTERVIEWER, 0, 1_000_000_000, text))
         return st
 
-    info1 = SessionInfo(
-        name='Run 1', kind='practice',
-        started_at=datetime(2026, 12, 3, 10, 0, 0, tzinfo=timezone.utc), variant='live_stt',
-    )
-    saved1 = store.save_dialogue(info1, _state_with('最初の質問です'), replace_suffix='quick-run')
-    assert saved1.id.endswith('-quick-run')
-    assert list(store.list_ids()) == [saved1.id]
+    info1 = SessionInfo(name='Run 1', kind='example', started_at=fixed_ts, variant='live_stt')
+    saved1 = store.save_dialogue(info1, _state_with('最初の質問です'), overwrite_session_id=fixed_id)
+    assert saved1.id == fixed_id
+    assert list(store.list_ids()) == [fixed_id]
 
-    info2 = SessionInfo(
-        name='Run 2', kind='practice',
-        started_at=datetime(2026, 12, 3, 10, 5, 0, tzinfo=timezone.utc), variant='live_stt',
-    )
-    saved2 = store.save_dialogue(info2, _state_with('2回目の質問です'), replace_suffix='quick-run')
-    assert saved2.id.endswith('-quick-run')
-    assert list(store.list_ids()) == [saved2.id]
+    info2 = SessionInfo(name='Run 2', kind='example', started_at=fixed_ts, variant='live_stt')
+    saved2 = store.save_dialogue(info2, _state_with('2回目の質問です'), overwrite_session_id=fixed_id)
+    assert saved2.id == fixed_id
+    assert list(store.list_ids()) == [fixed_id]
     loaded = store.load(saved2.id)
+    assert loaded.info.kind == 'example'
     assert loaded.info.name == 'Run 2'
     assert loaded.turns[0].text == '2回目の質問です'

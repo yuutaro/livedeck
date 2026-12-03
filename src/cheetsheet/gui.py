@@ -1,7 +1,7 @@
 """The two-screen PySide6 desktop interface."""
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 from subprocess import SubprocessError
 from pathlib import Path
@@ -2289,10 +2289,17 @@ class MainWindow(QMainWindow):
         self._pending_sample_save_preset = preset_id
         started = getattr(self, '_session_started_at', None) or datetime.now().astimezone()
         preset_label = tr('demo.preset_quick_short') if preset_id == 'quick' else tr('demo.preset_full_short')
+        default_name = tr('demo.saved_session_name', preset=preset_label, stamp=started.strftime('%Y-%m-%d %H:%M'))
+        preset = get_demo_preset(self._active_sample_id, preset_id)
+        if preset is not None:
+            try:
+                existing = ConversationStore(ws.root).load(preset.session_id)
+                if existing.info.name.strip():
+                    default_name = existing.info.name.strip()
+            except (ValueError, OSError):
+                pass
         self.interview.save_session_label.setText(tr('demo.save_prompt_count', count=units_count))
-        self.interview.save_session_name.setText(
-            tr('demo.saved_session_name', preset=preset_label, stamp=started.strftime('%Y-%m-%d %H:%M'))
-        )
+        self.interview.save_session_name.setText(default_name)
         self._set_save_bar_sample_mode(True)
         self.interview.saved_hint_bar.hide()
         self.interview.save_session_bar.show()
@@ -2304,24 +2311,43 @@ class MainWindow(QMainWindow):
             self.interview.save_session_bar.hide()
             return
         preset_id = self._pending_sample_save_preset or 'quick'
-        replace_suffix = 'quick-run' if preset_id == 'quick' else 'demo1-run'
-        started = getattr(self, '_session_started_at', None) or datetime.now().astimezone()
+        preset = get_demo_preset(self._active_sample_id, preset_id)
+        target_session_id = preset.session_id if preset is not None else None
+        store = ConversationStore(ws.root)
+        existing_started_at = None
+        existing_name = ''
+        if target_session_id:
+            try:
+                existing = store.load(target_session_id)
+                existing_started_at = existing.info.started_at
+                existing_name = existing.info.name.strip()
+            except (ValueError, OSError):
+                # Parse timestamp prefix from target_session_id (YYYY-MM-DD_HH-MM-SS-...) if missing on disk.
+                try:
+                    existing_started_at = datetime.strptime(target_session_id[:19], '%Y-%m-%d_%H-%M-%S').replace(
+                        tzinfo=timezone.utc
+                    )
+                except ValueError:
+                    existing_started_at = None
+        started = existing_started_at or getattr(self, '_session_started_at', None) or datetime.now().astimezone()
         preset_label = tr('demo.preset_quick_short') if preset_id == 'quick' else tr('demo.preset_full_short')
-        name = self.interview.save_session_name.text().strip() or tr(
-            'demo.saved_session_name', preset=preset_label, stamp=started.strftime('%Y-%m-%d %H:%M')
+        name = (
+            self.interview.save_session_name.text().strip()
+            or existing_name
+            or tr('demo.saved_session_name', preset=preset_label, stamp=started.strftime('%Y-%m-%d %H:%M'))
         )
         info = SessionInfo(
             name=name,
-            kind='practice',
+            kind='example',
             started_at=started,
             variant='live_stt',
         )
         try:
-            saved = ConversationStore(ws.root).save_dialogue(
+            saved = store.save_dialogue(
                 info,
                 self.session.dialogue,
                 self.interview._answers,
-                replace_suffix=replace_suffix,
+                overwrite_session_id=target_session_id,
             )
         except (ValueError, OSError) as exc:
             self._show_status(tr('interview.save_session_error', error=exc))
