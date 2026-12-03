@@ -46,8 +46,9 @@ from .llm import (
 from .model_manager import get_model_spec, list_models
 from .model_manager_view import ModelManagerWidget
 from .paths import repo_root, workspaces_dir
+from .sample_catalog import default_sample_for_language, import_sample_workspace, list_sample_workspaces
 from .stt import DEFAULT_ASR_BACKEND, list_asr_backends
-from .stt_runtime_view import ExternalSttServerWidget, SttRuntimeWidget
+from .stt_runtime_view import ExternalSttServerWidget, SttRuntimeWidget, SttSmokeTestWidget
 from .workspace import Workspace, WorkspaceConfig
 
 _SLUG_RE = re.compile(r'[^a-zA-Z0-9_-]+')
@@ -391,6 +392,10 @@ class SetupWizard(QDialog):
         self.external_stt_widget = ExternalSttServerWidget(self.storage, page)
         lay.addWidget(self.external_stt_widget)
 
+        # Panel C: One-click STT smoke test (bundled audio, independent of mic)
+        self.stt_smoke_test = SttSmokeTestWidget(self._current_stt_smoke_config, page)
+        lay.addWidget(self.stt_smoke_test)
+
         def _sync_stt_mode() -> None:
             is_ext = self.stt_mode_external.isChecked()
             self.local_stt_container.setVisible(not is_ext)
@@ -483,14 +488,32 @@ class SetupWizard(QDialog):
         lay.addWidget(self.s5_desc)
 
         self.ws_mode_group = QButtonGroup(self)
-        self.ws_mode_new = QRadioButton()
         self.ws_mode_sample = QRadioButton()
+        self.ws_mode_new = QRadioButton()
         self.ws_mode_skip = QRadioButton()
-        for rb in (self.ws_mode_new, self.ws_mode_sample, self.ws_mode_skip):
+        for rb in (self.ws_mode_sample, self.ws_mode_new, self.ws_mode_skip):
             self.ws_mode_group.addButton(rb)
-            lay.addWidget(rb)
-        self.ws_mode_new.setChecked(True)
 
+        lay.addWidget(self.ws_mode_sample)
+        self.ws_sample_form_widget = QWidget()
+        sform = QVBoxLayout(self.ws_sample_form_widget)
+        sform.setContentsMargins(20, 2, 0, 6)
+        sform.setSpacing(6)
+        self.ws_sample_hint = QLabel()
+        self.ws_sample_hint.setWordWrap(True)
+        self.ws_sample_hint.setStyleSheet('color: #8f9baa; font-size: 12px;')
+        sform.addWidget(self.ws_sample_hint)
+        sample_row = QFormLayout()
+        sample_row.setSpacing(8)
+        self.ws_sample_combo = QComboBox()
+        for spec in list_sample_workspaces():
+            self.ws_sample_combo.addItem(tr(f'demo.sample_name_{spec.lang}'), spec.sample_id)
+        self.s5_sample_lbl = QLabel()
+        sample_row.addRow(self.s5_sample_lbl, self.ws_sample_combo)
+        sform.addLayout(sample_row)
+        lay.addWidget(self.ws_sample_form_widget)
+
+        lay.addWidget(self.ws_mode_new)
         self.ws_new_form_widget = QWidget()
         nform = QFormLayout(self.ws_new_form_widget)
         nform.setContentsMargins(20, 4, 0, 4)
@@ -503,7 +526,12 @@ class SetupWizard(QDialog):
         nform.addRow(self.s5_target_lbl, self.ws_target_input)
         lay.addWidget(self.ws_new_form_widget)
 
+        lay.addWidget(self.ws_mode_skip)
+
+        self.ws_mode_sample.toggled.connect(self.ws_sample_form_widget.setVisible)
         self.ws_mode_new.toggled.connect(self.ws_new_form_widget.setVisible)
+        self.ws_mode_sample.setChecked(True)
+        self.ws_new_form_widget.setVisible(False)
 
         self.s5_error = QLabel('')
         self.s5_error.setStyleSheet('color: #ff627d; font-size: 12px;')
@@ -569,6 +597,7 @@ class SetupWizard(QDialog):
         self.stt_runtime_widget.retranslate()
         self.model_manager.retranslate()
         self.external_stt_widget.retranslate()
+        self.stt_smoke_test.retranslate()
 
         self.s4_desc.setText(tr('wizard.step4_desc'))
         self.s4_mon_lbl.setText(tr('wizard.step4_monitor_label'))
@@ -586,6 +615,13 @@ class SetupWizard(QDialog):
         self.ws_mode_new.setText(tr('wizard.step5_mode_new'))
         self.ws_mode_sample.setText(tr('wizard.step5_mode_sample'))
         self.ws_mode_skip.setText(tr('wizard.step5_mode_skip'))
+        self.ws_sample_hint.setText(tr('wizard.step5_sample_hint'))
+        self.s5_sample_lbl.setText(tr('wizard.step5_sample_label'))
+        chosen_lang = 'ja' if self.lang_ja_radio.isChecked() else 'en'
+        default_sample = default_sample_for_language(chosen_lang).sample_id
+        for idx, spec in enumerate(list_sample_workspaces()):
+            self.ws_sample_combo.setItemText(idx, tr(f'demo.sample_name_{spec.lang}'))
+        self.ws_sample_combo.setCurrentIndex(max(0, self.ws_sample_combo.findData(default_sample)))
         self.s5_name_lbl.setText(tr('wizard.step5_ws_name_label'))
         self.s5_target_lbl.setText(tr('wizard.step5_ws_target_label'))
         cur_ws_name = self.ws_name_input.text().strip()
@@ -739,13 +775,8 @@ class SetupWizard(QDialog):
         ws_root.mkdir(parents=True, exist_ok=True)
 
         if self.ws_mode_sample.isChecked():
-            sample_src = repo_root() / 'examples' / 'workspaces' / 'niihama-beverage'
-            if not sample_src.is_dir():
-                raise FileNotFoundError(f'Sample workspace not found: {sample_src}')
-            dest = ws_root / 'niihama-beverage'
-            if not dest.exists():
-                shutil.copytree(sample_src, dest)
-            return dest
+            sample_id = str(self.ws_sample_combo.currentData() or default_sample_for_language('ja').sample_id)
+            return import_sample_workspace(sample_id, ws_root)
 
         name = self.ws_name_input.text().strip() or tr('wizard.step5_ws_name_default')
         target_id = _SLUG_RE.sub('-', self.ws_target_input.text().strip()).strip('-') or 'company-a'
@@ -814,8 +845,35 @@ class SetupWizard(QDialog):
         self.storage.sync()
         self.reject()
 
+    def _current_stt_smoke_config(self) -> dict:
+        fallback_lang = 'ja' if self.lang_ja_radio.isChecked() else 'en'
+        stt_lang = str(self.stt_lang.currentData() or 'auto')
+        if self.stt_mode_external.isChecked():
+            return {
+                'backend': 'openai_api',
+                'local_model': '',
+                'language': stt_lang,
+                'fallback_lang': fallback_lang,
+                'api_base_url': self.external_stt_widget.api_base_url(),
+                'api_model': self.external_stt_widget.api_model(),
+                'api_key': self.external_stt_widget.api_key(),
+            }
+        mid = str(self.stt_local_model.currentData() or '')
+        try:
+            backend = get_model_spec(mid).backend_id
+        except ValueError:
+            backend = DEFAULT_ASR_BACKEND
+        return {
+            'backend': backend,
+            'local_model': mid,
+            'language': stt_lang,
+            'fallback_lang': fallback_lang,
+        }
+
     def closeEvent(self, event) -> None:
         self._stop_audio_test()
+        if hasattr(self, 'stt_smoke_test'):
+            self.stt_smoke_test.stop()
         if hasattr(self, 'external_stt_widget'):
             self.external_stt_widget.server_manager.stop()
         if self._conn_thread is not None and self._conn_thread.isRunning():

@@ -487,6 +487,10 @@ class Session(QObject):
             self._status(tr('session.replay_start_error', error=exc), "error")
         self.capabilities_changed.emit()
 
+    def set_replay_muted(self, muted: bool) -> None:
+        if hasattr(self.capture, 'set_monitor_muted'):
+            self.capture.set_monitor_muted(muted)
+
     def _reset_transcript(self):
         self.scheduler.reset(wait=False)
         self._refining_interviewer_ids = frozenset()

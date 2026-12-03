@@ -158,9 +158,9 @@ def test_wizard_sample_import_and_skip(qt_app, tmp_path: Path):
             workspaces_root=tmp_path / 'workspaces',
         )
         wiz._set_step(4)
-        wiz.ws_mode_sample.setChecked(True)
+        assert wiz.ws_mode_sample.isChecked()
         wiz._finish()
-        assert wiz.created_workspace_path == tmp_path / 'workspaces' / 'niihama-beverage'
+        assert wiz.created_workspace_path == tmp_path / 'workspaces' / 'niihama-beverage-en'
         assert (wiz.created_workspace_path / 'workspace.json').is_file()
 
         # Skip marks completed without creating a workspace

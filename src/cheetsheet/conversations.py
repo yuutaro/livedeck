@@ -379,6 +379,7 @@ class ConversationStore:
         speech_units: Iterable[SavedSpeechUnit],
         topics: Iterable[SavedTopicSegment],
         answers: Iterable[SavedAnswer],
+        replace_suffix: str | None = None,
     ) -> SavedConversation:
         validated_units = _validate_speech_units(speech_units)
         raw_tuple = tuple(raw_chunks)
@@ -387,6 +388,32 @@ class ConversationStore:
         self.root.mkdir(exist_ok=True)
         if self.root.is_symlink():
             raise ValueError('sessions/ must be a regular directory.')
+        if replace_suffix is not None:
+            session_id = f'{_prefix(info.started_at)}-{replace_suffix}'
+            path = self._session_dir(session_id)
+            # Remove any previous run sharing the same fixed suffix so only the latest remains.
+            for existing in self.list_ids():
+                if existing.endswith(f'-{replace_suffix}'):
+                    self.delete(existing)
+            path.mkdir(exist_ok=False)
+            try:
+                _write_jsonl(path / RAW_CHUNKS_FILE, raw_tuple)
+                _write_jsonl(path / SPEECH_UNITS_FILE, validated_units)
+                _write_jsonl(path / TOPICS_FILE, topics_tuple)
+                _write_jsonl(path / ANSWERS_FILE, answers_tuple)
+                atomic_json(path / SESSION_INFO_FILE, info)
+            except OSError:
+                shutil.rmtree(path, ignore_errors=True)
+                raise
+            return SavedConversation(
+                id=session_id,
+                info=info,
+                turns=tuple(u.to_turn() for u in validated_units),
+                raw_chunks=raw_tuple,
+                speech_units=validated_units,
+                topics=topics_tuple,
+                answers=answers_tuple,
+            )
         for _ in range(20):
             session_id = f'{_prefix(info.started_at)}-{_suffix()}'
             path = self.root / session_id
@@ -454,6 +481,8 @@ class ConversationStore:
         info: SessionInfo,
         state: DialogueState,
         answers: Mapping[int, tuple[str, Proposal | None, Any]] | None = None,
+        *,
+        replace_suffix: str | None = None,
     ) -> SavedConversation:
         """Persist a live DialogueState (raw chunks, speech units, topics) and generated answers."""
         raw_chunks = [
@@ -528,6 +557,7 @@ class ConversationStore:
             speech_units=speech_units,
             topics=topics,
             answers=saved_answers,
+            replace_suffix=replace_suffix,
         )
 
     def delete(self, session_id: str) -> None:

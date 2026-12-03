@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import array
 from collections.abc import Callable
 from contextlib import redirect_stdout
 import io
@@ -13,6 +14,7 @@ import queue
 import re
 import sys
 import threading
+from time import monotonic_ns
 import traceback
 from typing import TextIO
 import wave
@@ -216,6 +218,35 @@ def _resolve_qwen3_language(language: str) -> str | None:
 _PUNCT_ONLY_RE = re.compile(r'^[。、，．・！？!?「」『』（）()\s]+$')
 
 
+_QWEN3_ASR_HEADER_RE = re.compile(r"^.*?<asr_text>\s*", re.DOTALL)
+
+
+def _strip_qwen3_header_groups(groups: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    """Strip Qwen3-ASR's `language <Lang><asr_text>` prefix emitted when force_language is None."""
+    if not groups:
+        return groups
+    joined = "".join(t for t, _ in groups)
+    m = _QWEN3_ASR_HEADER_RE.match(joined)
+    if not m:
+        return groups
+    drop = m.end()
+    trimmed: list[tuple[str, float]] = []
+    pos = 0
+    for txt, prob in groups:
+        end = pos + len(txt)
+        if end <= drop:
+            pos = end
+            continue
+        if pos < drop:
+            rem = txt[drop - pos:]
+            if rem:
+                trimmed.append((rem, prob))
+        else:
+            trimmed.append((txt, prob))
+        pos = end
+    return trimmed
+
+
 def _extract_qwen3_confidence(
     tokenizer,
     gen_ids,
@@ -255,6 +286,7 @@ def _extract_qwen3_confidence(
         if decoded:
             groups.append((decoded, min(buf_probs)))
 
+    groups = _strip_qwen3_header_groups(groups)
     full_text = "".join(t for t, _ in groups).strip()
     first_prob = round(groups[0][1], 3) if groups else None
 
@@ -490,7 +522,85 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--interim-ms", type=int, default=1200, help="Interim decode interval in ms; 0 disables interim decodes (default: 1200)")
     parser.add_argument("--cap-sec", type=float, default=12.0, help="Hard segment cap in seconds (default: 12.0)")
+    parser.add_argument("--smoke-test", type=Path, default=None, help="Run a one-shot transcription smoke test on a WAV file and exit")
     return parser
+
+
+def _read_wav_pcm_16k(wav_path: Path) -> bytes:
+    """Read a WAV file and return 16kHz 16-bit mono PCM bytes."""
+    with wave.open(str(wav_path), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        rate = wf.getframerate()
+        raw = wf.readframes(wf.getnframes())
+    if sampwidth != 2:
+        raise ValueError(f"Unsupported WAV sample width: {sampwidth * 8}-bit (expected 16-bit)")
+    samples = array.array("h")
+    samples.frombytes(raw)
+    if channels > 1:
+        mono = array.array("h")
+        for i in range(0, len(samples), channels):
+            chunk = samples[i:i + channels]
+            mono.append(int(sum(chunk) / len(chunk)))
+        samples = mono
+    if rate != SAMPLE_RATE and len(samples) > 0:
+        n = len(samples)
+        out_n = max(1, int(n * SAMPLE_RATE / rate))
+        out = array.array("h")
+        for i in range(out_n):
+            pos = i * rate / SAMPLE_RATE
+            idx = int(pos)
+            frac = pos - idx
+            s0 = samples[min(idx, n - 1)]
+            s1 = samples[min(idx + 1, n - 1)]
+            out.append(int(round(s0 + (s1 - s0) * frac)))
+        samples = out
+    return samples.tobytes()
+
+
+def run_smoke_test(
+    make_decoder: Callable[[], Callable[[bytes], str]],
+    wav_path: Path,
+    out_stream: TextIO,
+    *,
+    backend: str = "",
+    model: str = "",
+) -> int:
+    """Load the ASR decoder, transcribe a single WAV file, emit one JSON result line, and exit."""
+    try:
+        if not wav_path.is_file():
+            raise FileNotFoundError(f"Smoke test audio file not found: {wav_path}")
+        pcm = _read_wav_pcm_16k(wav_path)
+        t0 = monotonic_ns()
+        with redirect_stdout(sys.stderr):
+            decoder = make_decoder()
+        model_load_ms = (monotonic_ns() - t0) // 1_000_000
+        t1 = monotonic_ns()
+        with redirect_stdout(sys.stderr):
+            text = (decoder(pcm) or "").strip()
+        decode_ms = (monotonic_ns() - t1) // 1_000_000
+        payload = {
+            "ok": True,
+            "text": text,
+            "model_load_ms": int(model_load_ms),
+            "decode_ms": int(decode_ms),
+            "backend": backend,
+            "model": model,
+        }
+        out_stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        out_stream.flush()
+        return 0
+    except Exception as exc:
+        traceback.print_exc(file=sys.stderr)
+        payload = {
+            "ok": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "backend": backend,
+            "model": model,
+        }
+        out_stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        out_stream.flush()
+        return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -511,6 +621,15 @@ def main(argv: list[str] | None = None) -> int:
             initial_prompt=args.initial_prompt,
         )
         return build_asr_decoder(args.backend, cfg)
+
+    if args.smoke_test is not None:
+        return run_smoke_test(
+            make_decoder,
+            args.smoke_test,
+            sys.stdout,
+            backend=args.backend,
+            model=args.model or (str(args.model_dir) if args.model_dir else ""),
+        )
 
     silence_frames = max(1, int(args.silence_ms * SAMPLE_RATE / 1000))
     interviewer_silence_frames = max(1, int(args.interviewer_silence_ms * SAMPLE_RATE / 1000))

@@ -27,6 +27,7 @@ from .paths import stt_venv_dir
 from .stt_runtime import (
     ExternalSttServerManager,
     SttRuntimeSetupWorker,
+    SttSmokeTestWorker,
     detect_nvidia_gpu,
     find_uv_binary,
     is_current_python_stt_ready,
@@ -567,3 +568,152 @@ class ExternalSttServerWidget(QFrame):
         self.log_lbl.setText(message)
         self.log_lbl.setStyleSheet('color: #ff627d; font-size: 11px;')
         self.log_lbl.show()
+
+
+class SttSmokeTestWidget(QFrame):
+    """One-click STT transcription test using a bundled short WAV clip (independent of mic)."""
+
+    def __init__(
+        self,
+        config_provider: Callable[[], dict],
+        parent: QWidget | None = None,
+        *,
+        worker_factory: Callable[..., SttSmokeTestWorker] | None = None,
+    ):
+        super().__init__(parent)
+        self._config_provider = config_provider
+        self._worker_factory = worker_factory or SttSmokeTestWorker
+        self._worker: SttSmokeTestWorker | None = None
+        self._last_error_log = ''
+
+        self.setStyleSheet(
+            'QFrame { background: #1a212b; border: 1px solid #2b3544; border-radius: 7px; }'
+            'QLabel { border: none; background: transparent; }'
+        )
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(6)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        self.title_lbl = QLabel()
+        self.title_lbl.setStyleSheet('font-weight: 600;')
+        head.addWidget(self.title_lbl)
+        head.addStretch(1)
+        self.run_btn = QPushButton()
+        self.run_btn.clicked.connect(self._on_run_clicked)
+        head.addWidget(self.run_btn)
+        self.save_log_btn = QPushButton()
+        self.save_log_btn.clicked.connect(self._on_save_error_log)
+        self.save_log_btn.hide()
+        head.addWidget(self.save_log_btn)
+        lay.addLayout(head)
+
+        self.desc_lbl = QLabel()
+        self.desc_lbl.setWordWrap(True)
+        self.desc_lbl.setStyleSheet('color: #8f9baa; font-size: 12px;')
+        lay.addWidget(self.desc_lbl)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(6)
+        self.progress.hide()
+        lay.addWidget(self.progress)
+
+        self.result_lbl = QLabel('')
+        self.result_lbl.setWordWrap(True)
+        self.result_lbl.setStyleSheet('font-size: 12px;')
+        self.result_lbl.hide()
+        lay.addWidget(self.result_lbl)
+
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        self.title_lbl.setText(tr('stt_test.title'))
+        self.desc_lbl.setText(tr('stt_test.desc'))
+        self.save_log_btn.setText(tr('stt_runtime.btn_save_error_log'))
+        running = self._worker is not None and self._worker.isRunning()
+        self.run_btn.setText(tr('stt_test.btn_cancel') if running else tr('stt_test.btn_run'))
+
+    def stop(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+            self._worker.wait(2000)
+
+    def _on_run_clicked(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+            self.run_btn.setEnabled(False)
+            self.result_lbl.setStyleSheet('color: #8f9baa; font-size: 12px;')
+            self.result_lbl.setText(tr('stt_test.cancelling'))
+            self.result_lbl.show()
+            return
+
+        cfg = dict(self._config_provider() or {})
+        self._last_error_log = ''
+        self.save_log_btn.hide()
+        self.progress.show()
+        self.result_lbl.setStyleSheet('color: #7db4ff; font-size: 12px;')
+        self.result_lbl.setText(tr('stt_test.running'))
+        self.result_lbl.show()
+        self.run_btn.setText(tr('stt_test.btn_cancel'))
+
+        worker = self._worker_factory(parent=self, **cfg)
+        self._worker = worker
+        worker.finished_ok.connect(self._on_finished_ok)
+        worker.failed.connect(self._on_failed)
+        worker.start()
+
+    def _on_finished_ok(self, payload: dict) -> None:
+        self.progress.hide()
+        self.run_btn.setEnabled(True)
+        self.run_btn.setText(tr('stt_test.btn_run'))
+        text = str(payload.get('text', '') or '').strip()
+        load_s = float(payload.get('model_load_ms', 0)) / 1000.0
+        decode_s = float(payload.get('decode_ms', 0)) / 1000.0
+        if text:
+            self.result_lbl.setStyleSheet('color: #5ce1a3; font-size: 12px;')
+            self.result_lbl.setText(
+                tr('stt_test.ok', text=text, load_s=f'{load_s:.1f}', decode_s=f'{decode_s:.2f}')
+            )
+        else:
+            self.result_lbl.setStyleSheet('color: #fcb700; font-size: 12px;')
+            self.result_lbl.setText(
+                tr('stt_test.empty', load_s=f'{load_s:.1f}', decode_s=f'{decode_s:.2f}')
+            )
+        self.result_lbl.show()
+
+    def _on_failed(self, summary: str, full_log: str) -> None:
+        self.progress.hide()
+        self.run_btn.setEnabled(True)
+        self.run_btn.setText(tr('stt_test.btn_run'))
+        self._last_error_log = full_log or summary
+        if summary == 'Cancelled':
+            self.result_lbl.setStyleSheet('color: #8f9baa; font-size: 12px;')
+            self.result_lbl.setText(tr('stt_test.cancelled'))
+        else:
+            self.result_lbl.setStyleSheet('color: #ff627d; font-size: 12px;')
+            self.result_lbl.setText(tr('stt_test.fail', error=summary))
+            if self._last_error_log:
+                self.save_log_btn.show()
+        self.result_lbl.show()
+
+    def _on_save_error_log(self) -> None:
+        if not self._last_error_log:
+            return
+        dest, _ = QFileDialog.getSaveFileName(
+            self,
+            tr('stt_runtime.save_error_log_title'),
+            'ldc-stt-test-error.txt',
+            'Text Files (*.txt);;All Files (*)',
+        )
+        if not dest:
+            return
+        try:
+            write_error_log_txt(Path(dest), 'STT Smoke Test Error Log', self._last_error_log.splitlines())
+            self.result_lbl.setStyleSheet('color: #5ce1a3; font-size: 12px;')
+            self.result_lbl.setText(tr('stt_runtime.error_log_saved', path=dest))
+        except OSError as exc:
+            self.result_lbl.setStyleSheet('color: #ff627d; font-size: 12px;')
+            self.result_lbl.setText(tr('stt_test.fail', error=str(exc)))

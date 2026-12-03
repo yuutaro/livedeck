@@ -19,7 +19,7 @@ from time import monotonic, monotonic_ns
 import httpx
 from PySide6.QtCore import QObject, QProcess, QThread, QTimer, Signal
 
-from .paths import bundled_uv_path, is_frozen, stt_venv_dir, stt_venv_python
+from .paths import bundle_root, bundled_uv_path, is_frozen, repo_root, stt_venv_dir, stt_venv_python
 
 RUNTIME_READY_MARKER = '.ldc_runtime_ready'
 PYTORCH_CUDA_INDEX = 'https://download.pytorch.org/whl/cu124'
@@ -482,3 +482,158 @@ class ExternalSttServerManager(QObject):
         if error == QProcess.ProcessError.FailedToStart:
             self._set_state('error')
             self.error_occurred.emit('Failed to start external STT server command.')
+
+
+# ---------------------------------------------------------------------------
+# STT smoke test (one-shot transcription using bundled test WAV)
+# ---------------------------------------------------------------------------
+
+def stt_test_audio_path(language: str = 'auto', *, fallback_lang: str = 'en') -> Path:
+    """Return the bundled 16kHz test WAV matching the selected STT or UI language."""
+    lang = (language or '').strip().lower()
+    if lang.startswith('ja'):
+        code = 'ja'
+    elif lang.startswith('en'):
+        code = 'en'
+    else:
+        code = 'ja' if (fallback_lang or '').strip().lower().startswith('ja') else 'en'
+    filename = f'stt_test_{code}.wav'
+    candidates = (
+        Path(__file__).resolve().parent / 'assets' / filename,
+        bundle_root() / 'cheetsheet' / 'assets' / filename,
+    )
+    for p in candidates:
+        if p.is_file():
+            return p
+    return candidates[0]
+
+
+class SttSmokeTestWorker(QThread):
+    """Run `stt_worker --smoke-test <wav>` in a subprocess using the exact LocalSTT launcher."""
+
+    finished_ok = Signal(dict)
+    failed = Signal(str, str)  # (summary_error, full_log)
+
+    def __init__(
+        self,
+        *,
+        backend: str,
+        local_model: str = '',
+        language: str = 'auto',
+        fallback_lang: str = 'en',
+        api_base_url: str = '',
+        api_model: str = '',
+        api_key: str = '',
+        wav_path: Path | None = None,
+        timeout_s: float = 120.0,
+        root: Path | None = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._backend = backend
+        self._local_model = local_model
+        self._language = language
+        self._fallback_lang = fallback_lang
+        self._api_base_url = api_base_url
+        self._api_model = api_model
+        self._api_key = api_key
+        self._wav_path = wav_path
+        self._timeout_s = timeout_s
+        self._root = repo_root() if root is None else Path(root)
+        self._cancelled = False
+        self._proc: subprocess.Popen | None = None
+
+    def cancel(self) -> None:
+        self._cancelled = True
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def run(self) -> None:
+        wav = self._wav_path or stt_test_audio_path(self._language, fallback_lang=self._fallback_lang)
+        if not wav.is_file():
+            self.failed.emit(f'Test audio file not found: {wav}', f'Missing asset: {wav}')
+            return
+
+        try:
+            from .stt_client import LocalSTT
+            helper = LocalSTT(self._root)
+            helper.set_stt_options(
+                backend=self._backend,
+                local_model=self._local_model,
+                language=self._language,
+                api_base_url=self._api_base_url,
+                api_model=self._api_model,
+                api_key=self._api_key,
+            )
+            cmd = [*helper.command, '--smoke-test', str(wav)]
+        except Exception as exc:
+            self.failed.emit(f'{type(exc).__name__}: {exc}', f'Failed to build STT command: {exc}')
+            return
+
+        env = os.environ.copy()
+        env['PYTHONPATH'] = str(self._root / 'src')
+        if self._api_key:
+            env['LDC_STT_API_KEY'] = self._api_key
+        else:
+            env.pop('LDC_STT_API_KEY', None)
+
+        try:
+            self._proc = subprocess.Popen(
+                cmd,
+                cwd=str(self._root),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+            )
+            try:
+                stdout, stderr = self._proc.communicate(timeout=self._timeout_s)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                stdout, stderr = self._proc.communicate()
+                if self._cancelled:
+                    self.failed.emit('Cancelled', stderr or '')
+                    return
+                full_log = f'Command: {" ".join(cmd)}\n\nSTDOUT:\n{stdout}\n\nSTDERR:\n{stderr}'
+                self.failed.emit(f'Timed out after {int(self._timeout_s)}s', full_log)
+                return
+
+            if self._cancelled:
+                self.failed.emit('Cancelled', stderr or '')
+                return
+
+            parsed = None
+            for line in reversed((stdout or '').splitlines()):
+                s = line.strip()
+                if s.startswith('{') and s.endswith('}'):
+                    try:
+                        parsed = json.loads(s)
+                        break
+                    except json.JSONDecodeError:
+                        continue
+
+            full_log = (
+                f'Command: {" ".join(cmd)}\n'
+                f'Exit code: {self._proc.returncode}\n\n'
+                f'STDOUT:\n{stdout}\n\n'
+                f'STDERR:\n{stderr}'
+            )
+            if isinstance(parsed, dict) and parsed.get('ok'):
+                self.finished_ok.emit(parsed)
+                return
+            if isinstance(parsed, dict) and parsed.get('error'):
+                self.failed.emit(str(parsed['error']), full_log)
+                return
+            err_tail = next((ln.strip() for ln in reversed((stderr or '').splitlines()) if ln.strip()), '')
+            summary = err_tail or f'STT worker exited with code {self._proc.returncode}'
+            self.failed.emit(summary, full_log)
+        except Exception as exc:
+            self.failed.emit(f'{type(exc).__name__}: {exc}', f'Command: {" ".join(cmd)}\nError: {exc}')
+        finally:
+            self._proc = None

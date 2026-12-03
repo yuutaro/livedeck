@@ -42,7 +42,15 @@ from .paths import TomlSettings, config_file
 from .refiner_eval_view import RefinerEvalPage
 from .refiners import DEFAULT_REFINER, build_refiner, list_refiners
 from .replay import cutoff_at, gold_labels, replay_turns
+from .demo_audio_dialog import DemoAudioDialog
 from .responders import DEFAULT_RESPONDER, get_responder
+from .sample_catalog import (
+    get_demo_preset,
+    get_sample_workspace,
+    list_available_demo_presets,
+    list_sample_workspaces,
+    resolve_demo_audio,
+)
 from .session import AnswerGeneration, DialogueAnswerGeneration
 from .single_turn_view import SingleTurnTestPage
 from .search import DocumentIndex
@@ -55,7 +63,7 @@ from .stt import (
 )
 from .stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS
 from .stt_eval_view import STTEvalPage
-from .stt_runtime_view import ExternalSttServerWidget, SttRuntimeWidget
+from .stt_runtime_view import ExternalSttServerWidget, SttRuntimeWidget, SttSmokeTestWidget
 from .taxonomy import TagRegistry, default_tag_registry
 from .transcript_layout import Fragment
 from .transcript_topics import load_session_topic_map, topic_map_from_dialogue_state
@@ -276,6 +284,7 @@ class SettingsPage(QWidget):
     analyzer_changed = Signal(str)
     refiner_changed = Signal(str)
     stt_options_changed = Signal(str, str, int, str)
+    import_sample_requested = Signal(str)
 
     def __init__(self, storage: QSettings, sources, playback_streams):
         super().__init__()
@@ -429,6 +438,8 @@ class SettingsPage(QWidget):
         self.external_stt = ExternalSttServerWidget(storage, self)
         self.external_stt.settings_changed.connect(self._on_external_stt_changed)
         form.addRow(self.external_stt)
+        self.stt_smoke_test = SttSmokeTestWidget(self._current_stt_smoke_config, self)
+        form.addRow(self.stt_smoke_test)
         self._sync_stt_mode_widgets()
 
         # --- Section 4: 動作オプション ---
@@ -451,6 +462,16 @@ class SettingsPage(QWidget):
         self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
         self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
         _add_tip_row(tr('settings.developer_mode_label'), self.developer_mode, tr('settings.developer_mode_tooltip'))
+        sample_row = QHBoxLayout()
+        sample_row.setSpacing(8)
+        self.sample_import_buttons: dict[str, QPushButton] = {}
+        for spec in list_sample_workspaces():
+            btn = QPushButton(tr(f'demo.import_sample_{spec.lang}'))
+            btn.clicked.connect(lambda _checked=False, sid=spec.sample_id: self.import_sample_requested.emit(sid))
+            sample_row.addWidget(btn)
+            self.sample_import_buttons[spec.sample_id] = btn
+        sample_row.addStretch(1)
+        _add_tip_row(tr('demo.settings_sample_label'), sample_row, tr('demo.settings_sample_tooltip'))
         self.rerun_wizard_btn = QPushButton(tr('settings.rerun_wizard_btn'))
         self.rerun_wizard_btn.setToolTip(tr('settings.rerun_wizard_tooltip'))
         self.rerun_wizard_btn.clicked.connect(self._open_setup_wizard)
@@ -762,6 +783,28 @@ class SettingsPage(QWidget):
         self.external_stt.setVisible(is_ext)
         if not is_ext:
             self.stt_runtime.set_profile(backend)
+
+    def _current_stt_smoke_config(self) -> dict:
+        from .i18n import get_language
+        backend = self.selected_stt_backend()
+        stt_lang = self.selected_stt_language()
+        fallback_lang = get_language()
+        if backend == 'openai_api':
+            return {
+                'backend': 'openai_api',
+                'local_model': '',
+                'language': stt_lang,
+                'fallback_lang': fallback_lang,
+                'api_base_url': self.external_stt.api_base_url(),
+                'api_model': self.external_stt.api_model(),
+                'api_key': self.external_stt.api_key(),
+            }
+        return {
+            'backend': backend,
+            'local_model': self.selected_stt_local_model(),
+            'language': stt_lang,
+            'fallback_lang': fallback_lang,
+        }
 
     def _on_external_stt_changed(self):
         self.external_stt.save_to_storage()
@@ -1085,6 +1128,11 @@ class InterviewPage(QWidget):
         self.start = QPushButton(tr('interview.start'))
         self.start.setProperty("primary", True)
         self.end = QPushButton(tr('interview.end'))
+        self.demo_run_btn = QPushButton(tr('demo.btn_download_and_try'))
+        self.demo_run_btn.hide()
+        self.demo_mute_btn = QPushButton(tr('demo.btn_sound_on'))
+        self.demo_mute_btn.setCheckable(True)
+        self.demo_mute_btn.hide()
         self.replay_e2e = QPushButton(tr('interview.replay_e2e'))
         self.replay_progress_label = label()
         self.replay_progress_label.setProperty("muted", True)
@@ -1095,10 +1143,12 @@ class InterviewPage(QWidget):
         self.shortcut_hint.setStyleSheet("color: #7d8a9c; font-size: 11px;")
         self.ask = QPushButton(tr('interview.ask_now'))
         self.ask.setObjectName("ask")
-        for btn in (self.start, self.end, self.replay_e2e, self.ask):
+        for btn in (self.start, self.end, self.demo_run_btn, self.demo_mute_btn, self.replay_e2e, self.ask):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         buttons.addWidget(self.start)
         buttons.addWidget(self.end)
+        buttons.addWidget(self.demo_run_btn)
+        buttons.addWidget(self.demo_mute_btn)
         buttons.addWidget(self.replay_e2e)
         buttons.addWidget(self.replay_progress_label)
         buttons.addStretch()
@@ -1106,7 +1156,10 @@ class InterviewPage(QWidget):
         buttons.addWidget(self.ask)
         layout.addLayout(buttons)
         if review:
-            for widget in (self.start, self.end, self.replay_e2e, self.replay_progress_label, self.shortcut_hint, self.ask):
+            for widget in (
+                self.start, self.end, self.demo_run_btn, self.demo_mute_btn,
+                self.replay_e2e, self.replay_progress_label, self.shortcut_hint, self.ask,
+            ):
                 widget.hide()
         self.controls = QHBoxLayout()
         layout.addLayout(self.controls)
@@ -1130,6 +1183,9 @@ class InterviewPage(QWidget):
         self.save_interview_btn = QPushButton(tr('interview.save_as_interview'))
         self.save_interview_btn.setProperty('primary', True)
         self.save_practice_btn = QPushButton(tr('interview.save_as_practice'))
+        self.save_sample_btn = QPushButton(tr('demo.btn_save_sample'))
+        self.save_sample_btn.setProperty('primary', True)
+        self.save_sample_btn.hide()
         self.discard_save_btn = QPushButton(tr('interview.discard_session'))
         self.discard_save_btn.clicked.connect(self.save_session_bar.hide)
         for w in (
@@ -1137,12 +1193,36 @@ class InterviewPage(QWidget):
             self.save_session_name,
             self.save_interview_btn,
             self.save_practice_btn,
+            self.save_sample_btn,
             self.discard_save_btn,
         ):
             sb_row.addWidget(w)
         sb_row.addStretch(1)
         self.save_session_bar.hide()
         layout.addWidget(self.save_session_bar)
+
+        # Post-save guidance bar pointing users to Workspace -> Session History
+        self.saved_hint_bar = QFrame()
+        self.saved_hint_bar.setObjectName('savedHintBar')
+        self.saved_hint_bar.setStyleSheet(
+            'QFrame#savedHintBar { background: #162b23; border: 1px solid #2c6e52; border-radius: 8px; }'
+        )
+        sh_row = QHBoxLayout(self.saved_hint_bar)
+        sh_row.setContentsMargins(12, 8, 12, 8)
+        sh_row.setSpacing(10)
+        self.saved_hint_label = QLabel('')
+        self.saved_hint_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.saved_hint_label.setWordWrap(True)
+        self.saved_hint_label.setStyleSheet('color: #c8f3df; font-size: 12px; background: transparent; border: 0;')
+        self.saved_hint_open_btn = QPushButton(tr('demo.btn_open_session_history'))
+        self.saved_hint_open_btn.setProperty('primary', True)
+        self.saved_hint_close_btn = QPushButton(tr('common.close'))
+        self.saved_hint_close_btn.clicked.connect(self.saved_hint_bar.hide)
+        sh_row.addWidget(self.saved_hint_label, 1)
+        sh_row.addWidget(self.saved_hint_open_btn)
+        sh_row.addWidget(self.saved_hint_close_btn)
+        self.saved_hint_bar.hide()
+        layout.addWidget(self.saved_hint_bar)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         layout.addWidget(splitter, 1)
@@ -1782,8 +1862,42 @@ class MainWindow(QMainWindow):
             palette.setColor(role, QColor(color))
         self.setPalette(palette)
         self.setStyleSheet(_STYLE)
+        self._active_sample_id: str = ''
+        self._dismissed_sample_banners: set[str] = set()
+        self._active_demo_preset: str | None = None
+        self._pending_sample_save_preset: str | None = None
+        self._last_saved_session_id: str | None = None
+        self._was_replay_running: bool = False
+
+        central = QWidget()
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
+
+        self.sample_banner = QFrame()
+        self.sample_banner.setStyleSheet(
+            'QFrame { background: #182a3d; border-bottom: 1px solid #2b4766; }'
+            'QLabel { background: transparent; border: none; color: #dbe9f8; font-size: 12px; }'
+        )
+        banner_lay = QHBoxLayout(self.sample_banner)
+        banner_lay.setContentsMargins(14, 7, 14, 7)
+        banner_lay.setSpacing(10)
+        self.sample_banner_text = QLabel(tr('demo.banner_text'))
+        self.sample_banner_text.setWordWrap(True)
+        banner_lay.addWidget(self.sample_banner_text, 1)
+        self.sample_banner_try_btn = QPushButton(tr('demo.banner_try_btn'))
+        self.sample_banner_try_btn.setProperty('primary', True)
+        self.sample_banner_try_btn.clicked.connect(self._on_sample_banner_try)
+        banner_lay.addWidget(self.sample_banner_try_btn)
+        self.sample_banner_close_btn = QPushButton(tr('common.close'))
+        self.sample_banner_close_btn.clicked.connect(self._dismiss_sample_banner)
+        banner_lay.addWidget(self.sample_banner_close_btn)
+        self.sample_banner.hide()
+        central_layout.addWidget(self.sample_banner)
+
         self.tabs = QTabWidget()
-        self.setCentralWidget(self.tabs)
+        central_layout.addWidget(self.tabs, 1)
+        self.setCentralWidget(central)
         self.interview = InterviewPage()
         self.settings = SettingsPage(storage, sources, playback_streams)
         self.tabs.addTab(self.interview, tr('nav.interview'))
@@ -1798,6 +1912,7 @@ class MainWindow(QMainWindow):
         self._sync_workspace()
         self.settings.developer_mode.toggled.connect(self._developer_mode)
         self.settings.stt_options_changed.connect(self._apply_stt_options)
+        self.settings.import_sample_requested.connect(self._import_sample_from_settings)
         self._developer_mode(self.settings.developer_mode.isChecked())
         self._apply_stt_options(
             self.settings.selected_stt_backend(),
@@ -1808,10 +1923,14 @@ class MainWindow(QMainWindow):
         view = self.interview
         view.start.clicked.connect(self._start)
         view.end.clicked.connect(self._end_interview)
+        view.demo_run_btn.clicked.connect(self._on_demo_button_clicked)
+        view.demo_mute_btn.toggled.connect(self._on_demo_mute_toggled)
         view.replay_e2e.clicked.connect(self._start_replay_e2e)
         view.ask.clicked.connect(session.ask)
         view.save_interview_btn.clicked.connect(lambda: self._save_current_session('interview'))
         view.save_practice_btn.clicked.connect(lambda: self._save_current_session('practice'))
+        view.save_sample_btn.clicked.connect(self._save_sample_session)
+        view.saved_hint_open_btn.clicked.connect(self._open_saved_session_history)
         session.status_changed.connect(self._show_status)
         session.capabilities_changed.connect(self._buttons)
         session.transcript_changed.connect(self._transcript)
@@ -1981,7 +2100,76 @@ class MainWindow(QMainWindow):
                 self.session.set_stt_initial_prompt(workspace.stt_initial_prompt())
             except (ValueError, OSError):
                 pass
+        self._sync_sample_ui()
         self._buttons()
+
+    def _sync_sample_ui(self):
+        ws = self.workspace_page.workspace
+        sample_id = ''
+        if ws is not None:
+            try:
+                cfg = ws.config()
+                if cfg.sample_id and get_sample_workspace(cfg.sample_id) is not None:
+                    sample_id = cfg.sample_id
+            except (ValueError, OSError):
+                sample_id = ''
+        self._active_sample_id = sample_id
+        is_sample = bool(sample_id)
+        self.sample_banner.setVisible(is_sample and sample_id not in self._dismissed_sample_banners)
+        self.interview.demo_run_btn.setVisible(is_sample)
+        if is_sample:
+            available = list_available_demo_presets(sample_id)
+            self.interview.demo_run_btn.setText(
+                tr('demo.btn_run_demo') if available else tr('demo.btn_download_and_try')
+            )
+
+    def _dismiss_sample_banner(self):
+        if self._active_sample_id:
+            self._dismissed_sample_banners.add(self._active_sample_id)
+        self.sample_banner.hide()
+
+    def _on_sample_banner_try(self):
+        self.tabs.setCurrentWidget(self.interview)
+        if self._active_sample_id and self.session.can_start:
+            self._on_demo_button_clicked()
+
+    def _on_demo_mute_toggled(self, muted: bool):
+        self.interview.demo_mute_btn.setText(
+            tr('demo.btn_sound_muted') if muted else tr('demo.btn_sound_on')
+        )
+        setter = getattr(self.session, 'set_replay_muted', None)
+        if setter is not None:
+            setter(muted)
+
+    def _on_demo_button_clicked(self):
+        sample_id = self._active_sample_id
+        if not sample_id or not self.session.can_start:
+            return
+        dlg = DemoAudioDialog(sample_id, self)
+        result = dlg.exec()
+        self._sync_sample_ui()
+        if result != QDialog.DialogCode.Accepted or not dlg.selected_preset_id:
+            return
+        preset_id = dlg.selected_preset_id
+        triplet = resolve_demo_audio(sample_id, preset_id)
+        if triplet is None:
+            return
+        interviewer_wav, _applicant_wav, mixed_wav = triplet
+        self._active_demo_preset = preset_id
+        self.interview.demo_mute_btn.blockSignals(True)
+        self.interview.demo_mute_btn.setChecked(False)
+        self.interview.demo_mute_btn.setText(tr('demo.btn_sound_on'))
+        self.interview.demo_mute_btn.blockSignals(False)
+        setter = getattr(self.session, 'set_replay_muted', None)
+        if setter is not None:
+            setter(False)
+        self.start_replay_e2e_from_dir(
+            interviewer_wav.parent,
+            speed=1.0,
+            monitor_audio=mixed_wav,
+            auto_answer=True,
+            write_snapshot=False,
+        )
 
     def _developer_mode(self, enabled):
         if not enabled and self.tabs.currentWidget() in (
@@ -2051,7 +2239,12 @@ class MainWindow(QMainWindow):
         self.interview.start.setEnabled(self.session.can_start)
         self.interview.end.setEnabled(self.session.capture.running)
         self.interview.end.setText(tr('interview.stop') if self.session.replay_running else tr('interview.end'))
+        self.interview.demo_run_btn.setEnabled(self.session.can_start)
+        self.interview.demo_mute_btn.setVisible(self.session.replay_running)
         self.interview.replay_e2e.setEnabled(self.session.can_start)
+        if self._was_replay_running and not self.session.replay_running:
+            self._show_demo_save_bar_if_needed()
+        self._was_replay_running = bool(self.session.replay_running)
         if not self.session.replay_running:
             self.interview.replay_progress_label.hide()
         self.interview.ask.setEnabled(self.session.can_ask)
@@ -2069,9 +2262,85 @@ class MainWindow(QMainWindow):
         self.replay_sessions.setEnabled(self.replay.job is None and self.replay_sessions.count() > 0)
         self.replay_open.setEnabled(self.replay_sessions.isEnabled())
 
+    def _import_sample_from_settings(self, sample_id: str):
+        dest = self.workspace_page.import_sample(sample_id)
+        if dest is not None:
+            self.settings.show_notice(tr('demo.import_sample_ok', name=dest.name))
+
+    def _open_saved_session_history(self):
+        self.interview.saved_hint_bar.hide()
+        self.tabs.setCurrentWidget(self.workspace_page)
+        self.workspace_page.open_sessions_tab(self._last_saved_session_id)
+
+    def _set_save_bar_sample_mode(self, is_sample: bool) -> None:
+        self.interview.save_interview_btn.setVisible(not is_sample)
+        self.interview.save_practice_btn.setVisible(not is_sample)
+        self.interview.save_sample_btn.setVisible(is_sample)
+
+    def _show_demo_save_bar_if_needed(self) -> bool:
+        preset_id = self._active_demo_preset
+        if not preset_id:
+            return False
+        self._active_demo_preset = None
+        ws = self.workspace_page.workspace
+        units_count = len(self.session.dialogue.units)
+        if ws is None or units_count == 0:
+            return False
+        self._pending_sample_save_preset = preset_id
+        started = getattr(self, '_session_started_at', None) or datetime.now().astimezone()
+        preset_label = tr('demo.preset_quick_short') if preset_id == 'quick' else tr('demo.preset_full_short')
+        self.interview.save_session_label.setText(tr('demo.save_prompt_count', count=units_count))
+        self.interview.save_session_name.setText(
+            tr('demo.saved_session_name', preset=preset_label, stamp=started.strftime('%Y-%m-%d %H:%M'))
+        )
+        self._set_save_bar_sample_mode(True)
+        self.interview.saved_hint_bar.hide()
+        self.interview.save_session_bar.show()
+        return True
+
+    def _save_sample_session(self):
+        ws = self.workspace_page.workspace
+        if ws is None or not self.session.dialogue.units:
+            self.interview.save_session_bar.hide()
+            return
+        preset_id = self._pending_sample_save_preset or 'quick'
+        replace_suffix = 'quick-run' if preset_id == 'quick' else 'demo1-run'
+        started = getattr(self, '_session_started_at', None) or datetime.now().astimezone()
+        preset_label = tr('demo.preset_quick_short') if preset_id == 'quick' else tr('demo.preset_full_short')
+        name = self.interview.save_session_name.text().strip() or tr(
+            'demo.saved_session_name', preset=preset_label, stamp=started.strftime('%Y-%m-%d %H:%M')
+        )
+        info = SessionInfo(
+            name=name,
+            kind='practice',
+            started_at=started,
+            variant='live_stt',
+        )
+        try:
+            saved = ConversationStore(ws.root).save_dialogue(
+                info,
+                self.session.dialogue,
+                self.interview._answers,
+                replace_suffix=replace_suffix,
+            )
+        except (ValueError, OSError) as exc:
+            self._show_status(tr('interview.save_session_error', error=exc))
+            return
+        self._pending_sample_save_preset = None
+        self._last_saved_session_id = saved.id
+        self.interview.save_session_bar.hide()
+        self.workspace_page.reload_workspace()
+        self.interview.saved_hint_label.setText(tr('demo.saved_history_hint', name=saved.info.name))
+        self.interview.saved_hint_bar.show()
+        self._show_status(tr('demo.saved_session_status', name=saved.info.name))
+
     def _end_interview(self):
         ws = self.workspace_page.workspace
+        was_demo = self._active_demo_preset is not None
         self.session.end()
+        if was_demo:
+            self._show_demo_save_bar_if_needed()
+            return
         units_count = len(self.session.dialogue.units)
         if ws is not None and units_count > 0:
             started = getattr(self, '_session_started_at', None) or datetime.now().astimezone()
@@ -2079,6 +2348,8 @@ class MainWindow(QMainWindow):
             self.interview.save_session_name.setText(
                 tr('interview.default_session_name', stamp=started.strftime('%Y-%m-%d %H:%M'))
             )
+            self._set_save_bar_sample_mode(False)
+            self.interview.saved_hint_bar.hide()
             self.interview.save_session_bar.show()
 
     def _save_current_session(self, kind: str):
@@ -2132,6 +2403,7 @@ class MainWindow(QMainWindow):
         monitor_audio: Path | None = None,
         auto_answer: bool = True,
         snapshot_path: Path | None = None,
+        write_snapshot: bool = True,
     ):
         try:
             ws = self.workspace_page.workspace
@@ -2156,8 +2428,12 @@ class MainWindow(QMainWindow):
             except ValueError:
                 refiner = build_refiner('merge_bubbles_v1')
             paths = (audio_dir / 'interviewer.wav', audio_dir / 'applicant.wav')
-            snap = snapshot_path if snapshot_path is not None else (self.repo_root / 'eval/results/e2e-latest.json')
+            snap = (
+                (snapshot_path if snapshot_path is not None else (self.repo_root / 'eval/results/e2e-latest.json'))
+                if write_snapshot else None
+            )
             self.interview.save_session_bar.hide()
+            self.interview.saved_hint_bar.hide()
             self.interview.reset_live_session()
             self._session_started_at = datetime.now().astimezone()
             self.session.start_replay_e2e(
@@ -2211,6 +2487,7 @@ class MainWindow(QMainWindow):
             except ValueError:
                 refiner = build_refiner('merge_bubbles_v1')
             self.interview.save_session_bar.hide()
+            self.interview.saved_hint_bar.hide()
             self.interview.reset_live_session()
             self._session_started_at = datetime.now().astimezone()
             self.session.start(monitor, mic, settings, search, model,
@@ -2281,6 +2558,7 @@ class MainWindow(QMainWindow):
         self.stt_eval_page.stop_worker()
         self.refiner_eval_page.stop_worker()
         self.dialogue_eval_page.stop_worker()
+        self.settings.stt_smoke_test.stop()
         self.settings.external_stt.server_manager.stop()
         self.session.close()
         super().closeEvent(event)

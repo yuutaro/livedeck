@@ -19,6 +19,7 @@ import wave
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from .audio_playback import MonitorAudioPlayer
 from .stt_engine import FRAME_NS, MAX_CHUNK, SAMPLE_RATE, SPEAKERS
 
 DEFAULT_MONITOR_ID = '@DEFAULT_MONITOR@'
@@ -219,6 +220,10 @@ class WasapiCapture(QObject):
         self._stream_error: str = ''
         self._timer = QTimer(self, interval=25)
         self._timer.timeout.connect(self._tick)
+        self._monitor_player = MonitorAudioPlayer(self)
+
+    def set_monitor_muted(self, muted: bool) -> None:
+        self._monitor_player.set_muted(muted)
 
     @property
     def running(self) -> bool:
@@ -310,7 +315,6 @@ class WasapiCapture(QObject):
         self._timer.start()
 
     def start_replay(self, paths: tuple[Path, Path], *, speed: float = 1.0, monitor_audio: Path | None = None):
-        del monitor_audio
         if self._running:
             raise RuntimeError('Audio input is already running.')
         with ExitStack() as stack:
@@ -333,6 +337,8 @@ class WasapiCapture(QObject):
         self._replay_last_progress_ms = -1
         self._epoch = monotonic_ns()
         self._running = True
+        if monitor_audio is not None and abs(self._replay_speed - 1.0) < 1e-6 and monitor_audio.is_file():
+            self._monitor_player.start(monitor_audio)
         self._timer.start()
         self.ready.emit()
 
@@ -419,6 +425,7 @@ class WasapiCapture(QObject):
         if self._replay is not None:
             self._replay[0].close()
             self._replay = None
+        self._monitor_player.stop()
         for stream in self._streams.values():
             try:
                 if hasattr(stream, 'stop_stream'):

@@ -24,6 +24,7 @@ from .audio_wasapi import (
     pcm_rms_level,
     resolve_wasapi_device,
 )
+from .audio_playback import MonitorAudioPlayer
 from .stt_engine import FRAME_NS, MAX_CHUNK, SAMPLE_RATE, SPEAKERS
 
 REPLAY_EOF_ID = 0
@@ -178,7 +179,7 @@ class PulseCapture(QObject):
         self._epoch = 0
         self._announced = False
         self._running = False
-        self._monitor_proc = QProcess(self)
+        self._monitor_player = MonitorAudioPlayer(self)
         self._timer = QTimer(self, interval=25)
         self._timer.timeout.connect(self._tick)
         self._processes = {speaker: QProcess(self) for speaker in SPEAKERS}
@@ -272,7 +273,7 @@ class PulseCapture(QObject):
         self._epoch = monotonic_ns()
         self._running = True
         if monitor_audio is not None and abs(self._replay_speed - 1.0) < 1e-6 and monitor_audio.is_file():
-            self._monitor_proc.start("paplay", [str(monitor_audio)])
+            self._monitor_player.start(monitor_audio)
         self._timer.start()
         self.ready.emit()
 
@@ -337,6 +338,9 @@ class PulseCapture(QObject):
             self.stop()
             self.failed.emit(message)
 
+    def set_monitor_muted(self, muted: bool) -> None:
+        self._monitor_player.set_muted(muted)
+
     def stop(self):
         self._running = False
         self._timer.stop()
@@ -344,9 +348,7 @@ class PulseCapture(QObject):
         if self._replay is not None:
             self._replay[0].close()
             self._replay = None
-        if self._monitor_proc.state() != QProcess.ProcessState.NotRunning:
-            self._monitor_proc.kill()
-            self._monitor_proc.waitForFinished(250)
+        self._monitor_player.stop()
         for process in self._processes.values():
             if process.state() != QProcess.ProcessState.NotRunning:
                 process.kill()

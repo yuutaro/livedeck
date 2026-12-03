@@ -40,6 +40,7 @@ from .answer_view import AnswerViewHost
 from .conversations import ConversationStore, SavedConversation
 from .glossary import CATEGORY_PRIORITY, build_stt_initial_prompt, format_glossary_hints
 from .i18n import tr
+from .sample_catalog import import_sample_workspace, list_sample_workspaces
 from .tag_editor import LineNumberPlainTextEdit, TagSettingsWidget
 from .transcript_topics import topic_map_from_dialogue_state
 from .transcript_view import TranscriptView
@@ -728,7 +729,8 @@ class WorkspacePage(QWidget):
         self.tag_settings.tags_changed.connect(self._on_tags_changed)
         self.subtabs.addTab(self.tag_settings, tr('workspace.tab_tags'))
         self.subtabs.addTab(self._build_glossary_tab(), tr('workspace.tab_glossary'))
-        self.subtabs.addTab(self._build_sessions_tab(), tr('workspace.tab_sessions'))
+        self.sessions_tab_widget = self._build_sessions_tab()
+        self.subtabs.addTab(self.sessions_tab_widget, tr('workspace.tab_sessions'))
         self.subtabs.addTab(self._build_settings_tab(), tr('workspace.tab_settings'))
         root.addWidget(self.subtabs, 1)
 
@@ -1310,6 +1312,24 @@ class WorkspacePage(QWidget):
             target = Path(data)
             if self.workspace is None or self.workspace.root != target:
                 self.select(Workspace(target))
+
+    def import_sample(self, sample_id: str) -> Path | None:
+        try:
+            dest = import_sample_workspace(sample_id)
+            self.select(Workspace(dest))
+            return dest
+        except (ValueError, OSError) as exc:
+            self._show_notice(str(exc))
+            return None
+
+    def open_sessions_tab(self, session_id: str | None = None) -> None:
+        self.subtabs.setCurrentWidget(self.sessions_tab_widget)
+        self.session_kind_filter.setCurrentIndex(0)
+        if session_id:
+            for row, conv in enumerate(self._filtered_sessions):
+                if conv.id == session_id:
+                    self.session_list.setCurrentRow(row)
+                    break
 
     def reload_workspace(self, *, emit_change: bool = True):
         self._config = None
@@ -1962,11 +1982,13 @@ class WorkspacePage(QWidget):
         if not name:
             self._show_notice('ワークスペース表示名は必須です。')
             return
+        prev_sample_id = self._config.sample_id if self._config is not None else ws.config().sample_id
         new_cfg = WorkspaceConfig(
             name=name,
             target_id=self.cfg_target_edit.text().strip(),
             situation=self.cfg_situation.toPlainText().strip(),
             answer_policy=self.cfg_policy.toPlainText().strip(),
+            sample_id=prev_sample_id,
         )
         try:
             ws.save_config(new_cfg)

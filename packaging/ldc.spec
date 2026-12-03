@@ -10,10 +10,14 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 SRC = ROOT / 'src'
-SAMPLE_WS = ROOT / 'examples' / 'workspaces' / 'niihama-beverage'
+SAMPLE_WS_DIRS = (
+    ROOT / 'examples' / 'workspaces' / 'niihama-beverage-ja',
+    ROOT / 'examples' / 'workspaces' / 'niihama-beverage-en',
+)
 
 datas = [
     (str(SRC / 'cheetsheet' / 'locales'), os.path.join('cheetsheet', 'locales')),
+    (str(SRC / 'cheetsheet' / 'assets'), os.path.join('cheetsheet', 'assets')),
 ]
 
 # Copy cheetsheet Python sources into `<bundle_root>/src/cheetsheet` so the managed
@@ -28,14 +32,16 @@ _uv_bin = os.getenv('LDC_UV_BIN', '').strip() or shutil.which('uv')
 if _uv_bin and Path(_uv_bin).is_file():
     binaries.append((str(Path(_uv_bin).resolve()), 'bin'))
 
-# Include sample workspace files while excluding any local scratch sessions.
-if SAMPLE_WS.is_dir():
-    for item in SAMPLE_WS.rglob('*'):
+# Include JA/EN sample workspaces (including completed demo session JSONs, excluding large WAV files).
+for sample_dir in SAMPLE_WS_DIRS:
+    if not sample_dir.is_dir():
+        continue
+    for item in sample_dir.rglob('*'):
         if not item.is_file():
             continue
-        rel = item.relative_to(ROOT)
-        if 'sessions' in rel.parts:
+        if item.suffix.lower() == '.wav':
             continue
+        rel = item.relative_to(ROOT)
         datas.append((str(item), str(rel.parent)))
 
 try:
@@ -52,7 +58,10 @@ hiddenimports = [
     'cheetsheet.stt_worker',
     'cheetsheet.stt_runtime',
     'cheetsheet.stt_runtime_view',
+    'cheetsheet.audio_playback',
     'cheetsheet.audio_wasapi',
+    'cheetsheet.sample_catalog',
+    'cheetsheet.demo_audio_dialog',
     'cheetsheet.setup_wizard',
     'cheetsheet.model_manager',
     'cheetsheet.model_manager_view',

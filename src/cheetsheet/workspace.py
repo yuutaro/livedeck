@@ -41,6 +41,7 @@ class WorkspaceConfig(Strict):
     target_id: str = ''
     situation: str = ''
     answer_policy: str = ''
+    sample_id: str = ''
 
     def settings(self):
         return InterviewSettings(self.situation, self.answer_policy, self.target_id)
