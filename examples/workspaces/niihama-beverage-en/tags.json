@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "tags": [
+    {
+      "id": "opening",
+      "label": "Opening",
+      "description": "Opening greeting at the start of the interview (e.g., \"Thank you for taking the time today. It's a pleasure to meet you.\"). Mid-conversation acknowledgments or brief thanks (e.g., \"I see, thank you\") are no_action, not opening.",
+      "color": "#81d4fa",
+      "enabled": true,
+      "response_mode": "fixed_script",
+      "instruction": "",
+      "fixed": [],
+      "searchable": [],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": false
+    },
+    {
+      "id": "closing",
+      "label": "Closing",
+      "description": "End-of-interview wrap-up and closing remarks (e.g., \"That wraps up everything for today. We'll follow up with the results later. Thank you very much.\").",
+      "color": "#7dd3c8",
+      "enabled": true,
+      "response_mode": "fixed_script",
+      "instruction": "",
+      "fixed": [],
+      "searchable": [],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": false
+    },
+    {
+      "id": "self_intro",
+      "label": "Self-Introduction",
+      "description": "Request for the candidate to introduce themselves.",
+      "color": "#a9baff",
+      "enabled": true,
+      "response_mode": "fixed_script",
+      "instruction": "Briefly summarize affiliation, background/research, and key highlights. Match any requested length; provide an outline only if information is insufficient.",
+      "fixed": [
+        "profile",
+        "self_intro"
+      ],
+      "searchable": [],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": false
+    },
+    {
+      "id": "experience",
+      "label": "Experience / Achievements / Research",
+      "description": "Deep-dive questions on the candidate's past experiences, achievements, research, part-time work, extracurricular activities, or personal initiatives. Exclude the interviewer's own anecdotes and factual condition checks such as licenses, certifications, or driving frequency.",
+      "color": "#71ddc1",
+      "enabled": true,
+      "response_mode": "strategy_card",
+      "instruction": "Briefly list usable real-life examples, speaking order, and concrete points. For follow-up probes, prioritize the candidate's immediately preceding remarks.",
+      "fixed": [],
+      "searchable": [
+        "experience",
+        "research",
+        "es"
+      ],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": false
+    },
+    {
+      "id": "motivation",
+      "label": "Motivation / Role Understanding",
+      "description": "Questions about why the candidate wants this company, industry, or role; level of commitment; differences or comparison axes against competitors (e.g., \"Couldn't you do that at another company?\"); and understanding of the day-to-day realities of the role (including gritty or physically demanding work).",
+      "color": "#ffc477",
+      "enabled": true,
+      "response_mode": "strategy_card",
+      "instruction": "Separate company specifics, the candidate's interests, and their intersection. Never fabricate unverified company facts or personal motives.",
+      "fixed": [
+        "company",
+        "job",
+        "motivation"
+      ],
+      "searchable": [
+        "company",
+        "job",
+        "motivation"
+      ],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": false
+    },
+    {
+      "id": "knowledge",
+      "label": "Domain Knowledge",
+      "description": "Questions asking for explanations of general domain knowledge, technical concepts, industry terminology, or mechanisms (e.g., how a URL loads a page, DNS/TCP, the 4Ps of marketing, P/L vs. B/S). The candidate's own hands-on experience belongs to experience.",
+      "color": "#c9a7ff",
+      "enabled": true,
+      "response_mode": "knowledge_card",
+      "instruction": "State the conclusion first, followed by the main steps or rationale. Explicitly note where the answer varies by condition when relevant.",
+      "fixed": [],
+      "searchable": [
+        "knowledge"
+      ],
+      "effort": "detailed",
+      "web_policy": "disabled",
+      "isolate_context": true,
+      "include_full_history": false
+    },
+    {
+      "id": "values",
+      "label": "Values / Decision Criteria",
+      "description": "Questions about work values, job-hunting criteria, and behavioral judgment in general hypothetical situations (e.g., \"What would you do if opinions clashed?\" or \"What if you were assigned to a department you didn't request?\"). Checks on role image for a specific company belong to motivation.",
+      "color": "#ffa9cb",
+      "enabled": true,
+      "response_mode": "strategy_card",
+      "instruction": "Present the decision criterion first, followed by an example showing it in action. Clearly distinguish hypotheticals from actual experience.",
+      "fixed": [
+        "values"
+      ],
+      "searchable": [
+        "experience",
+        "research",
+        "es"
+      ],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": false
+    },
+    {
+      "id": "reverse_question",
+      "label": "Candidate Questions",
+      "description": "Prompts inviting questions from the candidate. Also use reverse_question alone when the interviewer finishes answering a prior candidate question and asks, \"Do you have any other questions?\"",
+      "color": "#c2db89",
+      "enabled": true,
+      "response_mode": "choice_cards",
+      "instruction": "Prioritize pre-prepared candidate questions (reverse_question docs) if available, filtering out topics already covered in the conversation to produce 1–3 concise options. If none exist, craft 1–3 concrete questions from company/job docs.",
+      "fixed": [
+        "company",
+        "job",
+        "reverse_question"
+      ],
+      "searchable": [
+        "company",
+        "job",
+        "reverse_question"
+      ],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": true
+    },
+    {
+      "id": "logistics",
+      "label": "Logistics / Conditions",
+      "description": "Questions asking the candidate about employment conditions or administrative facts (start date, relocation/assignment location, commuting, qualifications/driver's license and driving experience, application status with other companies or industries). Note: audio/video connection checks and one-way previews or result-notification notices from the interviewer are NOT logistics.",
+      "color": "#f5df83",
+      "enabled": true,
+      "response_mode": "strategy_card",
+      "instruction": "Answer only confirmed conditions from the documents. For anything not covered, prompt the candidate to state their actual plans.",
+      "fixed": [
+        "constraints"
+      ],
+      "searchable": [
+        "job"
+      ],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": false
+    },
+    {
+      "id": "no_action",
+      "label": "No Action",
+      "description": "Complete utterances that do not require a substantive answer from the candidate (audio/video checks, interview agenda/flow guidance, interviewer summaries/reactions/praise/follow-ups to candidate answers, interviewer answers to candidate questions, or one-way company explanations/previews).",
+      "color": "#aab7ca",
+      "enabled": true,
+      "response_mode": "no_action",
+      "instruction": "",
+      "fixed": [],
+      "searchable": [],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": false
+    },
+    {
+      "id": "unknown",
+      "label": "Unknown",
+      "description": "An unclear or unrecognized request that does not fit any of the categories above.",
+      "color": "#ff9b91",
+      "enabled": true,
+      "response_mode": "fixed_script",
+      "instruction": "",
+      "fixed": [],
+      "searchable": [],
+      "effort": "fast",
+      "web_policy": "disabled",
+      "isolate_context": false,
+      "include_full_history": false
+    }
+  ]
+}

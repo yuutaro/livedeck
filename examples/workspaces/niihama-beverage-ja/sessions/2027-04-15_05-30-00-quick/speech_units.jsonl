@@ -1,0 +1,10 @@
+{"unit_id": "t0001", "speaker": "i", "text": "本日はお忙しいところありがとうございます。新浜飲料人事部の楠木です。音声や映像は問題なく届いていますか？", "source_chunk_ids": ["t0001"], "backchannel": false, "refined": false}
+{"unit_id": "t0002", "speaker": "u", "text": "はい、音声も映像もクリアに届いております。本日はどうぞよろしくお願いいたします。", "source_chunk_ids": ["t0002"], "backchannel": false, "refined": false}
+{"unit_id": "t0003", "speaker": "i", "text": "よかったです。では早速ですが、最初に簡単に自己紹介をお願いできますでしょうか。", "source_chunk_ids": ["t0003"], "backchannel": false, "refined": false}
+{"unit_id": "t0004", "speaker": "u", "text": "新浜国立大学経営学部4年の水野遥と申します。大学では消費者行動のゼミで学生の飲料購買を調査しており、地元スーパーでの2年半の品出しアルバイトを通じて売場づくりの面白さを知りました。よろしくお願いいたします。", "source_chunk_ids": ["t0004"], "backchannel": false, "refined": false}
+{"unit_id": "t0005", "speaker": "i", "text": "ありがとうございます。飲料メーカーは他にも多くある中で、なぜ新浜飲料の営業・販促職を志望されているのか教えていただけますか？", "source_chunk_ids": ["t0005"], "backchannel": false, "refined": false}
+{"unit_id": "t0006", "speaker": "u", "text": "御社は主力の澄茶や浜麦茶のように日常に根付いた定番商品を強く持ちながら、店舗ごとの売場提案にも力を入れている点に惹かれました。スーパーの現場で見てきたお客さんの迷いを、メーカーの立場から売場づくりで解決したいと考えています。", "source_chunk_ids": ["t0006"], "backchannel": false, "refined": false}
+{"unit_id": "t0007", "speaker": "i", "text": "なるほど、スーパーの現場目線ですね。そのアルバイトの中で、実際に売場を工夫して手応えを感じた具体的なエピソードはありますか？", "source_chunk_ids": ["t0007"], "backchannel": false, "refined": false}
+{"unit_id": "t0008", "speaker": "u", "text": "夏場の飲料棚で定番茶と新商品の違いが分かりにくく立ち止まるお客さんが多かったため、社員さんに相談して味の特徴を一言で示す案内POPを提案しました。設置後は場所を聞かれる回数が減り、お客さんが手に取りやすくなったと実感しました。", "source_chunk_ids": ["t0008"], "backchannel": false, "refined": false}
+{"unit_id": "t0009", "speaker": "i", "text": "地道な観察からの改善ですね。最後に条件面の確認ですが、営業職は全国転勤の可能性があります。また普通自動車免許はお持ちでしょうか？", "source_chunk_ids": ["t0009"], "backchannel": false, "refined": false}
+{"unit_id": "t0010", "speaker": "u", "text": "はい、全国転勤は全く問題ございません。新しい地域の売場を知れる機会として前向きに考えています。普通自動車免許もAT限定で取得済みです。", "source_chunk_ids": ["t0010"], "backchannel": false, "refined": false}
