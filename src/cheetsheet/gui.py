@@ -48,6 +48,7 @@ from .stt import (
 )
 from .stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS
 from .stt_eval_view import STTEvalPage
+from .stt_runtime_view import ExternalSttServerWidget, SttRuntimeWidget
 from .taxonomy import TagRegistry, default_tag_registry
 from .transcript_layout import Fragment
 from .transcript_topics import load_session_topic_map, topic_map_from_dialogue_state
@@ -388,10 +389,17 @@ class SettingsPage(QWidget):
         _add_tip_row(tr('settings.analyzer_label'), self.analyzer, tr('settings.analyzer_tooltip'))
         self.refresh_analyzers(selected=storage.value('dev/analyzer', DEFAULT_ANALYZER))
 
-        # --- Section 3.5: ローカル STT モデル管理 ---
-        form.addRow(_settings_section_header(tr('models.section_title')))
+        # --- Section 3.5: ローカル STT ランタイム・モデル管理 / 外部 STT サーバー ---
+        self.stt_models_header = _settings_section_header(tr('models.section_title'))
+        form.addRow(self.stt_models_header)
+        self.stt_runtime = SttRuntimeWidget(self, profile_id=self.selected_stt_backend())
+        form.addRow(self.stt_runtime)
         self.model_manager = ModelManagerWidget(self)
         form.addRow(self.model_manager)
+        self.external_stt = ExternalSttServerWidget(storage, self)
+        self.external_stt.settings_changed.connect(self._on_external_stt_changed)
+        form.addRow(self.external_stt)
+        self._sync_stt_mode_widgets()
 
         # --- Section 4: 動作オプション ---
         form.addRow(_settings_section_header(tr('settings.section_options')))
@@ -481,8 +489,18 @@ class SettingsPage(QWidget):
             self.url.setText(str(self.storage.value('llm/url', '') or ''))
             self.model.setText(str(self.storage.value('llm/model', '') or ''))
             self.thinking.setChecked(self.storage.value('llm/disable_thinking', False, type=bool))
+            self.refresh_stt_backends(selected=self.storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND))
+            self.external_stt.load_from_storage()
+            self._sync_stt_mode_widgets()
             self.refresh_sources()
+            self.stt_runtime.refresh()
             self.model_manager.refresh()
+            self.stt_options_changed.emit(
+                self.selected_stt_backend(),
+                self.selected_stt_segmenter(),
+                self.selected_interviewer_silence_ms(),
+                self.selected_stt_language(),
+            )
             self.show_notice(tr('settings.saved_notice'))
 
     def save(self):
@@ -502,6 +520,7 @@ class SettingsPage(QWidget):
             "ui/language": self.selected_ui_language(),
         }.items():
             self.storage.setValue(key, value)
+        self.external_stt.save_to_storage()
         self.stt_options_changed.emit(
             self.selected_stt_backend(),
             self.selected_stt_segmenter(),
@@ -632,11 +651,31 @@ class SettingsPage(QWidget):
         self.test_llm_btn.setEnabled(True)
         self.show_notice(message, 'normal' if ok else 'error')
 
+    def _sync_stt_mode_widgets(self):
+        backend = self.selected_stt_backend()
+        is_ext = backend == 'openai_api'
+        self.stt_models_header.setVisible(not is_ext)
+        self.stt_runtime.setVisible(not is_ext)
+        self.model_manager.setVisible(not is_ext)
+        self.external_stt.setVisible(is_ext)
+        if not is_ext:
+            self.stt_runtime.set_profile(backend)
+
+    def _on_external_stt_changed(self):
+        self.external_stt.save_to_storage()
+        self.stt_options_changed.emit(
+            self.selected_stt_backend(),
+            self.selected_stt_segmenter(),
+            self.selected_interviewer_silence_ms(),
+            self.selected_stt_language(),
+        )
+
     def _on_stt_backend_changed(self):
         backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
         self.storage.setValue('dev/stt_backend', backend)
         self.refresh_stt_segmenters(selected='auto')
         self.storage.setValue('dev/stt_segmenter', 'auto')
+        self._sync_stt_mode_widgets()
         lang = self.selected_stt_language()
         if backend == 'kotoba' and lang == 'en':
             self.show_notice(tr('settings.stt_kotoba_ja_only_note'), 'error')
@@ -1870,6 +1909,9 @@ class MainWindow(QMainWindow):
                 segmenter=segmenter,
                 interviewer_silence_ms=interviewer_silence_ms,
                 language=language,
+                api_base_url=self.settings.external_stt.api_base_url(),
+                api_model=self.settings.external_stt.api_model(),
+                api_key=self.settings.external_stt.api_key(),
             )
 
     def _open_replay(self):
@@ -2106,6 +2148,15 @@ class MainWindow(QMainWindow):
                     self.session.set_stt_initial_prompt(ws.stt_initial_prompt())
                 except (ValueError, OSError):
                     pass
+            if (
+                self.settings.selected_stt_backend() == 'openai_api'
+                and self.settings.external_stt.server_autostart()
+                and self.settings.external_stt.server_command()
+            ):
+                self.settings.external_stt.server_manager.start(
+                    self.settings.external_stt.server_command(),
+                    base_url=self.settings.external_stt.api_base_url(),
+                )
             QTimer.singleShot(0, self, self.session.boot)
 
     def closeEvent(self, event: QCloseEvent):
@@ -2121,5 +2172,6 @@ class MainWindow(QMainWindow):
         self.stt_eval_page.stop_worker()
         self.refiner_eval_page.stop_worker()
         self.dialogue_eval_page.stop_worker()
+        self.settings.external_stt.server_manager.stop()
         self.session.close()
         super().closeEvent(event)

@@ -10,7 +10,7 @@ import sys
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
 from .i18n import tr
-from .paths import is_frozen, models_dir
+from .paths import is_frozen, models_dir, stt_venv_python
 from .stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS, Event, MAX_CHUNK, SPEAKERS
 
 LOG = logging.getLogger(__name__)
@@ -38,12 +38,13 @@ class LocalSTT(QObject):
         self._segmenter = "auto"
         self._language = "auto"
         self._interviewer_silence_ms = DEFAULT_INTERVIEWER_SILENCE_MS
+        self._api_base_url = ""
+        self._api_model = ""
+        self._api_key = ""
         self.command = self._build_command()
         self.process = QProcess(self)
         self.process.setWorkingDirectory(str(root))
-        env = QProcessEnvironment.systemEnvironment()
-        env.insert("PYTHONPATH", str(root / "src"))
-        self.process.setProcessEnvironment(env)
+        self._apply_process_env()
         self.process.readyReadStandardOutput.connect(self._read)
         self.process.readyReadStandardError.connect(self._diagnostics)
         self.process.finished.connect(self._finished)
@@ -65,35 +66,57 @@ class LocalSTT(QObject):
             return fallback
         return primary
 
-    def _resolve_worker_launcher(self) -> list[str]:
-        """Resolve the subprocess launcher for `stt_worker` across Linux, Windows, and frozen builds."""
+    def _apply_process_env(self) -> None:
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONPATH", str(self.root / "src"))
+        if self._api_key:
+            env.insert("LDC_STT_API_KEY", self._api_key)
+        else:
+            env.remove("LDC_STT_API_KEY")
+        self.process.setProcessEnvironment(env)
+
+    def _resolve_worker_launcher(self, *, backend: str = "") -> list[str]:
+        """Resolve the subprocess launcher for `stt_worker` across Linux, Windows, pip, and frozen builds."""
         env_py = os.getenv('LDC_STT_PYTHON', '').strip()
         if env_py:
             return [env_py, '-m', 'cheetsheet.stt_worker']
+        if backend == 'openai_api':
+            if is_frozen():
+                return [sys.executable, '--stt-worker']
+            return [sys.executable, '-m', 'cheetsheet.stt_worker']
         if sys.platform == 'win32':
             venv_py = self.root / '.venv-stt' / 'Scripts' / 'python.exe'
         else:
             venv_py = self.root / '.venv-stt' / 'bin' / 'python'
         if venv_py.is_file():
             return [str(venv_py), '-m', 'cheetsheet.stt_worker']
+        managed_py = stt_venv_python()
+        if managed_py.is_file():
+            return [str(managed_py), '-m', 'cheetsheet.stt_worker']
         if is_frozen():
             return [sys.executable, '--stt-worker']
-        return [str(venv_py), '-m', 'cheetsheet.stt_worker']
+        return [sys.executable, '-m', 'cheetsheet.stt_worker']
 
     def _build_command(self) -> tuple[str, ...]:
         if self._custom_command is not None:
             return self._custom_command
         qwen_dir = self._resolve_model_dir("Qwen3-ASR-1.7B")
         kotoba_dir = self._resolve_model_dir("kotoba-whisper-v2.0")
-        cmd: list[str] = self._resolve_worker_launcher()
         backend = self._backend
         if not backend:
             backend = "qwen3_asr" if qwen_dir.is_dir() else ("kotoba" if kotoba_dir.is_dir() else "qwen3_asr")
+        cmd: list[str] = self._resolve_worker_launcher(backend=backend)
         if backend == "qwen3_asr":
             model_arg = str(qwen_dir) if qwen_dir.is_dir() else "Qwen/Qwen3-ASR-1.7B"
             cmd.extend(["--backend", "qwen3_asr", "--model", model_arg])
         elif backend == "kotoba":
             cmd.extend(["--backend", "kotoba", "--model-dir", str(kotoba_dir)])
+        elif backend == "openai_api":
+            cmd.extend(["--backend", "openai_api"])
+            if self._api_base_url:
+                cmd.extend(["--base-url", self._api_base_url])
+            if self._api_model:
+                cmd.extend(["--model", self._api_model])
         else:
             cmd.extend(["--backend", backend])
         if self._segmenter:
@@ -112,6 +135,9 @@ class LocalSTT(QObject):
         segmenter: str = "auto",
         interviewer_silence_ms: int | None = None,
         language: str | None = None,
+        api_base_url: str | None = None,
+        api_model: str | None = None,
+        api_key: str | None = None,
     ) -> bool:
         b = backend.strip()
         s = segmenter.strip() or "auto"
@@ -121,16 +147,26 @@ class LocalSTT(QObject):
             if interviewer_silence_ms is not None
             else self._interviewer_silence_ms
         )
+        base_url = api_base_url.strip() if api_base_url is not None else self._api_base_url
+        model = api_model.strip() if api_model is not None else self._api_model
+        key = api_key.strip() if api_key is not None else self._api_key
         changed = (
             (b != self._backend)
             or (s != self._segmenter)
             or (lang != self._language)
             or (sil != self._interviewer_silence_ms)
+            or (base_url != self._api_base_url)
+            or (model != self._api_model)
+            or (key != self._api_key)
         )
         self._backend = b
         self._segmenter = s
         self._language = lang
         self._interviewer_silence_ms = sil
+        self._api_base_url = base_url
+        self._api_model = model
+        self._api_key = key
+        self._apply_process_env()
         self.command = self._build_command()
         return changed
 

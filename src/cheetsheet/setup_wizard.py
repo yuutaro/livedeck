@@ -39,6 +39,7 @@ from .llm import LLMConfig
 from .model_manager_view import ModelManagerWidget
 from .paths import repo_root, workspaces_dir
 from .stt import DEFAULT_ASR_BACKEND, list_asr_backends
+from .stt_runtime_view import ExternalSttServerWidget, SttRuntimeWidget
 from .workspace import Workspace, WorkspaceConfig
 
 _SLUG_RE = re.compile(r'[^a-zA-Z0-9_-]+')
@@ -278,32 +279,84 @@ class SetupWizard(QDialog):
         self.s3_desc.setWordWrap(True)
         lay.addWidget(self.s3_desc)
 
-        form = QFormLayout()
-        form.setSpacing(8)
+        lang_form = QFormLayout()
+        lang_form.setSpacing(8)
         self.stt_lang = QComboBox()
         saved_stt_lang = str(self.storage.value('stt/language', 'auto') or 'auto')
         for code in STT_LANGUAGE_CHOICES:
             self.stt_lang.addItem(tr(f'stt_lang.{code}'), code)
         self.stt_lang.setCurrentIndex(max(0, self.stt_lang.findData(saved_stt_lang)))
-
-        self.stt_backend = QComboBox()
-        saved_backend = str(self.storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND) or DEFAULT_ASR_BACKEND)
-        for spec in list_asr_backends():
-            self.stt_backend.addItem(spec.label, spec.id)
-        self.stt_backend.setCurrentIndex(max(0, self.stt_backend.findData(saved_backend)))
-
         self.s3_lang_lbl = QLabel()
+        lang_form.addRow(self.s3_lang_lbl, self.stt_lang)
+        lay.addLayout(lang_form)
+
+        # 2-mode STT selector: Local (auto-setup) vs External Server / API (URL)
+        saved_backend = str(self.storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND) or DEFAULT_ASR_BACKEND)
+        self.stt_mode_group = QButtonGroup(self)
+        self.stt_mode_local = QRadioButton()
+        self.stt_mode_external = QRadioButton()
+        self.stt_mode_group.addButton(self.stt_mode_local)
+        self.stt_mode_group.addButton(self.stt_mode_external)
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(16)
+        mode_row.addWidget(self.stt_mode_local)
+        mode_row.addWidget(self.stt_mode_external)
+        mode_row.addStretch(1)
+        lay.addLayout(mode_row)
+
+        # Panel A: Local STT (backend selector + uv runtime auto-setup + model manager)
+        self.local_stt_container = QWidget()
+        local_lay = QVBoxLayout(self.local_stt_container)
+        local_lay.setContentsMargins(0, 4, 0, 0)
+        local_lay.setSpacing(8)
+
+        backend_form = QFormLayout()
+        backend_form.setSpacing(8)
+        self.stt_backend = QComboBox()
+        for spec in list_asr_backends():
+            if spec.id == 'openai_api':
+                continue
+            self.stt_backend.addItem(spec.label, spec.id)
+        local_default = saved_backend if saved_backend != 'openai_api' else DEFAULT_ASR_BACKEND
+        self.stt_backend.setCurrentIndex(max(0, self.stt_backend.findData(local_default)))
         self.s3_backend_lbl = QLabel()
-        form.addRow(self.s3_lang_lbl, self.stt_lang)
-        form.addRow(self.s3_backend_lbl, self.stt_backend)
-        lay.addLayout(form)
+        backend_form.addRow(self.s3_backend_lbl, self.stt_backend)
+        local_lay.addLayout(backend_form)
+
+        self.stt_runtime_widget = SttRuntimeWidget(
+            self.local_stt_container,
+            profile_id=str(self.stt_backend.currentData() or DEFAULT_ASR_BACKEND),
+        )
+        self.stt_backend.currentIndexChanged.connect(
+            lambda _i: self.stt_runtime_widget.set_profile(str(self.stt_backend.currentData() or DEFAULT_ASR_BACKEND))
+        )
+        local_lay.addWidget(self.stt_runtime_widget)
 
         self.model_manager = ModelManagerWidget(
-            page,
+            self.local_stt_container,
             models_root=self._models_root,
             snapshot_download_fn=self._snapshot_download_fn,
         )
-        lay.addWidget(self.model_manager)
+        local_lay.addWidget(self.model_manager)
+        lay.addWidget(self.local_stt_container)
+
+        # Panel B: External STT Server / API (URL + optional local server launcher)
+        self.external_stt_widget = ExternalSttServerWidget(self.storage, page)
+        lay.addWidget(self.external_stt_widget)
+
+        def _sync_stt_mode() -> None:
+            is_ext = self.stt_mode_external.isChecked()
+            self.local_stt_container.setVisible(not is_ext)
+            self.external_stt_widget.setVisible(is_ext)
+
+        self.stt_mode_local.toggled.connect(lambda _v: _sync_stt_mode())
+        self.stt_mode_external.toggled.connect(lambda _v: _sync_stt_mode())
+        if saved_backend == 'openai_api':
+            self.stt_mode_external.setChecked(True)
+        else:
+            self.stt_mode_local.setChecked(True)
+        _sync_stt_mode()
+
         lay.addStretch(1)
         scroll.setWidget(page)
         self.stack.addWidget(scroll)
@@ -447,13 +500,17 @@ class SetupWizard(QDialog):
 
         self.s3_desc.setText(tr('wizard.step3_desc'))
         self.s3_lang_lbl.setText(tr('wizard.step3_lang_label'))
+        self.stt_mode_local.setText(tr('wizard.step3_mode_local'))
+        self.stt_mode_external.setText(tr('wizard.step3_mode_external'))
         self.s3_backend_lbl.setText(tr('wizard.step3_backend_label'))
         cur_stt = self.stt_lang.currentData()
         for idx, code in enumerate(STT_LANGUAGE_CHOICES):
             self.stt_lang.setItemText(idx, tr(f'stt_lang.{code}'))
         if cur_stt is not None:
             self.stt_lang.setCurrentIndex(max(0, self.stt_lang.findData(cur_stt)))
+        self.stt_runtime_widget.retranslate()
         self.model_manager.retranslate()
+        self.external_stt_widget.retranslate()
 
         self.s4_desc.setText(tr('wizard.step4_desc'))
         self.s4_mon_lbl.setText(tr('wizard.step4_monitor_label'))
@@ -643,8 +700,11 @@ class SetupWizard(QDialog):
         self.storage.setValue('llm/disable_thinking', self.llm_thinking.isChecked())
         if self.stt_lang.currentData():
             self.storage.setValue('stt/language', self.stt_lang.currentData())
-        if self.stt_backend.currentData():
+        if self.stt_mode_external.isChecked():
+            self.storage.setValue('dev/stt_backend', 'openai_api')
+        elif self.stt_backend.currentData():
             self.storage.setValue('dev/stt_backend', self.stt_backend.currentData())
+        self.external_stt_widget.save_to_storage()
 
         mon = self.audio_monitor.currentData()
         if isinstance(mon, PlaybackStream):
@@ -677,6 +737,8 @@ class SetupWizard(QDialog):
 
     def closeEvent(self, event) -> None:
         self._stop_audio_test()
+        if hasattr(self, 'external_stt_widget'):
+            self.external_stt_widget.server_manager.stop()
         if self._conn_thread is not None and self._conn_thread.isRunning():
             self._conn_thread.wait(1000)
         super().closeEvent(event)

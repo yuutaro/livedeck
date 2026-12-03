@@ -385,16 +385,34 @@ class Session(QObject):
         segmenter: str = 'auto',
         interviewer_silence_ms: int | None = None,
         language: str | None = None,
+        api_base_url: str | None = None,
+        api_model: str | None = None,
+        api_key: str | None = None,
     ):
         setter = getattr(self.stt, 'set_stt_options', None)
         if setter is None:
             return
-        changed = setter(
-            backend=backend,
-            segmenter=segmenter,
-            interviewer_silence_ms=interviewer_silence_ms,
-            language=language,
-        )
+        kwargs: dict = {
+            'backend': backend,
+            'segmenter': segmenter,
+            'interviewer_silence_ms': interviewer_silence_ms,
+            'language': language,
+        }
+        if api_base_url is not None:
+            kwargs['api_base_url'] = api_base_url
+        if api_model is not None:
+            kwargs['api_model'] = api_model
+        if api_key is not None:
+            kwargs['api_key'] = api_key
+        try:
+            changed = setter(**kwargs)
+        except TypeError:
+            changed = setter(
+                backend=backend,
+                segmenter=segmenter,
+                interviewer_silence_ms=interviewer_silence_ms,
+                language=language,
+            )
         if changed and not self._closing and not self.capture.running and self.stt.is_ready:
             self.stt.stop()
             self._status(tr('session.restarting_stt_options'))

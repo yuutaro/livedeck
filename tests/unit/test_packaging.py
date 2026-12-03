@@ -32,6 +32,7 @@ def test_bundle_root_and_frozen_flag(tmp_path: Path, monkeypatch):
 
 
 def test_stt_worker_launcher_resolution(qt_app, tmp_path: Path, monkeypatch):
+    monkeypatch.setenv('LDC_DATA_DIR', str(tmp_path / 'data'))
     # 1. LDC_STT_PYTHON takes highest precedence
     monkeypatch.setenv('LDC_STT_PYTHON', '/custom/python')
     stt = stt_client.LocalSTT(tmp_path)

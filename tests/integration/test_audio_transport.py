@@ -66,7 +66,8 @@ def test_qprocess_streams_transcript_then_flushes_and_exits(qt_app):
     assert client.process.processId() == 0
 
 
-def test_qprocess_reports_missing_runtime(qt_app, tmp_path):
+def test_qprocess_reports_missing_runtime(qt_app, tmp_path, monkeypatch):
+    monkeypatch.setenv("LDC_STT_PYTHON", str(tmp_path / "missing-python"))
     client = LocalSTT(tmp_path)
     loop = QEventLoop()
     errors = []
@@ -77,4 +78,5 @@ def test_qprocess_reports_missing_runtime(qt_app, tmp_path):
     client.start()
     loop.exec()
     client.stop()
-    assert len(errors) == 1 and "起動できません" in errors[0]
+    from cheetsheet.i18n import tr
+    assert errors == [tr('stt.start_failed')]

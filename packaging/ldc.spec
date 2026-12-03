@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import sys
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
@@ -14,6 +15,18 @@ SAMPLE_WS = ROOT / 'examples' / 'workspaces' / 'niihama-beverage'
 datas = [
     (str(SRC / 'cheetsheet' / 'locales'), os.path.join('cheetsheet', 'locales')),
 ]
+
+# Copy cheetsheet Python sources into `<bundle_root>/src/cheetsheet` so the managed
+# external `stt-venv` subprocess can run `python -m cheetsheet.stt_worker` via PYTHONPATH.
+for py_file in (SRC / 'cheetsheet').rglob('*.py'):
+    rel = py_file.relative_to(SRC)
+    datas.append((str(py_file), os.path.join('src', str(rel.parent))))
+
+# Bundle the `uv` binary so portable installs can auto-build `<data_dir>/stt-venv` on demand.
+binaries = []
+_uv_bin = os.getenv('LDC_UV_BIN', '').strip() or shutil.which('uv')
+if _uv_bin and Path(_uv_bin).is_file():
+    binaries.append((str(Path(_uv_bin).resolve()), 'bin'))
 
 # Include sample workspace files while excluding any local scratch sessions.
 if SAMPLE_WS.is_dir():
@@ -37,6 +50,8 @@ except Exception:
 
 hiddenimports = [
     'cheetsheet.stt_worker',
+    'cheetsheet.stt_runtime',
+    'cheetsheet.stt_runtime_view',
     'cheetsheet.audio_wasapi',
     'cheetsheet.setup_wizard',
     'cheetsheet.model_manager',
@@ -65,7 +80,7 @@ block_cipher = None
 a = Analysis(
     [str(ROOT / 'packaging' / 'entry.py')],
     pathex=[str(SRC)],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

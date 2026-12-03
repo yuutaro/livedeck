@@ -228,8 +228,40 @@ def _make_progress_tqdm_class(
                     bars[self._id][2] = self.desc
             _emit()
 
-        def refresh(self):
+        def set_description_str(self, desc: str = '', refresh: bool = True):
+            self.set_description(desc, refresh=refresh)
+
+        def set_postfix(self, ordered_dict=None, refresh: bool = True, **kwargs):
+            del ordered_dict, refresh, kwargs
+
+        def set_postfix_str(self, s: str = '', refresh: bool = True):
+            del s, refresh
+
+        def reset(self, total: int | None = None):
+            self.n = 0
+            if total is not None:
+                self.total = int(total)
+            with lock:
+                if self._id in bars:
+                    bars[self._id][0] = self.n
+                    bars[self._id][1] = self.total
+            _emit()
+
+        def refresh(self, nolock: bool = False, lock_args=None):
+            del nolock, lock_args
+
+        def clear(self, nolock: bool = False):
+            del nolock
+
+        def display(self, msg=None, pos=None):
+            del msg, pos
+
+        def unpause(self):
             pass
+
+        @classmethod
+        def write(cls, s: str, file=None, end: str = '\n', nolock: bool = False):
+            del s, file, end, nolock
 
         def close(self):
             pass

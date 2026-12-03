@@ -24,6 +24,8 @@ ldc = "cheetsheet.__main__:main"
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]
 build = ["pyinstaller>=6.10,<7"]
+stt-qwen = ["torch", "torchaudio", "qwen-asr", "silero-vad", "soundfile"]
+stt-whisper = ["faster-whisper>=1.0", "silero-vad"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

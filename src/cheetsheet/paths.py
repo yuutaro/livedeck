@@ -154,6 +154,45 @@ def models_dir(
     return cache_dir(source, platform=platform, repo=repo, home=home) / 'models'
 
 
+def stt_venv_dir(
+    env: Mapping[str, str] | None = None,
+    *,
+    platform: str | None = None,
+    repo: Path | None = None,
+    home: Path | None = None,
+) -> Path:
+    """Return the app-managed local STT virtual environment directory."""
+    source = os.environ if env is None else env
+    override = _override_dir(source, 'LDC_STT_VENV_DIR')
+    if override is not None:
+        return override
+    return data_dir(source, platform=platform, repo=repo, home=home) / 'stt-venv'
+
+
+def stt_venv_python(
+    venv_dir: Path | None = None,
+    *,
+    platform: str | None = None,
+) -> Path:
+    """Return the Python executable path inside an STT virtual environment."""
+    base = stt_venv_dir() if venv_dir is None else Path(venv_dir)
+    plat = sys.platform if platform is None else platform
+    if plat == 'win32':
+        return base / 'Scripts' / 'python.exe'
+    return base / 'bin' / 'python'
+
+
+def bundled_uv_path(*, root: Path | None = None, platform: str | None = None) -> Path | None:
+    """Locate a bundled `uv` binary inside the application bundle, if present."""
+    base = bundle_root() if root is None else Path(root)
+    plat = sys.platform if platform is None else platform
+    exe_name = 'uv.exe' if plat == 'win32' else 'uv'
+    for candidate in (base / 'bin' / exe_name, base / exe_name):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _toml_key(name: str) -> str:
     if name and all(c.isalnum() or c in '_-' for c in name):
         return name
