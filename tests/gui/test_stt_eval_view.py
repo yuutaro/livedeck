@@ -1,12 +1,12 @@
 from PySide6.QtCore import QSettings
 
-from cheetsheet.audio import PulseCapture
-from cheetsheet.gui import MainWindow
-from cheetsheet.llm import LLMConfig
-from cheetsheet.session import Session
-from cheetsheet.stt_client import LocalSTT
-from cheetsheet.stt_eval import STTChunk, score_stt_events
-from cheetsheet.stt_eval_view import STTEvalPage
+from livedeck.audio import PulseCapture
+from livedeck.gui import MainWindow
+from livedeck.llm import LLMConfig
+from livedeck.session import Session
+from livedeck.stt_client import LocalSTT
+from livedeck.stt_eval import STTChunk, score_stt_events
+from livedeck.stt_eval_view import STTEvalPage
 
 
 def _sample_report(cer_error: bool = True, *, include_missing: bool = True):

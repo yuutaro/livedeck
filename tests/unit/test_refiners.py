@@ -7,21 +7,21 @@ from pathlib import Path
 
 import pytest
 
-from cheetsheet.core import Speaker, Utterance
-from cheetsheet.dialogue import (
+from livedeck.core import Speaker, Utterance
+from livedeck.dialogue import (
     AnalyzedPart, DialogueState, RefinementResult, SpeechUnit, TurnAction, TurnAnalysis,
 )
-from cheetsheet.llm import LLMConfig
-from cheetsheet.refiner_charts import render_refiner_charts_png
-from cheetsheet.refiner_eval import evaluate_refiner_on_stt_report
-from cheetsheet.refiner_results import (
+from livedeck.llm import LLMConfig
+from livedeck.refiner_charts import render_refiner_charts_png
+from livedeck.refiner_eval import evaluate_refiner_on_stt_report
+from livedeck.refiner_results import (
     aggregate_refiner_leaderboard, load_refiner_score_records, record_from_report,
     render_refiner_leaderboard_markdown, save_refiner_score_record,
 )
-from cheetsheet.refiners import DEFAULT_REFINER, build_refiner, list_refiners
-from cheetsheet.refiners.llm_refiner_v1 import LLMTranscriptRefiner
-from cheetsheet.stt_eval import STTChunk, STTEvalReport, STTEvalSummary, STTTurnResult
-from cheetsheet.transcript_topics import topic_map_from_dialogue_state
+from livedeck.refiners import DEFAULT_REFINER, build_refiner, list_refiners
+from livedeck.refiners.llm_refiner_v1 import LLMTranscriptRefiner
+from livedeck.stt_eval import STTChunk, STTEvalReport, STTEvalSummary, STTTurnResult
+from livedeck.transcript_topics import topic_map_from_dialogue_state
 
 
 def test_refiner_registry_lists_all_builtins():

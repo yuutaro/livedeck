@@ -1,11 +1,11 @@
-"""Unit tests for OS-standard paths, LDC_ENV=dev isolation, and TomlSettings."""
+"""Unit tests for OS-standard paths, LIVEDECK_ENV=dev isolation, and TomlSettings."""
 
 from pathlib import Path
 import tomllib
 
 from PySide6.QtCore import QSettings
 
-from cheetsheet.paths import (
+from livedeck.paths import (
     TomlSettings,
     cache_dir,
     config_dir,
@@ -20,18 +20,18 @@ from cheetsheet.paths import (
 def test_paths_linux_defaults_and_xdg():
     home = Path('/home/alice')
     assert is_dev_env({}) is False
-    assert config_file({}, platform='linux', home=home) == Path('/home/alice/.config/LDC/config.toml')
-    assert workspaces_dir({}, platform='linux', home=home) == Path('/home/alice/.local/share/LDC/workspaces')
-    assert models_dir({}, platform='linux', home=home) == Path('/home/alice/.cache/LDC/models')
+    assert config_file({}, platform='linux', home=home) == Path('/home/alice/.config/LiveDeck/config.toml')
+    assert workspaces_dir({}, platform='linux', home=home) == Path('/home/alice/.local/share/LiveDeck/workspaces')
+    assert models_dir({}, platform='linux', home=home) == Path('/home/alice/.cache/LiveDeck/models')
 
     xdg = {
         'XDG_CONFIG_HOME': '/srv/cfg',
         'XDG_DATA_HOME': '/srv/data',
         'XDG_CACHE_HOME': '/srv/cache',
     }
-    assert config_dir(xdg, platform='linux', home=home) == Path('/srv/cfg/LDC')
-    assert data_dir(xdg, platform='linux', home=home) == Path('/srv/data/LDC')
-    assert cache_dir(xdg, platform='linux', home=home) == Path('/srv/cache/LDC')
+    assert config_dir(xdg, platform='linux', home=home) == Path('/srv/cfg/LiveDeck')
+    assert data_dir(xdg, platform='linux', home=home) == Path('/srv/data/LiveDeck')
+    assert cache_dir(xdg, platform='linux', home=home) == Path('/srv/cache/LiveDeck')
 
 
 def test_paths_windows_defaults():
@@ -40,14 +40,14 @@ def test_paths_windows_defaults():
         'APPDATA': '/Users/alice/AppData/Roaming',
         'LOCALAPPDATA': '/Users/alice/AppData/Local',
     }
-    assert config_file(win_env, platform='win32', home=home) == Path('/Users/alice/AppData/Roaming/LDC/config.toml')
-    assert workspaces_dir(win_env, platform='win32', home=home) == Path('/Users/alice/AppData/Local/LDC/workspaces')
-    assert models_dir(win_env, platform='win32', home=home) == Path('/Users/alice/AppData/Local/LDC/Cache/models')
+    assert config_file(win_env, platform='win32', home=home) == Path('/Users/alice/AppData/Roaming/LiveDeck/config.toml')
+    assert workspaces_dir(win_env, platform='win32', home=home) == Path('/Users/alice/AppData/Local/LiveDeck/workspaces')
+    assert models_dir(win_env, platform='win32', home=home) == Path('/Users/alice/AppData/Local/LiveDeck/Cache/models')
 
 
 def test_paths_dev_env_and_explicit_overrides():
     repo = Path('/work/ldc-repo')
-    dev_env = {'LDC_ENV': 'dev'}
+    dev_env = {'LIVEDECK_ENV': 'dev'}
     assert is_dev_env(dev_env) is True
     assert config_file(dev_env, repo=repo) == Path('/work/ldc-repo/.dev/config/config.toml')
     assert workspaces_dir(dev_env, repo=repo) == Path('/work/ldc-repo/.dev/data/workspaces')
@@ -55,11 +55,11 @@ def test_paths_dev_env_and_explicit_overrides():
     assert models_dir(dev_env, repo=repo) == Path('/work/ldc-repo/models')
 
     override_env = {
-        'LDC_ENV': 'dev',
-        'LDC_CONFIG_DIR': '/tmp/custom-cfg',
-        'LDC_DATA_DIR': '/tmp/custom-data',
-        'LDC_CACHE_DIR': '/tmp/custom-cache',
-        'LDC_MODELS_DIR': '/tmp/custom-models',
+        'LIVEDECK_ENV': 'dev',
+        'LIVEDECK_CONFIG_DIR': '/tmp/custom-cfg',
+        'LIVEDECK_DATA_DIR': '/tmp/custom-data',
+        'LIVEDECK_CACHE_DIR': '/tmp/custom-cache',
+        'LIVEDECK_MODELS_DIR': '/tmp/custom-models',
     }
     assert config_file(override_env, repo=repo) == Path('/tmp/custom-cfg/config.toml')
     assert workspaces_dir(override_env, repo=repo) == Path('/tmp/custom-data/workspaces')

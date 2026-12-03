@@ -19,15 +19,15 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / 'src'))
 
-from cheetsheet.llm import LLMConfig  # noqa: E402
-from cheetsheet.refiner_eval import (  # noqa: E402
+from livedeck.llm import LLMConfig  # noqa: E402
+from livedeck.refiner_eval import (  # noqa: E402
     evaluate_refiner_on_stt_report, load_stt_report, save_refiner_report,
 )
-from cheetsheet.refiner_results import (  # noqa: E402
+from livedeck.refiner_results import (  # noqa: E402
     default_results_dir, load_refiner_score_records, record_from_report,
     render_refiner_leaderboard_markdown, save_refiner_score_record,
 )
-from cheetsheet.refiners import DEFAULT_REFINER, get_refiner_spec, list_refiners  # noqa: E402
+from livedeck.refiners import DEFAULT_REFINER, get_refiner_spec, list_refiners  # noqa: E402
 
 
 async def _run_all(args: argparse.Namespace) -> int:

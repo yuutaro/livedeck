@@ -39,7 +39,7 @@ jobs:
         shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
-          LDC_UI_LANGUAGE: ja
+          LIVEDECK_UI_LANGUAGE: ja
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
             PY=".venv/Scripts/python.exe"

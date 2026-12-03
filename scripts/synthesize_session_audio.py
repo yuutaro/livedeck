@@ -23,8 +23,8 @@ import wave
 
 import httpx
 
-from cheetsheet.conversations import ConversationStore
-from cheetsheet.dialogue import is_backchannel
+from livedeck.conversations import ConversationStore
+from livedeck.dialogue import is_backchannel
 
 
 DEFAULT_MODEL = 'gemini-3.8-flash-tts'

@@ -7,13 +7,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
-from cheetsheet.stt import (
+from livedeck.stt import (
     DEFAULT_ASR_BACKEND,
     list_asr_backends,
     list_segmenters,
     resolve_segmenter_id,
 )
-from cheetsheet.stt_eval import (
+from livedeck.stt_eval import (
     compare_stt_reports,
     export_stt_conversation,
     format_stt_markdown,
@@ -21,7 +21,7 @@ from cheetsheet.stt_eval import (
     run_stt_session_eval,
     save_stt_report,
 )
-from cheetsheet.stt_results import (
+from livedeck.stt_results import (
     default_results_dir,
     format_stt_leaderboard_markdown,
     load_all_stt_scores,
@@ -113,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('--audio-dir is required unless --list-backends / --list-segmenters / --import-report / --leaderboard is passed')
     initial_prompt = args.initial_prompt
     if not initial_prompt and args.prompt_strategy == 'workspace_glossary' and args.workspace is not None:
-        from cheetsheet.stt_eval import load_workspace_initial_prompt
+        from livedeck.stt_eval import load_workspace_initial_prompt
 
         initial_prompt = load_workspace_initial_prompt(args.workspace)
     report = run_stt_session_eval(

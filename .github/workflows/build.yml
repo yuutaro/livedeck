@@ -69,17 +69,17 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            dist/LDC/LDC.exe --stt-worker --help
-            dist/LDC/LDC.exe --smoke-test
+            dist/LiveDeck/LiveDeck.exe --stt-worker --help
+            dist/LiveDeck/LiveDeck.exe --smoke-test
           else
-            dist/LDC/LDC --stt-worker --help
-            dist/LDC/LDC --smoke-test
+            dist/LiveDeck/LiveDeck --stt-worker --help
+            dist/LiveDeck/LiveDeck --smoke-test
           fi
 
       - name: Upload built package artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ldc-package-${{ matrix.os }}
+          name: livedeck-package-${{ matrix.os }}
           path: |
             dist/*.tar.gz
             dist/*.zip

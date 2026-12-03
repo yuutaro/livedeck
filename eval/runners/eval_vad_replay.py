@@ -66,7 +66,7 @@ def main():
             target = path.with_name(f'kotoba-{mode}-events.jsonl')
             temp = target.with_suffix('.tmp')
             with temp.open('wb') as output:
-                subprocess.run([str(ROOT / '.venv-stt/bin/python'), '-m', 'cheetsheet.stt_worker', '--vad', mode,
+                subprocess.run([str(ROOT / '.venv-stt/bin/python'), '-m', 'livedeck.stt_worker', '--vad', mode,
                                 '--model-dir', str(ROOT / 'models/kotoba-whisper-v2.0')],
                                stdin=data, stdout=output, env={**os.environ, 'PYTHONPATH': str(ROOT / 'src')},
                                check=True, timeout=180)

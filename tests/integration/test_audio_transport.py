@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QEventLoop, QProcess, QTimer
 
-from cheetsheet.audio import CaptureBarrier
-from cheetsheet.stt_client import LocalSTT
+from livedeck.audio import CaptureBarrier
+from livedeck.stt_client import LocalSTT
 
 
 def test_capture_fences_both_tracks_and_keeps_late_samples():
@@ -37,7 +37,7 @@ def test_capture_stalls_without_claiming_a_flush():
 
 def test_qprocess_streams_transcript_then_flushes_and_exits(qt_app):
     root = Path(__file__).resolve().parents[2]
-    code = ("from cheetsheet.stt_worker import run_worker; import sys; "
+    code = ("from livedeck.stt_worker import run_worker; import sys; "
             "raise SystemExit(run_worker(lambda: lambda _pcm: '質問末尾', sys.stdin, sys.stdout))")
     client = LocalSTT(root, command=(sys.executable, "-c", code))
     loop = QEventLoop()
@@ -67,7 +67,7 @@ def test_qprocess_streams_transcript_then_flushes_and_exits(qt_app):
 
 
 def test_qprocess_reports_missing_runtime(qt_app, tmp_path, monkeypatch):
-    monkeypatch.setenv("LDC_STT_PYTHON", str(tmp_path / "missing-python"))
+    monkeypatch.setenv("LIVEDECK_STT_PYTHON", str(tmp_path / "missing-python"))
     client = LocalSTT(tmp_path)
     loop = QEventLoop()
     errors = []
@@ -78,5 +78,5 @@ def test_qprocess_reports_missing_runtime(qt_app, tmp_path, monkeypatch):
     client.start()
     loop.exec()
     client.stop()
-    from cheetsheet.i18n import tr
+    from livedeck.i18n import tr
     assert errors == [tr('stt.start_failed')]

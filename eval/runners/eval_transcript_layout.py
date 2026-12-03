@@ -5,7 +5,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from cheetsheet.transcript_layout import Fragment, display_runs, layout
+from livedeck.transcript_layout import Fragment, display_runs, layout
 from tools.label_sentence_boundaries import read_eaf
 
 

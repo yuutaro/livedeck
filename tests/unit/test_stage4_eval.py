@@ -3,20 +3,20 @@
 import asyncio
 from pathlib import Path
 
-from cheetsheet.answer_charts import save_answer_leaderboard_chart
-from cheetsheet.answer_results import (
+from livedeck.answer_charts import save_answer_leaderboard_chart
+from livedeck.answer_results import (
     build_answer_leaderboard,
     format_answer_leaderboard_markdown,
     load_all_answer_scores,
     upsert_answer_score,
 )
-from cheetsheet.conversations import ConversationStore
-from cheetsheet.core import AnswerDelta
-from cheetsheet.cue_card_eval import evaluate_cue_card
-from cheetsheet.eval_engine import run_suite
-from cheetsheet.llm import LLMConfig
-from cheetsheet.replay import checkpoints_for
-from cheetsheet.workspace import Workspace
+from livedeck.conversations import ConversationStore
+from livedeck.core import AnswerDelta
+from livedeck.cue_card_eval import evaluate_cue_card
+from livedeck.eval_engine import run_suite
+from livedeck.llm import LLMConfig
+from livedeck.replay import checkpoints_for
+from livedeck.workspace import Workspace
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SUITE = REPO_ROOT / 'eval' / 'suites' / 'default.json'
@@ -118,9 +118,9 @@ def test_replay_checkpoints_fallback_to_dialogue_checkpoints():
 
 
 def test_self_intro_fixed_script_zero_llm_and_fallback():
-    from cheetsheet.core import Cutoff, Interview, InterviewSettings, Source
-    from cheetsheet.intent import IntentPart, IntentPlanner
-    from cheetsheet.search import DocumentIndex
+    from livedeck.core import Cutoff, Interview, InterviewSettings, Source
+    from livedeck.intent import IntentPart, IntentPlanner
+    from livedeck.search import DocumentIndex
 
     ws = Workspace(REPO_ROOT / 'examples/workspaces/niihama-beverage')
     config = ws.config()

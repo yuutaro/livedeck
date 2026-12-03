@@ -5,13 +5,13 @@ from shutil import copytree
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, Qt, QTimer
 from PySide6.QtTest import QTest
 
-from cheetsheet.core import AnswerDelta, Cutoff, Proposal, Speaker, Utterance
-from cheetsheet.conversations import ConversationStore
-from cheetsheet.gui import InterviewPage, ReplayPage
-from cheetsheet.intent import IntentPart, IntentPlanner
-from cheetsheet.llm import LLMConfig
-from cheetsheet.workspace import Workspace
-from cheetsheet.transcript_layout import Fragment
+from livedeck.core import AnswerDelta, Cutoff, Proposal, Speaker, Utterance
+from livedeck.conversations import ConversationStore
+from livedeck.gui import InterviewPage, ReplayPage
+from livedeck.intent import IntentPart, IntentPlanner
+from livedeck.llm import LLMConfig
+from livedeck.workspace import Workspace
+from livedeck.transcript_layout import Fragment
 
 
 class Model:
@@ -133,7 +133,7 @@ def test_replay_click_uses_prefix_and_compares_gold(tmp_path, qt_app):
     assert 'テストBへの言及' in view.answer.toPlainText()
 
     # Session directory stays clean (no attempts.json written)
-    from cheetsheet.conversations import SESSION_FILES, SPEECH_UNITS_FILE
+    from livedeck.conversations import SESSION_FILES, SPEECH_UNITS_FILE
     session_dir = ws.root / 'sessions' / saved.id
     assert {p.name for p in session_dir.iterdir()} == set(SESSION_FILES)
     assert (ws.root / 'checkpoints.json').read_bytes() == (example / 'checkpoints.json').read_bytes()

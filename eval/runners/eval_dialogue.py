@@ -1,4 +1,4 @@
-"""CLI runner for mid-stage dialogue state analyzer evaluation (shares cheetsheet.dialogue_eval)."""
+"""CLI runner for mid-stage dialogue state analyzer evaluation (shares livedeck.dialogue_eval)."""
 
 from __future__ import annotations
 
@@ -8,21 +8,21 @@ import os
 from pathlib import Path
 import sys
 
-from cheetsheet.dialogue import DEFAULT_ANALYZER, get_analyzer_spec, list_analyzers
-from cheetsheet.dialogue_eval import (
+from livedeck.dialogue import DEFAULT_ANALYZER, get_analyzer_spec, list_analyzers
+from livedeck.dialogue_eval import (
     evaluate_dialogue_session,
     load_dialogue_report,
     rescore_dialogue_report,
     save_dialogue_report,
 )
-from cheetsheet.dialogue_results import (
+from livedeck.dialogue_results import (
     default_dialogue_results_dir,
     format_dialogue_leaderboard_markdown,
     load_all_dialogue_scores,
     upsert_dialogue_score,
 )
-from cheetsheet.llm import LLMConfig
-from cheetsheet.title_similarity import (
+from livedeck.llm import LLMConfig
+from livedeck.title_similarity import (
     DEFAULT_TITLE_SIMILARITY_EVALUATORS,
     list_title_similarity_evaluators,
     primary_title_similarity_score,
@@ -53,8 +53,8 @@ def build_parser(repo_root: Path) -> argparse.ArgumentParser:
         default=','.join(DEFAULT_TITLE_SIMILARITY_EVALUATORS),
         help='Comma-separated title similarity evaluator IDs, or "none" to skip.',
     )
-    parser.add_argument('--base-url', default=os.getenv('LDC_LLM_BASE_URL', 'http://127.0.0.1:8000/v1'))
-    parser.add_argument('--model', default=os.getenv('LDC_LLM_MODEL', 'nvidia/Qwen3.6-35B-A3B-NVFP4'))
+    parser.add_argument('--base-url', default=os.getenv('LIVEDECK_LLM_BASE_URL', 'http://127.0.0.1:8000/v1'))
+    parser.add_argument('--model', default=os.getenv('LIVEDECK_LLM_MODEL', 'nvidia/Qwen3.6-35B-A3B-NVFP4'))
     parser.add_argument('--api-key', default=os.getenv('OPENAI_API_KEY', ''))
     parser.add_argument('--disable-qwen-thinking', action='store_true', default=True)
     parser.add_argument('--save', type=Path, default=None, help='Save full JSON report to path (single analyzer) or directory.')

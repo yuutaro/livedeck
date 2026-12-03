@@ -7,11 +7,11 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from cheetsheet.gui import MainWindow
-from cheetsheet.refiner_eval import RefinerEvalReport, RefinerEvalRow, RefinerEvalSummary
-from cheetsheet.refiner_eval_view import RefinerEvalPage
-from cheetsheet.refiners import DEFAULT_REFINER
-from cheetsheet.session import Session
+from livedeck.gui import MainWindow
+from livedeck.refiner_eval import RefinerEvalReport, RefinerEvalRow, RefinerEvalSummary
+from livedeck.refiner_eval_view import RefinerEvalPage
+from livedeck.refiners import DEFAULT_REFINER
+from livedeck.session import Session
 
 
 def _ensure_app() -> QApplication:
@@ -132,9 +132,9 @@ def test_main_window_developer_tabs_and_min_width(qt_app, tmp_path: Path):
 
 
 def test_transcript_view_lifecycle_stages_and_stream_animation(qt_app):
-    from cheetsheet.core import Speaker
-    from cheetsheet.transcript_layout import Fragment
-    from cheetsheet.transcript_view import TranscriptView
+    from livedeck.core import Speaker
+    from livedeck.transcript_layout import Fragment
+    from livedeck.transcript_view import TranscriptView
 
     view = TranscriptView()
     view.set_stream_animation(True)

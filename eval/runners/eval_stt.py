@@ -12,7 +12,7 @@ import unicodedata
 import wave
 from xml.etree import ElementTree
 
-from cheetsheet.stt_engine import SAMPLE_RATE
+from livedeck.stt_engine import SAMPLE_RATE
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -57,7 +57,7 @@ def percentile(values, fraction):
 
 async def evaluate(args):
     worker = await asyncio.create_subprocess_exec(
-        str(ROOT / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker", "--model-dir",
+        str(ROOT / ".venv-stt/bin/python"), "-m", "livedeck.stt_worker", "--model-dir",
         str(ROOT / "models/kotoba-whisper-v2.0"), stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
     )

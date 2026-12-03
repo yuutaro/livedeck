@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from statistics import mean
 
-from cheetsheet.prep_eval import PreparationCase, run_pi_preparation_case
+from livedeck.prep_eval import PreparationCase, run_pi_preparation_case
 
 
 def load_cases(dataset_dir: Path, selected: list[str] | None = None) -> list[tuple[Path, PreparationCase]]:

@@ -6,9 +6,9 @@ import os
 import re
 from time import perf_counter
 
-from cheetsheet.core import Interview, InterviewSettings, Source, Speaker, Utterance
-from cheetsheet.llm import LLMConfig, LLMError, OpenAIAnswerModel
-from cheetsheet.search import DocumentIndex
+from livedeck.core import Interview, InterviewSettings, Source, Speaker, Utterance
+from livedeck.llm import LLMConfig, LLMError, OpenAIAnswerModel
+from livedeck.search import DocumentIndex
 
 
 async def smoke(config: LLMConfig) -> None:

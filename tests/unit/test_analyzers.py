@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from cheetsheet.analyzers import (
+from livedeck.analyzers import (
     DEFAULT_ANALYZER,
     AnalyzerSpec,
     build_analyzer,
@@ -14,9 +14,9 @@ from cheetsheet.analyzers import (
     run_analyzers_parallel,
     unregister_analyzer,
 )
-from cheetsheet.core import InterviewSettings, Speaker, Utterance
-from cheetsheet.dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
-from cheetsheet.llm import LLMConfig
+from livedeck.core import InterviewSettings, Speaker, Utterance
+from livedeck.dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
+from livedeck.llm import LLMConfig
 from eval.runners.run_eval import main as run_eval_cli
 
 

@@ -8,7 +8,7 @@ import threading
 import pytest
 from PySide6.QtCore import QEventLoop, QTimer
 
-from cheetsheet.model_manager import (
+from livedeck.model_manager import (
     ModelDownloadCancelled,
     ModelDownloadWorker,
     default_model_for_backend,
@@ -21,7 +21,7 @@ from cheetsheet.model_manager import (
     list_models,
     model_dir_for,
 )
-from cheetsheet.model_manager_view import ModelManagerWidget
+from livedeck.model_manager_view import ModelManagerWidget
 
 
 def test_catalog_and_installation_detection(tmp_path: Path):
@@ -45,9 +45,9 @@ def test_catalog_and_installation_detection(tmp_path: Path):
     assert installed_model_size_bytes('qwen3-asr-0.6b', root=tmp_path) >= 2048
 
     # Downloading marker present -> treated as incomplete/not installed
-    (target / '.ldc_downloading').write_text('downloading\n', encoding='utf-8')
+    (target / '.livedeck_downloading').write_text('downloading\n', encoding='utf-8')
     assert is_model_installed('qwen3-asr-0.6b', root=tmp_path) is False
-    (target / '.ldc_downloading').unlink()
+    (target / '.livedeck_downloading').unlink()
     assert is_model_installed('qwen3-asr-0.6b', root=tmp_path) is True
 
     assert delete_model('qwen3-asr-0.6b', root=tmp_path) is True
@@ -137,10 +137,10 @@ def test_model_manager_widget_download_and_delete(qt_app, tmp_path: Path):
 
 
 def test_stt_backends_resolve_from_models_dir(tmp_path: Path, monkeypatch):
-    from cheetsheet.stt import ASRConfig
-    from cheetsheet.stt.backends import _resolve_qwen3_model_id
+    from livedeck.stt import ASRConfig
+    from livedeck.stt.backends import _resolve_qwen3_model_id
 
-    monkeypatch.setenv('LDC_MODELS_DIR', str(tmp_path))
+    monkeypatch.setenv('LIVEDECK_MODELS_DIR', str(tmp_path))
     target = tmp_path / 'Qwen3-ASR-0.6B'
     target.mkdir(parents=True)
     resolved = _resolve_qwen3_model_id(ASRConfig(model='0.6b'))

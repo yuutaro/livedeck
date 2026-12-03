@@ -1,4 +1,4 @@
-"""Unit tests for skills/ldc-review/scripts/export_session_yaml.py."""
+"""Unit tests for skills/livedeck-review/scripts/export_session_yaml.py."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT_PATH = REPO_ROOT / "skills" / "ldc-review" / "scripts" / "export_session_yaml.py"
+SCRIPT_PATH = REPO_ROOT / "skills" / "livedeck-review" / "scripts" / "export_session_yaml.py"
 
 
 def _run_script(*args: str) -> subprocess.CompletedProcess[str]:

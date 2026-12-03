@@ -3,10 +3,10 @@ import json
 
 import pytest
 
-from cheetsheet.core import AnswerDelta, Cutoff, Interview, InterviewSettings, Source, Speaker, Utterance
-from cheetsheet.intent import IntentPart, IntentPlanner
-from cheetsheet.search import DocumentIndex
-from cheetsheet.taxonomy import IntentTagSpec, default_tag_registry
+from livedeck.core import AnswerDelta, Cutoff, Interview, InterviewSettings, Source, Speaker, Utterance
+from livedeck.intent import IntentPart, IntentPlanner
+from livedeck.search import DocumentIndex
+from livedeck.taxonomy import IntentTagSpec, default_tag_registry
 
 
 class Model:
@@ -78,7 +78,7 @@ def test_fixed_target_scope_across_companies():
 
 
 def test_custom_tag_fixed_phrase_and_workspace_persistence(tmp_path):
-    from cheetsheet.workspace import Workspace, WorkspaceConfig
+    from livedeck.workspace import Workspace, WorkspaceConfig
 
     ws = Workspace.create(tmp_path / 'ws', WorkspaceConfig(name='カスタムテスト'))
     assert (ws.cues_dir / 'opening.md').is_file()

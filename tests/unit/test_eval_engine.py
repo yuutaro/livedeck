@@ -1,8 +1,8 @@
 import asyncio
 from pathlib import Path
 
-from cheetsheet.core import AnswerDelta
-from cheetsheet.eval_engine import (
+from livedeck.core import AnswerDelta
+from livedeck.eval_engine import (
     check_gates,
     compare_reports,
     format_markdown,
@@ -11,8 +11,8 @@ from cheetsheet.eval_engine import (
     run_suite,
     save_report,
 )
-from cheetsheet.intent import IntentPart, IntentPlanner
-from cheetsheet.llm import LLMConfig
+from livedeck.intent import IntentPart, IntentPlanner
+from livedeck.llm import LLMConfig
 from eval.runners.run_eval import main as run_eval_cli
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

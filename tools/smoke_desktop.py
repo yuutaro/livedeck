@@ -13,11 +13,11 @@ from PySide6.QtCore import QEventLoop, QProcess, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from cheetsheet.audio import PulseCapture
-from cheetsheet.core import Speaker
-from cheetsheet.gui import MainWindow
-from cheetsheet.session import Session
-from cheetsheet.stt_client import LocalSTT
+from livedeck.audio import PulseCapture
+from livedeck.core import Speaker
+from livedeck.gui import MainWindow
+from livedeck.session import Session
+from livedeck.stt_client import LocalSTT
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,8 +60,8 @@ def play(wav, sink, window):
 
 
 def run(args, stack):
-    interview_sink = f"cheetsheet_i_{os.getpid()}"
-    answer_sink = f"cheetsheet_u_{os.getpid()}"
+    interview_sink = f"livedeck_i_{os.getpid()}"
+    answer_sink = f"livedeck_u_{os.getpid()}"
     microphone = answer_sink + "_mic"
     module(stack, "module-null-sink", "sink_name=" + interview_sink)
     module(stack, "module-null-sink", "sink_name=" + answer_sink)

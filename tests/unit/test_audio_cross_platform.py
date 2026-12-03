@@ -8,8 +8,8 @@ import sys
 
 import pytest
 
-from cheetsheet import audio
-from cheetsheet.audio import (
+from livedeck import audio
+from livedeck.audio import (
     AudioLevelMonitor,
     PulseCapture,
     WasapiCapture,
@@ -18,7 +18,7 @@ from cheetsheet.audio import (
     normalize_pcm_to_16k_mono,
     pcm_rms_level,
 )
-from cheetsheet.audio_wasapi import (
+from livedeck.audio_wasapi import (
     DEFAULT_MONITOR_ID,
     DEFAULT_SOURCE_ID,
     WASAPI_INPUT_PREFIX,

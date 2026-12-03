@@ -1,12 +1,12 @@
-from cheetsheet.dialogue_eval import (
+from livedeck.dialogue_eval import (
     DialogueEvalReport,
     DialogueEvalSummary,
     DialogueEvalTopic,
     DialogueTurnResult,
 )
-from cheetsheet.dialogue_eval_view import DialogueEvalPage
-from cheetsheet.llm import LLMConfig
-from cheetsheet.title_similarity import TitlePairScore, TitleSimilarityEvaluation
+from livedeck.dialogue_eval_view import DialogueEvalPage
+from livedeck.llm import LLMConfig
+from livedeck.title_similarity import TitlePairScore, TitleSimilarityEvaluation
 
 
 def _sample_dialogue_report(analyzer: str = 'llm_stateful_v1', leak: bool = True) -> DialogueEvalReport:

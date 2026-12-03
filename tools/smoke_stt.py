@@ -9,7 +9,7 @@ from pathlib import Path
 from time import perf_counter
 import wave
 
-from cheetsheet.stt_engine import MAX_CHUNK, SAMPLE_RATE
+from livedeck.stt_engine import MAX_CHUNK, SAMPLE_RATE
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +30,7 @@ async def smoke(args):
     payload = "".join(json.dumps(command) + "\n" for command in commands).encode("utf-8")
     start = perf_counter()
     worker = await asyncio.create_subprocess_exec(
-        str(ROOT / ".venv-stt/bin/python"), "-m", "cheetsheet.stt_worker",
+        str(ROOT / ".venv-stt/bin/python"), "-m", "livedeck.stt_worker",
         "--model-dir", str(ROOT / "models/kotoba-whisper-v2.0"),
         env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,

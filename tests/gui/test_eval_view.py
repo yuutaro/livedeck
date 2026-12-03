@@ -4,19 +4,19 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt
 
-from cheetsheet.analyzers import (
+from livedeck.analyzers import (
     DEFAULT_ANALYZER,
     AnalyzerSpec,
     register_analyzer,
     unregister_analyzer,
 )
-from cheetsheet.answer_report_view import AnswerReportWidget
-from cheetsheet.answer_results import AnswerBenchmarkMetrics, AnswerScoreRecord, AnswerSystemProfile
-from cheetsheet.audio import PulseCapture
-from cheetsheet.dialogue import AnalyzedPart, TurnAction, TurnAnalysis
-from cheetsheet.gui import MainWindow
-from cheetsheet.session import Session
-from cheetsheet.stt_client import LocalSTT
+from livedeck.answer_report_view import AnswerReportWidget
+from livedeck.answer_results import AnswerBenchmarkMetrics, AnswerScoreRecord, AnswerSystemProfile
+from livedeck.audio import PulseCapture
+from livedeck.dialogue import AnalyzedPart, TurnAction, TurnAnalysis
+from livedeck.gui import MainWindow
+from livedeck.session import Session
+from livedeck.stt_client import LocalSTT
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

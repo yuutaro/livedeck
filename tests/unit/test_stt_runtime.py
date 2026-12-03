@@ -10,10 +10,10 @@ import time
 from PySide6.QtWidgets import QApplication
 import pytest
 
-from cheetsheet.paths import TomlSettings, bundled_uv_path, stt_venv_dir, stt_venv_python
-from cheetsheet.setup_wizard import SetupWizard
-from cheetsheet.stt_client import LocalSTT
-from cheetsheet.stt_runtime import (
+from livedeck.paths import TomlSettings, bundled_uv_path, stt_venv_dir, stt_venv_python
+from livedeck.setup_wizard import SetupWizard
+from livedeck.stt_client import LocalSTT
+from livedeck.stt_runtime import (
     PYTORCH_CPU_INDEX,
     PYTORCH_CUDA_INDEX,
     ExternalSttServerManager,
@@ -30,7 +30,7 @@ def _app() -> QApplication:
 
 
 def test_stt_venv_paths_and_bundled_uv(tmp_path: Path):
-    env = {'LDC_DATA_DIR': str(tmp_path / 'data')}
+    env = {'LIVEDECK_DATA_DIR': str(tmp_path / 'data')}
     vdir = stt_venv_dir(env)
     assert vdir == tmp_path / 'data' / 'stt-venv'
     assert stt_venv_python(vdir, platform='linux') == vdir / 'bin' / 'python'
@@ -105,28 +105,28 @@ def test_setup_stt_runtime_sync_cancellation(tmp_path: Path):
 
 def test_local_stt_launcher_resolution_and_openai_api_args(tmp_path: Path, monkeypatch):
     _app()
-    monkeypatch.delenv('LDC_STT_PYTHON', raising=False)
-    monkeypatch.setenv('LDC_DATA_DIR', str(tmp_path / 'data'))
-    monkeypatch.setattr('cheetsheet.stt_client.is_frozen', lambda: False)
+    monkeypatch.delenv('LIVEDECK_STT_PYTHON', raising=False)
+    monkeypatch.setenv('LIVEDECK_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setattr('livedeck.stt_client.is_frozen', lambda: False)
 
     stt = LocalSTT(tmp_path)
     # 1. Without .venv-stt or managed stt-venv, non-frozen (pip) uses sys.executable
-    assert stt._resolve_worker_launcher(backend='qwen3_asr') == [sys.executable, '-m', 'cheetsheet.stt_worker']
+    assert stt._resolve_worker_launcher(backend='qwen3_asr') == [sys.executable, '-m', 'livedeck.stt_worker']
 
     # 2. Managed <data_dir>/stt-venv is preferred over sys.executable
     managed_py = stt_venv_python(tmp_path / 'data' / 'stt-venv')
     managed_py.parent.mkdir(parents=True, exist_ok=True)
     managed_py.write_text('', encoding='utf-8')
-    assert stt._resolve_worker_launcher(backend='qwen3_asr') == [str(managed_py), '-m', 'cheetsheet.stt_worker']
+    assert stt._resolve_worker_launcher(backend='qwen3_asr') == [str(managed_py), '-m', 'livedeck.stt_worker']
 
     # 3. External openai_api backend skips heavy venv and uses lightweight launcher
-    assert stt._resolve_worker_launcher(backend='openai_api') == [sys.executable, '-m', 'cheetsheet.stt_worker']
+    assert stt._resolve_worker_launcher(backend='openai_api') == [sys.executable, '-m', 'livedeck.stt_worker']
 
     # 4. Frozen openai_api uses self --stt-worker
-    monkeypatch.setattr('cheetsheet.stt_client.is_frozen', lambda: True)
+    monkeypatch.setattr('livedeck.stt_client.is_frozen', lambda: True)
     assert stt._resolve_worker_launcher(backend='openai_api') == [sys.executable, '--stt-worker']
 
-    # 5. set_stt_options passes --base-url, --model, and LDC_STT_API_KEY env var (never in argv)
+    # 5. set_stt_options passes --base-url, --model, and LIVEDECK_STT_API_KEY env var (never in argv)
     changed = stt.set_stt_options(
         backend='openai_api',
         api_base_url='http://127.0.0.1:8001/v1',
@@ -137,7 +137,7 @@ def test_local_stt_launcher_resolution_and_openai_api_args(tmp_path: Path, monke
     assert '--base-url' in stt.command and 'http://127.0.0.1:8001/v1' in stt.command
     assert '--model' in stt.command and 'Qwen/Qwen3-ASR-1.7B' in stt.command
     assert 'secret-token' not in stt.command
-    assert stt.process.processEnvironment().value('LDC_STT_API_KEY') == 'secret-token'
+    assert stt.process.processEnvironment().value('LIVEDECK_STT_API_KEY') == 'secret-token'
 
 
 def test_external_stt_server_manager_start_and_stop():
@@ -164,7 +164,7 @@ def test_external_stt_server_manager_start_and_stop():
 
 def test_wizard_step3_two_modes_and_external_persistence(tmp_path: Path):
     _app()
-    from cheetsheet.i18n import get_language, set_language
+    from livedeck.i18n import get_language, set_language
 
     prev_lang = get_language()
     storage = TomlSettings(tmp_path / 'config.toml')
@@ -202,7 +202,7 @@ def test_wizard_step3_two_modes_and_external_persistence(tmp_path: Path):
 def test_stt_runtime_widget_cuda_disabled_without_nvidia_gpu(tmp_path: Path):
     _app()
     from PySide6.QtGui import QStandardItemModel
-    from cheetsheet.stt_runtime_view import SttRuntimeWidget
+    from livedeck.stt_runtime_view import SttRuntimeWidget
 
     w_no_gpu = SttRuntimeWidget(venv_dir=tmp_path / 'v1', has_nvidia_gpu=False)
     model = w_no_gpu.device_combo.model()
@@ -221,8 +221,8 @@ def test_stt_runtime_widget_cuda_disabled_without_nvidia_gpu(tmp_path: Path):
 
 def test_local_stt_qwen_06b_selection_and_fallback(tmp_path: Path, monkeypatch):
     _app()
-    monkeypatch.setenv('LDC_MODELS_DIR', str(tmp_path / 'models'))
-    monkeypatch.setenv('LDC_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setenv('LIVEDECK_MODELS_DIR', str(tmp_path / 'models'))
+    monkeypatch.setenv('LIVEDECK_DATA_DIR', str(tmp_path / 'data'))
     qwen_06 = tmp_path / 'models' / 'Qwen3-ASR-0.6B'
     qwen_06.mkdir(parents=True)
 
@@ -241,7 +241,7 @@ def test_llm_thinking_modes_and_400_fallback(tmp_path: Path):
     import asyncio
     import httpx
     from openai import BadRequestError
-    from cheetsheet.llm import (
+    from livedeck.llm import (
         LLMConfig,
         chat_create_with_thinking_fallback,
         read_thinking_mode_from_storage,
@@ -293,7 +293,7 @@ def test_llm_thinking_modes_and_400_fallback(tmp_path: Path):
 
 def test_wizard_thinking_warning_and_local_model_persistence(tmp_path: Path):
     _app()
-    from cheetsheet.i18n import get_language, set_language
+    from livedeck.i18n import get_language, set_language
 
     prev_lang = get_language()
     storage = TomlSettings(tmp_path / 'config.toml')
@@ -330,11 +330,11 @@ def test_issues_67_69_72_74_75(tmp_path: Path, monkeypatch):
     _app()
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QWheelEvent
-    from cheetsheet.gui import SettingsPage
-    from cheetsheet.i18n import tr
-    from cheetsheet.model_manager_view import ModelManagerWidget
-    from cheetsheet.stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS
-    from cheetsheet.stt_runtime_view import SttRuntimeWidget
+    from livedeck.gui import SettingsPage
+    from livedeck.i18n import tr
+    from livedeck.model_manager_view import ModelManagerWidget
+    from livedeck.stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS
+    from livedeck.stt_runtime_view import SttRuntimeWidget
 
     # #75: default interviewer silence is 900ms
     assert DEFAULT_INTERVIEWER_SILENCE_MS == 900
@@ -345,9 +345,9 @@ def test_issues_67_69_72_74_75(tmp_path: Path, monkeypatch):
     assert tr('wizard.window_title', lang='ja') == 'Setup Wizard'
     assert tr('wizard.window_title', lang='en') == 'Setup Wizard'
 
-    # #67: LDC_LLM_API_KEY is used instead of OPENAI_API_KEY
+    # #67: LIVEDECK_LLM_API_KEY is used instead of OPENAI_API_KEY
     monkeypatch.setenv('OPENAI_API_KEY', 'should-not-be-loaded')
-    monkeypatch.setenv('LDC_LLM_API_KEY', 'ldc-specific-key')
+    monkeypatch.setenv('LIVEDECK_LLM_API_KEY', 'ldc-specific-key')
     storage = TomlSettings(tmp_path / 'settings.toml')
     page = SettingsPage(storage, sources=lambda: [], playback_streams=lambda: [])
     assert page.key.text() == 'ldc-specific-key'

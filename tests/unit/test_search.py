@@ -1,5 +1,5 @@
-from cheetsheet.core import Cutoff, Source, Speaker, Utterance
-from cheetsheet.search import DocumentIndex
+from livedeck.core import Cutoff, Source, Speaker, Utterance
+from livedeck.search import DocumentIndex
 
 
 def _u(idx: int, speaker: Speaker, text: str) -> Utterance:

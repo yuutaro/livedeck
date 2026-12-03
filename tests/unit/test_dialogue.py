@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from cheetsheet.core import InterviewSettings, Speaker, Utterance
-from cheetsheet.dialogue import (
+from livedeck.core import InterviewSettings, Speaker, Utterance
+from livedeck.dialogue import (
     AnalyzedPart,
     DialogueState,
     HeuristicDialogueAnalyzer,
@@ -17,7 +17,7 @@ from cheetsheet.dialogue import (
     build_analyzer,
     is_backchannel,
 )
-from cheetsheet.taxonomy import DEFAULT_TAG_REGISTRY, IntentTagSpec, TagRegistry, default_tag_registry
+from livedeck.taxonomy import DEFAULT_TAG_REGISTRY, IntentTagSpec, TagRegistry, default_tag_registry
 
 
 def _u(idx: int, speaker: Speaker, text: str) -> Utterance:
@@ -218,11 +218,11 @@ def test_heuristic_offline_analyzer_smoke():
 
 
 def test_plan_from_analysis_and_analyze_and_generate_two_hop():
-    from cheetsheet.core import AnswerDelta, Interview
-    from cheetsheet.generation import analyze_and_generate
-    from cheetsheet.intent import IntentPlanner
-    from cheetsheet.search import DocumentIndex
-    from cheetsheet.transcript_topics import topic_map_from_dialogue_state
+    from livedeck.core import AnswerDelta, Interview
+    from livedeck.generation import analyze_and_generate
+    from livedeck.intent import IntentPlanner
+    from livedeck.search import DocumentIndex
+    from livedeck.transcript_topics import topic_map_from_dialogue_state
 
     classify_calls = []
 
@@ -280,8 +280,8 @@ def test_plan_from_analysis_and_analyze_and_generate_two_hop():
 
 def test_document_index_catalog_and_dialogue_eval_engine():
     from pathlib import Path
-    from cheetsheet.dialogue_eval import evaluate_dialogue_session
-    from cheetsheet.workspace import Workspace
+    from livedeck.dialogue_eval import evaluate_dialogue_session
+    from livedeck.workspace import Workspace
 
     ws = Workspace(Path('examples/workspaces/niihama-beverage'))
     index = ws.load_index()
@@ -512,7 +512,7 @@ def test_restore_pending_ids_recovers_interviewer_turn_cleared_by_fast_applicant
 
 
 def test_apply_refinement_prevents_duplicate_unit_ids_on_repeated_split():
-    from cheetsheet.dialogue import RefinementResult, SpeechUnit
+    from livedeck.dialogue import RefinementResult, SpeechUnit
 
     state = DialogueState()
     state.record('t0010', _u(1, Speaker.INTERVIEWER, 'ありがとうございます。今日は30分ほどお聞きします。'))
@@ -537,7 +537,7 @@ def test_apply_refinement_prevents_duplicate_unit_ids_on_repeated_split():
 
 
 def test_apply_refinement_does_not_requeue_unchanged_consumed_unit():
-    from cheetsheet.dialogue import RefinementResult, SpeechUnit
+    from livedeck.dialogue import RefinementResult, SpeechUnit
 
     state = DialogueState()
     state.record('t0021', _u(1, Speaker.INTERVIEWER, '学園祭の受付班について教えてください。'))
@@ -585,7 +585,7 @@ def test_normalize_analysis_empty_resolved_question_respects_shift_start_unit_id
 
 
 def test_align_source_spans_split_and_resegment_with_typo_fix():
-    from cheetsheet.dialogue import ChunkSpan, align_source_spans
+    from livedeck.dialogue import ChunkSpan, align_source_spans
 
     # 1 -> 2 split with typo correction ("新浜" -> "新居浜")
     raw = 'なるほど、ありがとうございます。では次に、新浜飲料での課題について教えてください。'
@@ -614,8 +614,8 @@ def test_align_source_spans_split_and_resegment_with_typo_fix():
 
 def test_non_contiguous_refinement_preserves_order_and_saves_dialogue(tmp_path):
     from datetime import datetime, timezone
-    from cheetsheet.conversations import ConversationStore, SessionInfo
-    from cheetsheet.refiners.llm_refiner_v1 import _build_units_from_llm_output
+    from livedeck.conversations import ConversationStore, SessionInfo
+    from livedeck.refiners.llm_refiner_v1 import _build_units_from_llm_output
 
     state = DialogueState()
     state.record('t0001', _u(1, Speaker.INTERVIEWER, 'なるほど、ありがとうございます。'))
@@ -662,7 +662,7 @@ def test_non_contiguous_refinement_preserves_order_and_saves_dialogue(tmp_path):
 
 
 def test_multi_step_split_resolves_provenance_graph():
-    from cheetsheet.dialogue import ChunkSpan, RefinementResult, SpeechUnit
+    from livedeck.dialogue import ChunkSpan, RefinementResult, SpeechUnit
 
     state = DialogueState()
     raw = 'はい。まず自己紹介をお願いします。あと志望動機も教えてください。'
@@ -701,7 +701,7 @@ def test_multi_step_split_resolves_provenance_graph():
 
 def test_worker_clone_refinement_and_main_backchannel_preserve_shift_start_unit_id():
     from dataclasses import replace
-    from cheetsheet.dialogue import ChunkSpan, RefinementResult, SpeechUnit
+    from livedeck.dialogue import ChunkSpan, RefinementResult, SpeechUnit
 
     # Reproduce 08:16 / 09:52 / 13:33 race:
     # Main thread has topic 1 active; interviewer chunk arrives with reaction + new question.

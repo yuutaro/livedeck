@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from cheetsheet import conversations as c
+from livedeck import conversations as c
 
 
 def test_timestamp_order_and_collision_does_not_overwrite(tmp_path, monkeypatch):
@@ -59,8 +59,8 @@ def test_derived_live_and_stt_session_ids_load_cleanly(tmp_path):
 
 
 def test_save_dialogue_five_entity_jsonl_roundtrip_and_delete(tmp_path):
-    from cheetsheet.core import Cutoff, Proposal, Speaker, Utterance
-    from cheetsheet.dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
+    from livedeck.core import Cutoff, Proposal, Speaker, Utterance
+    from livedeck.dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
 
     store = c.ConversationStore(tmp_path)
     state = DialogueState()

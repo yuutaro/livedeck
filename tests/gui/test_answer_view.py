@@ -1,12 +1,12 @@
 from PySide6.QtCore import QSettings
 
-from cheetsheet.answer_view import AnswerViewHost
-from cheetsheet.audio import PulseCapture
-from cheetsheet.core import Cutoff, Proposal, Speaker, Utterance
-from cheetsheet.gui import MainWindow
-from cheetsheet.responders import DEFAULT_RESPONDER
-from cheetsheet.session import Session
-from cheetsheet.stt_client import LocalSTT
+from livedeck.answer_view import AnswerViewHost
+from livedeck.audio import PulseCapture
+from livedeck.core import Cutoff, Proposal, Speaker, Utterance
+from livedeck.gui import MainWindow
+from livedeck.responders import DEFAULT_RESPONDER
+from livedeck.session import Session
+from livedeck.stt_client import LocalSTT
 
 
 def test_answer_view_host_renders_cue_card_and_falls_back_for_unstructured_text(qt_app):

@@ -8,7 +8,7 @@ import sys
 
 import yaml
 
-from cheetsheet import paths, stt_client
+from livedeck import paths, stt_client
 
 
 def _load_build_module():
@@ -23,7 +23,7 @@ def _load_build_module():
 
 def test_bundle_root_and_frozen_flag(tmp_path: Path, monkeypatch):
     assert paths.is_frozen() is False
-    assert (paths.bundle_root() / 'src' / 'cheetsheet').is_dir()
+    assert (paths.bundle_root() / 'src' / 'livedeck').is_dir()
 
     monkeypatch.setattr(sys, 'frozen', True, raising=False)
     monkeypatch.setattr(sys, '_MEIPASS', str(tmp_path), raising=False)
@@ -32,12 +32,12 @@ def test_bundle_root_and_frozen_flag(tmp_path: Path, monkeypatch):
 
 
 def test_stt_worker_launcher_resolution(qt_app, tmp_path: Path, monkeypatch):
-    monkeypatch.setenv('LDC_DATA_DIR', str(tmp_path / 'data'))
-    # 1. LDC_STT_PYTHON takes highest precedence
-    monkeypatch.setenv('LDC_STT_PYTHON', '/custom/python')
+    monkeypatch.setenv('LIVEDECK_DATA_DIR', str(tmp_path / 'data'))
+    # 1. LIVEDECK_STT_PYTHON takes highest precedence
+    monkeypatch.setenv('LIVEDECK_STT_PYTHON', '/custom/python')
     stt = stt_client.LocalSTT(tmp_path)
-    assert stt.command[:3] == ('/custom/python', '-m', 'cheetsheet.stt_worker')
-    monkeypatch.delenv('LDC_STT_PYTHON', raising=False)
+    assert stt.command[:3] == ('/custom/python', '-m', 'livedeck.stt_worker')
+    monkeypatch.delenv('LIVEDECK_STT_PYTHON', raising=False)
 
     # 2. Frozen mode falls back to self-exec `--stt-worker` when .venv-stt is absent
     monkeypatch.setattr(stt_client, 'is_frozen', lambda: True)
@@ -50,13 +50,13 @@ def test_stt_worker_launcher_resolution(qt_app, tmp_path: Path, monkeypatch):
     win_py.parent.mkdir(parents=True)
     win_py.write_text('', encoding='utf-8')
     stt_win = stt_client.LocalSTT(tmp_path)
-    assert stt_win.command[:3] == (str(win_py), '-m', 'cheetsheet.stt_worker')
+    assert stt_win.command[:3] == (str(win_py), '-m', 'livedeck.stt_worker')
 
 
 def test_archive_name_formatting():
     build_mod = _load_build_module()
-    assert build_mod.archive_name(system='Linux', machine='x86_64') == 'LDC-linux-x86_64'
-    assert build_mod.archive_name(system='Windows', machine='AMD64', version='v1.0.0') == 'LDC-v1.0.0-windows-x86_64'
+    assert build_mod.archive_name(system='Linux', machine='x86_64') == 'LiveDeck-linux-x86_64'
+    assert build_mod.archive_name(system='Windows', machine='AMD64', version='v1.0.0') == 'LiveDeck-v1.0.0-windows-x86_64'
 
 
 def test_github_workflows_are_valid_yaml():

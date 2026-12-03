@@ -1,6 +1,6 @@
 from bunkai import Bunkai
 
-from cheetsheet.transcript_layout import Fragment, display_runs, layout, sentence_offsets
+from livedeck.transcript_layout import Fragment, display_runs, layout, sentence_offsets
 
 
 def turn(speaker, start, end, text, final=True):

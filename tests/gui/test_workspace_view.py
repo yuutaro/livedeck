@@ -2,9 +2,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt
 
-from cheetsheet.gui import MainWindow
-from cheetsheet.session import Session
-from cheetsheet.workspace import Workspace
+from livedeck.gui import MainWindow
+from livedeck.session import Session
+from livedeck.workspace import Workspace
 
 
 class _DummySTT:
@@ -126,8 +126,8 @@ def test_workspace_inspector_displays_records_filters_and_coverage(qt_app, tmp_p
 def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_glossary(qt_app, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QMessageBox, QPlainTextEdit
 
-    from cheetsheet.workspace import WorkspaceConfig
-    from cheetsheet.workspace_view import LineNumberPlainTextEdit
+    from livedeck.workspace import WorkspaceConfig
+    from livedeck.workspace_view import LineNumberPlainTextEdit
 
     ws = Workspace.create(
         tmp_path / 'editable-ws',
@@ -225,7 +225,7 @@ def test_workspace_in_app_editors_persist_documents_records_cues_settings_and_gl
 
 
 def test_bidirectional_links_drift_warnings_and_one_click_repairs(qt_app, tmp_path):
-    from cheetsheet.workspace import Record, Records, WorkspaceConfig, evaluate_record_link
+    from livedeck.workspace import Record, Records, WorkspaceConfig, evaluate_record_link
 
     ws = Workspace.create(tmp_path / 'drift-ws', WorkspaceConfig(name='乖離テストWS', target_id='acme'))
     doc_file = ws.documents / '実績.md'
@@ -302,18 +302,18 @@ def test_bidirectional_links_drift_warnings_and_one_click_repairs(qt_app, tmp_pa
 
 
 def test_workspace_clone_discovery_create_dialog_and_switcher(qt_app, tmp_path):
-    from cheetsheet.workspace import (
+    from livedeck.workspace import (
         WorkspaceConfig,
         discover_workspaces,
         slugify_workspace_dirname,
     )
-    from cheetsheet.workspace_view import _CreateWorkspaceDialog
+    from livedeck.workspace_view import _CreateWorkspaceDialog
 
     assert slugify_workspace_dirname('新浜飲料 一次面接') == '新浜飲料-一次面接'
     assert slugify_workspace_dirname('Acme / Corp: 2027') == 'Acme-Corp-2027'
 
     # Create source workspace in a custom directory (simulating a user's personal AI folder)
-    from cheetsheet.workspace import Record, Records
+    from livedeck.workspace import Record, Records
     custom_dir = tmp_path / 'personal-ai'
     ws_a = Workspace.create(
         custom_dir / 'acme-corp',

@@ -1,0 +1,75 @@
+{
+  "app_name": "LiveDeck",
+  "locale": "ja",
+  "input_video": "/home/yuutaro/Videos/2026-12-04 00-35-44.mp4",
+  "session_dir": "/home/yuutaro/.local/share/LiveDeck/workspaces/niihama-beverage-ja/sessions/2027-04-15_05-30-00-demo1",
+  "output_dir": "artifacts/videos/ja_full",
+  "output_filename": "demo_ja_full_1080p60.mp4",
+  "trim_start_s": 3.5,
+  "trim_end_s": 1248.0,
+  "audio_start_s_in_source": 4.66,
+  "intro_duration_s": 12.0,
+  "outro_duration_s": 7.0,
+  "fade_duration_s": 0.6,
+  "fps": 60,
+  "pad_color": "#191e24",
+  "intro": {
+    "subtitle": "20分間の模擬面接を1倍速・ノーカットでリアルタイム支援（日本語デモ）",
+    "left_section_title": "画面の見方",
+    "left_items": [
+      {
+        "index": "01",
+        "heading": "左ペイン — 文字起こし・整形・トピック分割",
+        "body": "話者分離した音声をリアルタイム認識し、Refiner で誤字修正と文境界を整形。\n話題ごとのトピック自動分割と相槌整理を行います。"
+      },
+      {
+        "index": "02",
+        "heading": "右ペイン — 事前資料 × 会話文脈の回答提案",
+        "body": "ES・企業研究メモなどの事前準備資料と、それまでの会話履歴を掛け合わせ、\n質問意図に合わせた回答要点や逆質問を即座に提案します。"
+      }
+    ],
+    "right_section_title": "実行環境・実測スペック",
+    "specs": [
+      {
+        "label": "STT（音声認識）",
+        "value": "Qwen3-ASR-1.7B",
+        "detail": "NVIDIA GeForce RTX 4070 Ti SUPER (16GB)"
+      },
+      {
+        "label": "LLM（整形・分析・回答）",
+        "value": "Qwen3.6-35B-A3B (NVFP4)",
+        "detail": "NVIDIA RTX PRO 6000 × 1"
+      },
+      {
+        "label": "LLM 実測速度",
+        "value": "約 107 tok/s  /  TTFT 約 0.14–0.28 秒",
+        "detail": "非思考モード  /  入力約 2,100 tokens 時（3回計測）"
+      }
+    ],
+    "footnote": "※ デモ用の合成音声、および架空の企業（新浜飲料）・架空の応募者データを使用しています。"
+  },
+  "outro": {
+    "profile": {
+      "avatar_path": "artifacts/videos/assets/github_avatar.png",
+      "name": "Yutaro Mikasa",
+      "login": "yuutaro",
+      "bio": "Master's student in Information Sciences\nat Tokyo University of Science",
+      "location": "Japan, Saitama",
+      "profile_url": "github.com/yuutaro"
+    },
+    "repo_owner": "yuutaro",
+    "repo_name": "livedeck",
+    "repo_url": "https://github.com/yuutaro/livedeck",
+    "qr_caption": "QRコードからリポジトリを開けます",
+    "qr_subcaption": "概要欄のチャプターから各トピック\n（深掘り対応・逆質問など）へ移動できます。",
+    "thanks": "ご視聴ありがとうございました。"
+  },
+  "youtube_description": {
+    "header": "{app_name} の 20 分間フル模擬面接デモ（日本語・1倍速・ノーカット）です。\n\n事前準備した資料（ES・企業研究メモ・募集要項など）とリアルタイムの会話文脈を掛け合わせ、文字起こし・誤字整形（Refiner）・トピック自動分割・回答要点＆逆質問の提案までをリアルタイムに行う様子をご覧いただけます。\n※ デモ用の合成音声および架空の企業（新浜飲料）・応募者データを使用しています。",
+    "env_heading": "■ 実行環境",
+    "chapters_heading": "■ チャプター（目次）",
+    "highlight_labels": [
+      "逆質問の募集"
+    ]
+  }
+}

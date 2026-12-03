@@ -3,9 +3,9 @@ from pathlib import Path
 import struct
 import wave
 
-from cheetsheet.conversations import ConversationStore
-from cheetsheet.stt_engine import SAMPLE_RATE
-from cheetsheet.stt_eval import (
+from livedeck.conversations import ConversationStore
+from livedeck.stt_engine import SAMPLE_RATE
+from livedeck.stt_eval import (
     STTChunk,
     compare_stt_reports,
     export_stt_conversation,
@@ -16,7 +16,7 @@ from cheetsheet.stt_eval import (
     save_stt_report,
     score_stt_events,
 )
-from cheetsheet.stt_worker import build_parser
+from livedeck.stt_worker import build_parser
 
 
 def _write_wav(path: Path, samples: bytes, rate: int) -> None:
@@ -184,7 +184,7 @@ def test_stt_worker_parser_supports_cpu_and_pluggable_backends():
 
 
 def test_pluggable_stt_segmenters_and_asr_registries():
-    from cheetsheet.stt import (
+    from livedeck.stt import (
         SegmenterConfig,
         build_segmenter,
         list_asr_backends,
@@ -230,7 +230,7 @@ def test_pluggable_stt_segmenters_and_asr_registries():
 
 
 def test_soft_pause_6s_changes_only_when_short_pause_splitting_starts():
-    from cheetsheet.stt import SegmenterConfig, build_segmenter
+    from livedeck.stt import SegmenterConfig, build_segmenter
 
     cfg = SegmenterConfig(interim_frames=0, cap_frames=12 * SAMPLE_RATE)
     voiced = struct.pack('<h', 2000) * 3200
@@ -255,7 +255,7 @@ def test_soft_pause_6s_changes_only_when_short_pause_splitting_starts():
 
 
 def test_soft_pause_6s_cap18_preserves_soft_boundary_and_limits_continuous_audio():
-    from cheetsheet.stt import SegmenterConfig, build_segmenter
+    from livedeck.stt import SegmenterConfig, build_segmenter
 
     cfg = SegmenterConfig(interim_frames=0)
     voiced = struct.pack('<h', 2000) * 3200
@@ -278,7 +278,7 @@ def test_soft_pause_6s_cap18_preserves_soft_boundary_and_limits_continuous_audio
 
 
 def test_soft_pause_relaxes_short_gap_only_with_long_buffer():
-    from cheetsheet.stt import SegmenterConfig, build_segmenter
+    from livedeck.stt import SegmenterConfig, build_segmenter
 
     cfg = SegmenterConfig(interim_frames=0, cap_frames=19 * SAMPLE_RATE + SAMPLE_RATE // 2)
     voiced = struct.pack('<h', 2000) * 3200
@@ -343,7 +343,7 @@ def _make_sample_report(
 
 
 def test_stt_results_hash_determinism_and_model_normalization():
-    from cheetsheet.stt_results import (
+    from livedeck.stt_results import (
         normalize_model_name,
         record_from_report,
     )
@@ -392,7 +392,7 @@ def test_stt_results_hash_determinism_and_model_normalization():
 
 def test_stt_results_default_runner_uses_git_config_user_name(tmp_path, monkeypatch):
     import subprocess
-    from cheetsheet.stt_results import default_runner
+    from livedeck.stt_results import default_runner
 
     subprocess.run(['git', 'init'], cwd=tmp_path, check=True, capture_output=True)
     subprocess.run(['git', 'config', 'user.name', 'Git Eval User'], cwd=tmp_path, check=True, capture_output=True)
@@ -405,7 +405,7 @@ def test_stt_results_default_runner_uses_git_config_user_name(tmp_path, monkeypa
 
 def test_stt_results_upsert_and_cross_session_leaderboard(tmp_path):
     from datetime import datetime, timedelta, timezone
-    from cheetsheet.stt_results import (
+    from livedeck.stt_results import (
         aggregate_stt_leaderboard,
         format_stt_leaderboard_markdown,
         load_all_stt_scores,
@@ -512,7 +512,7 @@ def test_eval_stt_session_cli_import_report_and_leaderboard(tmp_path, capsys):
 
 
 def test_score_stt_events_computes_trigger_recall_and_spurious_pauses(tmp_path):
-    from cheetsheet.stt_eval import load_expected_trigger_turns
+    from livedeck.stt_eval import load_expected_trigger_turns
 
     ws_dir = tmp_path / 'ws'
     ws_dir.mkdir()
@@ -568,8 +568,8 @@ def test_score_stt_events_computes_trigger_recall_and_spurious_pauses(tmp_path):
 
 
 def test_save_stt_leaderboard_chart_renders_png(tmp_path):
-    from cheetsheet.stt_charts import save_stt_leaderboard_chart
-    from cheetsheet.stt_results import load_all_stt_scores, upsert_stt_score
+    from livedeck.stt_charts import save_stt_leaderboard_chart
+    from livedeck.stt_results import load_all_stt_scores, upsert_stt_score
 
     results_dir = tmp_path / 'results'
     upsert_stt_score(_make_sample_report(segmenter='fixed_cap_v1', cer_error=True), results_dir, situation='new_grad_sales')
@@ -582,9 +582,9 @@ def test_save_stt_leaderboard_chart_renders_png(tmp_path):
 
 
 def test_qwen3_asr_helpers_and_model_resolution(tmp_path):
-    from cheetsheet.stt import ASRConfig
-    from cheetsheet.stt.backends import _resolve_qwen3_model_id
-    from cheetsheet.stt_worker import _resolve_qwen3_language
+    from livedeck.stt import ASRConfig
+    from livedeck.stt.backends import _resolve_qwen3_model_id
+    from livedeck.stt_worker import _resolve_qwen3_language
 
     assert _resolve_qwen3_language('ja') == 'Japanese'
     assert _resolve_qwen3_language('en') == 'English'
@@ -605,7 +605,7 @@ def test_qwen3_asr_helpers_and_model_resolution(tmp_path):
 
 
 def test_normalize_kanji_numerals_and_term_aliases(tmp_path):
-    from cheetsheet.stt_eval import load_workspace_term_aliases, normalize_stt_text
+    from livedeck.stt_eval import load_workspace_term_aliases, normalize_stt_text
 
     assert normalize_stt_text('十二分から七分') == normalize_stt_text('12分から7分')
     assert normalize_stt_text('百十八件・二ヶ月・四年') == normalize_stt_text('118件・2か月・4年')
@@ -660,7 +660,7 @@ def test_normalize_kanji_numerals_and_term_aliases(tmp_path):
 
 
 def test_filter_prompt_echo_drops_glossary_leaks_but_preserves_real_speech():
-    from cheetsheet.stt_worker import _filter_prompt_echo
+    from livedeck.stt_worker import _filter_prompt_echo
 
     prompt = (
         '新浜飲料、新浜飲料株式会社、峰川ビバレッジ、水野遥、新浜国立大学、'

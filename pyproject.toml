@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "llm-dynamic-cheetsheet"
+name = "livedeck"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-ldc = "cheetsheet.__main__:main"
+livedeck = "livedeck.__main__:main"
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]

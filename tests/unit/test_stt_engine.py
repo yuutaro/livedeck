@@ -5,8 +5,8 @@ import struct
 
 import pytest
 
-from cheetsheet.stt_engine import MAX_CHUNK, VAD_WINDOW, Segmenter
-from cheetsheet.stt_worker import run_worker
+from livedeck.stt_engine import MAX_CHUNK, VAD_WINDOW, Segmenter
+from livedeck.stt_worker import run_worker
 
 
 def pcm(sample, frames):
@@ -78,7 +78,7 @@ def test_protocol_outputs_machine_events_and_does_not_flush_invalid_input(capsys
 
 
 def test_setup_error_is_reported_without_ready(tmp_path):
-    from cheetsheet.stt_worker import load_kotoba
+    from livedeck.stt_worker import load_kotoba
 
     out = io.StringIO()
     assert run_worker(lambda: load_kotoba(tmp_path), io.StringIO(), out) == 1
@@ -137,7 +137,7 @@ def test_skip_interim_under_backlog_preserves_final_output():
 
 
 def test_model_dependent_segmenter_registry_and_compatibility():
-    from cheetsheet.stt import (
+    from livedeck.stt import (
         default_segmenter_for,
         is_segmenter_compatible,
         list_segmenters_for,
@@ -164,8 +164,8 @@ def test_model_dependent_segmenter_registry_and_compatibility():
 
 
 def test_vad_region_v1_does_not_split_on_short_breath_pause():
-    from cheetsheet.stt import SegmenterConfig, build_segmenter
-    from cheetsheet.stt_engine import SAMPLE_RATE
+    from livedeck.stt import SegmenterConfig, build_segmenter
+    from livedeck.stt_engine import SAMPLE_RATE
 
     events = []
     decode_lens = []
@@ -199,8 +199,8 @@ def test_vad_region_v1_does_not_split_on_short_breath_pause():
 
 
 def test_vad_region_window_v1_uses_trailing_window_for_interim_and_full_audio_for_final():
-    from cheetsheet.stt import SegmenterConfig, build_segmenter
-    from cheetsheet.stt_engine import SAMPLE_RATE
+    from livedeck.stt import SegmenterConfig, build_segmenter
+    from livedeck.stt_engine import SAMPLE_RATE
 
     events = []
     decode_calls: list[int] = []
@@ -229,7 +229,7 @@ def test_vad_region_window_v1_uses_trailing_window_for_interim_and_full_audio_fo
 
 
 def test_flush_scoped_to_interviewer_preserves_in_progress_user_utterance():
-    from cheetsheet.stt_engine import SAMPLE_RATE
+    from livedeck.stt_engine import SAMPLE_RATE
 
     events = []
     seg = Segmenter(

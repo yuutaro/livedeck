@@ -5,15 +5,15 @@ from time import monotonic_ns
 
 from PySide6.QtCore import QCoreApplication, QEvent
 
-from cheetsheet.answer_view import AnswerViewHost
-from cheetsheet.core import AnswerDelta, Cutoff, Interview, InterviewSettings, Proposal
-from cheetsheet.cue_card_eval import evaluate_cue_card
-from cheetsheet.generation import _StaticPlanner, generate_answer
-from cheetsheet.intent import IntentPlanner
-from cheetsheet.responders import get_responder
-from cheetsheet.responders.choice_cards import parse_choice_cards
-from cheetsheet.responders.knowledge_card import parse_knowledge_card
-from cheetsheet.search import DocumentIndex
+from livedeck.answer_view import AnswerViewHost
+from livedeck.core import AnswerDelta, Cutoff, Interview, InterviewSettings, Proposal
+from livedeck.cue_card_eval import evaluate_cue_card
+from livedeck.generation import _StaticPlanner, generate_answer
+from livedeck.intent import IntentPlanner
+from livedeck.responders import get_responder
+from livedeck.responders.choice_cards import parse_choice_cards
+from livedeck.responders.knowledge_card import parse_knowledge_card
+from livedeck.search import DocumentIndex
 
 
 def test_parse_knowledge_card_flow_and_compare():

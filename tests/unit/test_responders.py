@@ -1,6 +1,6 @@
 import pytest
 
-from cheetsheet.responders import (
+from livedeck.responders import (
     DEFAULT_RESPONDER,
     ResponderSpec,
     get_responder,
@@ -8,8 +8,8 @@ from cheetsheet.responders import (
     register_responder,
     unregister_responder,
 )
-from cheetsheet.responders.cue_card import parse_cue_card
-from cheetsheet.responders.strategy_card import parse_strategy_card
+from livedeck.responders.cue_card import parse_cue_card
+from livedeck.responders.strategy_card import parse_strategy_card
 from eval.runners.run_eval import main as run_eval_cli
 
 

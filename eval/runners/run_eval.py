@@ -10,14 +10,14 @@ import os
 from pathlib import Path
 import sys
 
-from cheetsheet.analyzers import DEFAULT_ANALYZER, get_analyzer_spec, list_analyzers
-from cheetsheet.answer_results import (
+from livedeck.analyzers import DEFAULT_ANALYZER, get_analyzer_spec, list_analyzers
+from livedeck.answer_results import (
     DEFAULT_ANSWER_RESULTS_DIR,
     format_answer_leaderboard_markdown,
     load_all_answer_scores,
     upsert_answer_score,
 )
-from cheetsheet.eval_engine import (
+from livedeck.eval_engine import (
     check_gates,
     compare_reports,
     format_markdown,
@@ -26,8 +26,8 @@ from cheetsheet.eval_engine import (
     run_suite,
     save_report,
 )
-from cheetsheet.llm import LLMConfig
-from cheetsheet.responders import DEFAULT_RESPONDER, list_responders
+from livedeck.llm import LLMConfig
+from livedeck.responders import DEFAULT_RESPONDER, list_responders
 
 
 def default_output_path(repo_root: Path, stage: str, suite_name: str, classifier: str | None,

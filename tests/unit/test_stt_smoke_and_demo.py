@@ -10,17 +10,17 @@ import threading
 import wave
 import zipfile
 
-from cheetsheet.audio_playback import MonitorAudioPlayer
-from cheetsheet.sample_catalog import (
+from livedeck.audio_playback import MonitorAudioPlayer
+from livedeck.sample_catalog import (
     default_sample_for_language,
     download_demo_audio_sync,
     get_sample_workspace,
     import_sample_workspace,
     resolve_demo_audio,
 )
-from cheetsheet.stt_runtime import stt_test_audio_path
-from cheetsheet.stt_worker import run_smoke_test
-from cheetsheet.workspace import Workspace
+from livedeck.stt_runtime import stt_test_audio_path
+from livedeck.stt_worker import run_smoke_test
+from livedeck.workspace import Workspace
 
 
 def _make_dummy_wav_bytes(frames: int = 1600) -> bytes:
@@ -129,7 +129,7 @@ def test_monitor_audio_player_mute_and_stop(qt_app, tmp_path: Path):
 
 
 def test_stt_smoke_test_worker_builds_command_and_emits_ok(qt_app, monkeypatch):
-    from cheetsheet.stt_runtime import SttSmokeTestWorker
+    from livedeck.stt_runtime import SttSmokeTestWorker
 
     seen_cmd: list[str] = []
 
@@ -149,7 +149,7 @@ def test_stt_smoke_test_worker_builds_command_and_emits_ok(qt_app, monkeypatch):
         seen_cmd.extend(cmd)
         return _FakeProc()
 
-    monkeypatch.setattr('cheetsheet.stt_runtime.subprocess.Popen', _fake_popen)
+    monkeypatch.setattr('livedeck.stt_runtime.subprocess.Popen', _fake_popen)
     worker = SttSmokeTestWorker(
         backend='qwen3_asr',
         local_model='qwen3-asr-0.6b',
@@ -168,7 +168,7 @@ def test_stt_smoke_test_worker_builds_command_and_emits_ok(qt_app, monkeypatch):
 
 
 def test_strip_qwen3_header_groups_removes_auto_language_tag():
-    from cheetsheet.stt_worker import _strip_qwen3_header_groups
+    from livedeck.stt_worker import _strip_qwen3_header_groups
 
     groups = [
         ('language', 0.99),
@@ -189,9 +189,9 @@ def test_strip_qwen3_header_groups_removes_auto_language_tag():
 
 def test_save_dialogue_overwrites_fixed_sample_session_id(tmp_path: Path):
     from datetime import datetime, timezone
-    from cheetsheet.conversations import ConversationStore, SessionInfo
-    from cheetsheet.core import Speaker, Utterance
-    from cheetsheet.dialogue import DialogueState
+    from livedeck.conversations import ConversationStore, SessionInfo
+    from livedeck.core import Speaker, Utterance
+    from livedeck.dialogue import DialogueState
 
     ws_dir = tmp_path / 'ws'
     ws_dir.mkdir()

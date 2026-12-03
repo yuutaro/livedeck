@@ -4,9 +4,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QTimer
 
-from cheetsheet.cue_card_eval import evaluate_cue_card
-from cheetsheet.llm import LLMConfig
-from cheetsheet.single_turn_view import SingleTurnTestPage
+from livedeck.cue_card_eval import evaluate_cue_card
+from livedeck.llm import LLMConfig
+from livedeck.single_turn_view import SingleTurnTestPage
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -81,7 +81,7 @@ def test_single_turn_test_page_loads_samples_and_writes_single_snapshot(tmp_path
     assert '固定台本' in page.answer_view.rich_view.toHtml()
     assert snap.is_file()
     doc = json.loads(snap.read_text(encoding='utf-8'))
-    assert doc['generated_by'] == 'src/cheetsheet/single_turn_view.py'
+    assert doc['generated_by'] == 'src/livedeck/single_turn_view.py'
     assert '単発テスト' in doc['description']
     assert doc['model'] == 'mock-model'
     assert len(doc['cases']) == 1
@@ -100,7 +100,7 @@ def test_single_turn_test_page_loads_samples_and_writes_single_snapshot(tmp_path
 
 def test_single_turn_intent_test_page_runs_offline_and_writes_snapshot(tmp_path, qt_app):
     import json
-    from cheetsheet.single_turn_intent_view import SingleTurnIntentTestPage
+    from livedeck.single_turn_intent_view import SingleTurnIntentTestPage
 
     snap = tmp_path / 'single-turn-intent-latest.json'
     page = SingleTurnIntentTestPage(
@@ -125,7 +125,7 @@ def test_single_turn_intent_test_page_runs_offline_and_writes_snapshot(tmp_path,
     assert page._results['si01'].exact_match is True
     assert snap.is_file()
     doc = json.loads(snap.read_text(encoding='utf-8'))
-    assert doc['generated_by'] == 'src/cheetsheet/single_turn_intent_view.py'
+    assert doc['generated_by'] == 'src/livedeck/single_turn_intent_view.py'
     assert doc['analyzer'] == 'heuristic_offline'
     assert doc['summary']['exact_match_rate'] == 1.0
     assert doc['cases'][0]['predicted_intents'] == ['self_intro']

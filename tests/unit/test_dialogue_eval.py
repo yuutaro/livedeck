@@ -4,8 +4,8 @@ import json
 
 import httpx
 
-from cheetsheet.dialogue_charts import save_dialogue_leaderboard_chart
-from cheetsheet.dialogue_eval import (
+from livedeck.dialogue_charts import save_dialogue_leaderboard_chart
+from livedeck.dialogue_eval import (
     DialogueEvalReport,
     DialogueEvalSummary,
     DialogueEvalTopic,
@@ -13,13 +13,13 @@ from cheetsheet.dialogue_eval import (
     compute_topic_segmentation_metrics,
     rescore_dialogue_report,
 )
-from cheetsheet.dialogue_results import (
+from livedeck.dialogue_results import (
     aggregate_dialogue_leaderboard,
     format_dialogue_leaderboard_markdown,
     load_all_dialogue_scores,
     upsert_dialogue_score,
 )
-from cheetsheet.title_similarity import (
+from livedeck.title_similarity import (
     GeminiEmbeddingTitleEvaluator,
     TitlePair,
     TitlePairScore,

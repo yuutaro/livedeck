@@ -6,10 +6,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QEventLoop, QObject, QTimer, Signal
 
-from cheetsheet.audio import AudioSource
-from cheetsheet.i18n import get_language, set_language
-from cheetsheet.paths import TomlSettings
-from cheetsheet.setup_wizard import SetupWizard, needs_initial_setup
+from livedeck.audio import AudioSource
+from livedeck.i18n import get_language, set_language
+from livedeck.paths import TomlSettings
+from livedeck.setup_wizard import SetupWizard, needs_initial_setup
 
 
 class _FakeLevelMonitor(QObject):

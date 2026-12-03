@@ -5,7 +5,7 @@ import subprocess
 
 from PySide6.QtCore import QCoreApplication, QTimer
 
-from cheetsheet.audio import PulseCapture
+from livedeck.audio import PulseCapture
 
 
 def pactl(action: str) -> str:

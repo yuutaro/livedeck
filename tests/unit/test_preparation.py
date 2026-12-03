@@ -2,9 +2,9 @@ import asyncio
 
 import pytest
 
-from cheetsheet.core import Cutoff
-from cheetsheet.preparation import prepare_workspace
-from cheetsheet.workspace import Workspace, WorkspaceConfig, atomic_json
+from livedeck.core import Cutoff
+from livedeck.preparation import prepare_workspace
+from livedeck.workspace import Workspace, WorkspaceConfig, atomic_json
 
 
 def row(path, *, kind='experience', end=2):

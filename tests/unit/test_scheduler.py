@@ -6,10 +6,10 @@ import asyncio
 
 from PySide6.QtWidgets import QApplication
 
-from cheetsheet.core import Speaker, Utterance
-from cheetsheet.dialogue import DialogueState, RefinementResult, SpeechUnit
-from cheetsheet.refiners import RefinerSpec, build_refiner
-from cheetsheet.scheduler import TurnPipelineScheduler
+from livedeck.core import Speaker, Utterance
+from livedeck.dialogue import DialogueState, RefinementResult, SpeechUnit
+from livedeck.refiners import RefinerSpec, build_refiner
+from livedeck.scheduler import TurnPipelineScheduler
 
 
 def _ensure_app() -> QApplication:

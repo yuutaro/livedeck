@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from cheetsheet.prep_eval import (
+from livedeck.prep_eval import (
     AuditReport,
     ExpectedSpan,
     PreparationCase,
@@ -14,10 +14,10 @@ from cheetsheet.prep_eval import (
     evaluate_workspace_output,
     stage_clean_workspace,
 )
-from cheetsheet.workspace import Workspace, WorkspaceConfig
+from livedeck.workspace import Workspace, WorkspaceConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT_PATH = REPO_ROOT / "skills" / "ldc-prepare" / "scripts" / "ldc_records.py"
+SCRIPT_PATH = REPO_ROOT / "skills" / "livedeck-prepare" / "scripts" / "livedeck_records.py"
 
 
 def run_script(*args: str, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -125,7 +125,7 @@ def test_evaluate_workspace_output_scores_spans_dedup_and_tampering(tmp_path):
 
 
 def test_audit_pi_jsonl_detects_repo_leakage(tmp_path):
-    skill_dir = tmp_path / "skills" / "ldc-prepare"
+    skill_dir = tmp_path / "skills" / "livedeck-prepare"
     events = "\n".join([
         json.dumps({"type": "tool_execution_start", "toolName": "read", "args": {"path": str(skill_dir / "SKILL.md")}}),
         json.dumps({"type": "tool_execution_start", "toolName": "read", "args": {"path": str(REPO_ROOT / "user-meta-setting.md")}}),

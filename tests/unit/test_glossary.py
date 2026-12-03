@@ -3,16 +3,16 @@
 import json
 from pathlib import Path
 
-from cheetsheet.core import AnswerRequest, Cutoff, InterviewSettings, Source
-from cheetsheet.glossary import (
+from livedeck.core import AnswerRequest, Cutoff, InterviewSettings, Source
+from livedeck.glossary import (
     build_stt_initial_prompt,
     extract_glossary_candidates,
     format_glossary_hints,
 )
-from cheetsheet.llm import _payload
-from cheetsheet.stt_eval import load_workspace_glossary, load_workspace_initial_prompt
-from cheetsheet.taxonomy import DEFAULT_TAG_REGISTRY
-from cheetsheet.workspace import Workspace
+from livedeck.llm import _payload
+from livedeck.stt_eval import load_workspace_glossary, load_workspace_initial_prompt
+from livedeck.taxonomy import DEFAULT_TAG_REGISTRY
+from livedeck.workspace import Workspace
 
 
 def test_extract_glossary_candidates_deterministic_and_clean():
@@ -87,7 +87,7 @@ def test_niihama_workspace_hybrid_routing_and_full_catalog():
     assert not any('転勤' in s.title for s in other_ranked)
 
     # Choice cards parser tolerates missing "候補1:" prefix and strips leaked char-count metadata
-    from cheetsheet.responders.choice_cards import parse_choice_cards
+    from livedeck.responders.choice_cards import parse_choice_cards
     parsed_choices = parse_choice_cards(
         'PB商品が強い地域スーパーで価格以外の提案ポイントを教えてください。 | 提案の具体性（22文字）\n'
         'ペーパードライバー向けの研修体制を具体的に教えてください。 | 研修への期待 (18字)\n'
@@ -121,8 +121,8 @@ def test_llm_payload_includes_title_and_cautions():
 
 
 def test_standalone_glossary_json_and_manual_reverse_question_record(tmp_path):
-    from cheetsheet.stt_client import LocalSTT
-    from cheetsheet.workspace import GlossaryEntry, Record, Records, WorkspaceConfig
+    from livedeck.stt_client import LocalSTT
+    from livedeck.workspace import GlossaryEntry, Record, Records, WorkspaceConfig
 
     ws = Workspace.create(tmp_path / 'ws', WorkspaceConfig(name='テストWS', target_id='acme'))
     ws.save_glossary([
@@ -161,8 +161,8 @@ def test_standalone_glossary_json_and_manual_reverse_question_record(tmp_path):
 
 
 def test_reverse_question_receives_cross_topic_history():
-    from cheetsheet.core import Speaker, Utterance
-    from cheetsheet.dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
+    from livedeck.core import Speaker, Utterance
+    from livedeck.dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
 
     state = DialogueState()
     state.record('t1', Utterance(Speaker.INTERVIEWER, 1, 2, '弊社の営業は1日4〜5店舗を巡回します。志望動機を教えてください。'))

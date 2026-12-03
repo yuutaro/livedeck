@@ -7,9 +7,9 @@ import string
 
 import pytest
 
-from cheetsheet.dialogue import is_backchannel
-from cheetsheet.fixed_cues import seed_default_cues
-from cheetsheet.i18n import (
+from livedeck.dialogue import is_backchannel
+from livedeck.fixed_cues import seed_default_cues
+from livedeck.i18n import (
     LOCALES_DIR,
     detect_system_language,
     get_language,
@@ -21,13 +21,13 @@ from cheetsheet.i18n import (
     set_language,
     tr,
 )
-from cheetsheet.responders.choice_cards import parse_choice_cards
-from cheetsheet.responders.cue_card import parse_cue_card
-from cheetsheet.responders.knowledge_card import parse_knowledge_card
-from cheetsheet.responders.strategy_card import parse_strategy_card
-from cheetsheet.stt import get_asr_spec
-from cheetsheet.stt_client import LocalSTT
-from cheetsheet.taxonomy import DEFAULT_TAG_REGISTRY, IntentTagSpec, localized_tag_label
+from livedeck.responders.choice_cards import parse_choice_cards
+from livedeck.responders.cue_card import parse_cue_card
+from livedeck.responders.knowledge_card import parse_knowledge_card
+from livedeck.responders.strategy_card import parse_strategy_card
+from livedeck.stt import get_asr_spec
+from livedeck.stt_client import LocalSTT
+from livedeck.taxonomy import DEFAULT_TAG_REGISTRY, IntentTagSpec, localized_tag_label
 
 _FORMATTER = string.Formatter()
 
@@ -63,7 +63,7 @@ def test_yaml_catalogs_have_matching_keys_and_placeholders():
 
 
 def test_system_language_detection_and_resolution(monkeypatch):
-    for var in ('LDC_UI_LANGUAGE', 'LC_ALL', 'LC_MESSAGES', 'LANG'):
+    for var in ('LIVEDECK_UI_LANGUAGE', 'LC_ALL', 'LC_MESSAGES', 'LANG'):
         monkeypatch.delenv(var, raising=False)
 
     monkeypatch.setenv('LANG', 'ja_JP.UTF-8')

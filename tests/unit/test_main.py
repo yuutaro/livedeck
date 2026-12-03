@@ -1,6 +1,6 @@
-"""Unit tests for desktop entrypoint helpers (`cheetsheet.__main__`)."""
+"""Unit tests for desktop entrypoint helpers (`livedeck.__main__`)."""
 
-from cheetsheet.__main__ import _configure_wayland_ime
+from livedeck.__main__ import _configure_wayland_ime
 
 
 def test_configure_wayland_ime_unsets_fcitx_when_plugin_missing():

@@ -2,8 +2,8 @@
 
 from PySide6.QtCore import QCoreApplication, QEvent
 
-from cheetsheet.tag_editor import TagSettingsWidget, _ColorPaletteDialog
-from cheetsheet.workspace import Workspace, WorkspaceConfig
+from livedeck.tag_editor import TagSettingsWidget, _ColorPaletteDialog
+from livedeck.workspace import Workspace, WorkspaceConfig
 
 
 def test_tag_settings_widget_edit_toggle_reset(tmp_path, qt_app):

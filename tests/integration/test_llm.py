@@ -5,9 +5,9 @@ from threading import Event, Thread
 
 import pytest
 
-from cheetsheet.core import Interview, InterviewSettings, Source, Speaker, Utterance
-from cheetsheet.llm import LLMConfig, LLMError, OpenAIAnswerModel, _Citations
-from cheetsheet.search import DocumentIndex
+from livedeck.core import Interview, InterviewSettings, Source, Speaker, Utterance
+from livedeck.llm import LLMConfig, LLMError, OpenAIAnswerModel, _Citations
+from livedeck.search import DocumentIndex
 
 
 @pytest.fixture

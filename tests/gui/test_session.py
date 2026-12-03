@@ -8,11 +8,11 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QSettings,
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from cheetsheet.audio import AudioSource, PlaybackStream
-from cheetsheet.core import AnswerDelta, InterviewSettings, Speaker
-from cheetsheet.gui import MainWindow
-from cheetsheet.search import DocumentIndex
-from cheetsheet.session import Session
+from livedeck.audio import AudioSource, PlaybackStream
+from livedeck.core import AnswerDelta, InterviewSettings, Speaker
+from livedeck.gui import MainWindow
+from livedeck.search import DocumentIndex
+from livedeck.session import Session
 
 
 class STT(QObject):
@@ -215,7 +215,7 @@ def test_auto_pause_and_manual_cut_share_one_pending_request(session):
 
 def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
     import hashlib
-    from cheetsheet.workspace import Record, Records, Workspace, WorkspaceConfig
+    from livedeck.workspace import Record, Records, Workspace, WorkspaceConfig
 
     session, stt, capture = session
     storage = QSettings(str(tmp_path / "test.ini"), QSettings.Format.IniFormat)
@@ -248,7 +248,7 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
                         sources=lambda: [AudioSource("desk.monitor", "通話用出力", True),
                                          AudioSource("usb-mic", "USB マイク", False)],
                         workspace_path=ws.root)
-    target = Path(os.getenv("CHEETSHEET_SCREENSHOTS", tmp_path))
+    target = Path(os.getenv("LIVEDECK_SCREENSHOTS", tmp_path))
     target.mkdir(parents=True, exist_ok=True)
     view = window.interview
     window.show()
@@ -353,8 +353,8 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
 
 
 def test_session_with_dialogue_analyzer_filters_backchannels_waits_and_merges_topic(session):
-    from cheetsheet.dialogue import build_analyzer
-    from cheetsheet.intent import IntentPlanner
+    from livedeck.dialogue import build_analyzer
+    from livedeck.intent import IntentPlanner
 
     session, stt, capture = session
     requests = []
@@ -369,7 +369,7 @@ def test_session_with_dialogue_analyzer_filters_backchannels_waits_and_merges_to
             yield AnswerDelta("一言: 案内専任を置いて列を分離した。")
 
     async def fallback_classify(_q, _h):
-        from cheetsheet.intent import Intent, IntentPart
+        from livedeck.intent import Intent, IntentPart
         return (IntentPart(Intent.EXPERIENCE, 0, len(_q)),)
 
     planner = IntentPlanner(fallback_classify, DummyModel)

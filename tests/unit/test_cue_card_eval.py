@@ -2,21 +2,21 @@ import asyncio
 import json
 from pathlib import Path
 
-from cheetsheet.analyzers import AnalyzerSpec
-from cheetsheet.core import AnswerDelta, AnswerRequest, Cutoff, Interview, InterviewSettings, Source, Speaker, Utterance
-from cheetsheet.cue_card_eval import evaluate_cue_card
-from cheetsheet.dialogue import (
+from livedeck.analyzers import AnalyzerSpec
+from livedeck.core import AnswerDelta, AnswerRequest, Cutoff, Interview, InterviewSettings, Source, Speaker, Utterance
+from livedeck.cue_card_eval import evaluate_cue_card
+from livedeck.dialogue import (
     AnalyzedPart,
     DialogueState,
     TurnAction,
     TurnAnalysis,
     extract_spoken_points_local,
 )
-from cheetsheet.eval_engine import check_gates, format_markdown, run_suite
-from cheetsheet.generation import analyze_and_generate
-from cheetsheet.intent import IntentPlanner
-from cheetsheet.llm import LLMConfig, _payload
-from cheetsheet.search import DocumentIndex
+from livedeck.eval_engine import check_gates, format_markdown, run_suite
+from livedeck.generation import analyze_and_generate
+from livedeck.intent import IntentPlanner
+from livedeck.llm import LLMConfig, _payload
+from livedeck.search import DocumentIndex
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SUITE = REPO_ROOT / 'eval' / 'suites' / 'default.json'

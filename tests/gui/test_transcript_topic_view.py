@@ -2,17 +2,17 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from cheetsheet.conversations import ConversationStore
-from cheetsheet.core import Speaker
-from cheetsheet.gui import ReplayPage
-from cheetsheet.transcript_layout import Fragment
-from cheetsheet.transcript_topics import (
+from livedeck.conversations import ConversationStore
+from livedeck.core import Speaker
+from livedeck.gui import ReplayPage
+from livedeck.transcript_layout import Fragment
+from livedeck.transcript_topics import (
     TopicMeta,
     build_topic_rows,
     list_transcript_layouts,
     load_session_topic_map,
 )
-from cheetsheet.workspace import Workspace
+from livedeck.workspace import Workspace
 
 
 def test_build_topic_rows_pairs_backchannels_beside_primary_speaker():
@@ -37,13 +37,13 @@ def test_build_topic_rows_pairs_backchannels_beside_primary_speaker():
     assert [(num, f.text) for num, f in rows[2].side_backchannels] == [(5, 'なるほど。')]
     assert rows[-1].is_topic_end is True
     # Topic color matches the primary tag's color ('experience' -> #71ddc1)
-    from cheetsheet.taxonomy import DEFAULT_TAG_REGISTRY
+    from livedeck.taxonomy import DEFAULT_TAG_REGISTRY
     assert rows[0].topic.color == DEFAULT_TAG_REGISTRY.style_for('experience')[1]
 
 
 def test_topic_chat_a_answer_badge_and_click_outside_clears_selection():
-    from cheetsheet.transcript_topics import NEUTRAL_TOPIC_COLOR
-    from cheetsheet.transcript_view import TranscriptView
+    from livedeck.transcript_topics import NEUTRAL_TOPIC_COLOR
+    from livedeck.transcript_view import TranscriptView
 
     app = QApplication.instance() or QApplication([])
     view = TranscriptView()
@@ -86,7 +86,7 @@ def test_topic_chat_a_answer_badge_and_click_outside_clears_selection():
 
 
 def test_initial_topic_placeholder_and_first_interim_stream():
-    from cheetsheet.transcript_view import TranscriptView
+    from livedeck.transcript_view import TranscriptView
 
     app = QApplication.instance() or QApplication([])
     view = TranscriptView()
@@ -169,8 +169,8 @@ def test_replay_page_defaults_to_topic_chat_a_and_renders_live_session():
 def test_dialogue_eval_page_side_by_side_comparison_and_report_roundtrip(tmp_path):
     from time import monotonic
     from PySide6.QtTest import QTest
-    from cheetsheet.dialogue_eval import load_dialogue_report, save_dialogue_report
-    from cheetsheet.dialogue_eval_view import DialogueEvalPage
+    from livedeck.dialogue_eval import load_dialogue_report, save_dialogue_report
+    from livedeck.dialogue_eval_view import DialogueEvalPage
 
     app = QApplication.instance() or QApplication([])
     ws = Workspace(Path('examples/workspaces/niihama-beverage'))

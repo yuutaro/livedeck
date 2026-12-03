@@ -1,7 +1,7 @@
 import asyncio
 
-from cheetsheet.core import AnswerDelta, Interview, InterviewSettings, Speaker, Utterance
-from cheetsheet.search import DocumentIndex
+from livedeck.core import AnswerDelta, Interview, InterviewSettings, Speaker, Utterance
+from livedeck.search import DocumentIndex
 
 
 def i(start, end, text):

@@ -9,12 +9,12 @@ import wave
 
 from PySide6.QtCore import QEventLoop, QSettings, QTimer
 
-from cheetsheet.audio import PulseCapture
-from cheetsheet.core import AnswerDelta, Speaker
-from cheetsheet.gui import MainWindow
-from cheetsheet.session import Session
-from cheetsheet.stt_client import LocalSTT
-from cheetsheet.workspace import Record, Records, Workspace, WorkspaceConfig
+from livedeck.audio import PulseCapture
+from livedeck.core import AnswerDelta, Speaker
+from livedeck.gui import MainWindow
+from livedeck.session import Session
+from livedeck.stt_client import LocalSTT
+from livedeck.workspace import Record, Records, Workspace, WorkspaceConfig
 
 
 def _run_until(predicate, timeout_ms: int = 5000):
@@ -59,7 +59,7 @@ def test_audio_replay_e2e_runs_full_pipeline_and_writes_snapshot(tmp_path, qt_ap
 
     root = Path(__file__).resolve().parents[2]
     code = (
-        'from cheetsheet.stt_worker import run_worker; import sys; '
+        'from livedeck.stt_worker import run_worker; import sys; '
         'raise SystemExit(run_worker(lambda: lambda pcm: "受付改善について教えてください" if pcm[1] == 16 else "はい承知しました", sys.stdin, sys.stdout))'
     )
     stt = LocalSTT(root, command=(sys.executable, '-c', code))
@@ -103,7 +103,7 @@ def test_audio_replay_e2e_runs_full_pipeline_and_writes_snapshot(tmp_path, qt_ap
         doc = json.loads(snap_path.read_text(encoding='utf-8'))
         assert doc['completed'] is True
         assert doc['workspace'] == 'ws-e2e'
-        assert doc['generated_by'] == 'src/cheetsheet/session.py'
+        assert doc['generated_by'] == 'src/livedeck/session.py'
         assert doc['summary']['utterance_count'] >= 1
         assert len(doc['transcript']) >= 1
     finally:
