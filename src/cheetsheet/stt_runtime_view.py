@@ -10,6 +10,7 @@ from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -32,6 +33,7 @@ from .stt_runtime import (
     read_stt_runtime_info,
     remove_stt_runtime,
     test_external_stt_connection,
+    write_error_log_txt,
 )
 
 
@@ -71,6 +73,7 @@ class SttRuntimeWidget(QFrame):
         self._runner = runner
         self._has_nvidia_gpu = detect_nvidia_gpu() if has_nvidia_gpu is None else bool(has_nvidia_gpu)
         self._worker: SttRuntimeSetupWorker | None = None
+        self._last_error_logs: list[str] = []
 
         self.setStyleSheet(
             'QFrame { background: #1a212b; border: 1px solid #2b3544; border-radius: 7px; }'
@@ -124,17 +127,30 @@ class SttRuntimeWidget(QFrame):
         lay.addLayout(device_row)
 
         self.progress = QProgressBar()
-        self.progress.setRange(0, 100)
+        self.progress.setRange(0, 0)
         self.progress.setFixedHeight(10)
         self.progress.setTextVisible(False)
         self.progress.hide()
         lay.addWidget(self.progress)
 
+        status_row = QHBoxLayout()
+        status_row.setSpacing(8)
         self.status_lbl = QLabel('')
         self.status_lbl.setWordWrap(True)
         self.status_lbl.setStyleSheet('color: #b7c4d6; font-size: 12px;')
         self.status_lbl.hide()
-        lay.addWidget(self.status_lbl)
+        status_row.addWidget(self.status_lbl, 1)
+        self.save_log_btn = QPushButton()
+        self.save_log_btn.clicked.connect(self._on_save_log_clicked)
+        self.save_log_btn.hide()
+        status_row.addWidget(self.save_log_btn)
+        lay.addLayout(status_row)
+
+        self.log_preview_lbl = QLabel('')
+        self.log_preview_lbl.setWordWrap(True)
+        self.log_preview_lbl.setStyleSheet('color: #8f9baa; font-size: 11px; font-family: monospace;')
+        self.log_preview_lbl.hide()
+        lay.addWidget(self.log_preview_lbl)
 
         self.retranslate()
 
@@ -163,6 +179,7 @@ class SttRuntimeWidget(QFrame):
         self.title_lbl.setText(tr('stt_runtime.section_title'))
         self.cancel_btn.setText(tr('stt_runtime.btn_cancel'))
         self.remove_btn.setText(tr('stt_runtime.btn_remove'))
+        self.save_log_btn.setText(tr('stt_runtime.btn_save_error_log'))
         self.device_lbl.setText(tr('stt_runtime.device_label'))
         auto_label = (
             tr('stt_runtime.device_auto_cuda')
@@ -234,10 +251,14 @@ class SttRuntimeWidget(QFrame):
     def _on_setup_clicked(self) -> None:
         if self._worker is not None and self._worker.isRunning():
             return
-        self.progress.setValue(5)
+        self._last_error_logs = []
+        self.save_log_btn.hide()
+        self.progress.setRange(0, 0)
         self.status_lbl.setText(tr('stt_runtime.stage_venv'))
         self.status_lbl.setStyleSheet('color: #b7c4d6; font-size: 12px;')
         self.status_lbl.show()
+        self.log_preview_lbl.setText('')
+        self.log_preview_lbl.hide()
         worker = SttRuntimeSetupWorker(
             self._profile_id,
             venv_dir=self._venv_dir,
@@ -247,6 +268,7 @@ class SttRuntimeWidget(QFrame):
             parent=self,
         )
         worker.progress.connect(self._on_progress)
+        worker.log_line.connect(self._on_log_line)
         worker.finished_ok.connect(self._on_finished)
         worker.failed.connect(self._on_failed)
         worker.cancelled.connect(self._on_cancelled)
@@ -254,26 +276,51 @@ class SttRuntimeWidget(QFrame):
         self.refresh()
         worker.start()
 
+    def _on_log_line(self, line: str) -> None:
+        self._last_error_logs.append(line)
+        self.log_preview_lbl.setText(line[-140:])
+        self.log_preview_lbl.show()
+
+    def save_error_log(self, path: Path) -> Path:
+        return write_error_log_txt(path, 'LDC STT Runtime Setup Error Log', self._last_error_logs)
+
+    def _on_save_log_clicked(self) -> None:
+        selected, _ = QFileDialog.getSaveFileName(
+            self,
+            tr('stt_runtime.save_error_log_title'),
+            'ldc-stt-runtime-error.txt',
+            'Text Files (*.txt);;All Files (*)',
+        )
+        if selected:
+            saved = self.save_error_log(Path(selected))
+            self.log_preview_lbl.setText(tr('stt_runtime.error_log_saved', path=str(saved)))
+            self.log_preview_lbl.show()
+
     def _on_cancel_clicked(self) -> None:
         if self._worker is not None and self._worker.isRunning():
             self._worker.cancel()
 
     def _on_remove_clicked(self) -> None:
         remove_stt_runtime(self._venv_dir)
+        self.save_log_btn.hide()
+        self.log_preview_lbl.hide()
         self.status_lbl.setText(tr('stt_runtime.status_removed'))
         self.status_lbl.setStyleSheet('color: #b7c4d6; font-size: 12px;')
         self.status_lbl.show()
         self.refresh()
         self.runtime_changed.emit()
 
-    def _on_progress(self, pct: int, stage: str) -> None:
-        self.progress.setValue(max(0, min(100, pct)))
+    def _on_progress(self, _pct: int, stage: str) -> None:
         key = f'stt_runtime.stage_{stage}'
         self.status_lbl.setText(tr(key))
         self.status_lbl.show()
 
     def _on_finished(self, _py_path: str) -> None:
         self._worker = None
+        self.progress.setRange(0, 100)
+        self.progress.setValue(100)
+        self.save_log_btn.hide()
+        self.log_preview_lbl.hide()
         self.status_lbl.setText(tr('stt_runtime.stage_done'))
         self.status_lbl.setStyleSheet('color: #5ce1a3; font-size: 12px;')
         self.status_lbl.show()
@@ -281,14 +328,23 @@ class SttRuntimeWidget(QFrame):
         self.runtime_changed.emit()
 
     def _on_failed(self, error: str) -> None:
+        if self._worker is not None and self._worker.log_lines:
+            self._last_error_logs = list(self._worker.log_lines)
+        elif not self._last_error_logs:
+            self._last_error_logs = [f'ERROR: {error}']
         self._worker = None
+        self.progress.setRange(0, 100)
         self.status_lbl.setText(tr('stt_runtime.status_failed', error=error))
         self.status_lbl.setStyleSheet('color: #ff627d; font-size: 12px;')
         self.status_lbl.show()
+        self.save_log_btn.show()
         self.refresh()
 
     def _on_cancelled(self) -> None:
         self._worker = None
+        self.progress.setRange(0, 100)
+        self.save_log_btn.hide()
+        self.log_preview_lbl.hide()
         self.status_lbl.setText(tr('stt_runtime.status_cancelled'))
         self.status_lbl.setStyleSheet('color: #f0b84c; font-size: 12px;')
         self.status_lbl.show()

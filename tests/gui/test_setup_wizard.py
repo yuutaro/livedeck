@@ -77,12 +77,13 @@ def test_wizard_language_switch_llm_test_audio_meter_and_new_workspace(qt_app, t
         # Default language on fresh wizard is English
         assert get_language() == 'en'
         assert wiz.lang_en_radio.isChecked() is True
-        assert 'Setup Wizard' in wiz.windowTitle()
+        assert wiz.windowTitle() == 'Setup Wizard'
 
         # Step 1: instant language toggle updates Step 3 model manager & Step 4 system default
         wiz.lang_ja_radio.setChecked(True)
         assert get_language() == 'ja'
-        assert 'セットアップウィザード' in wiz.windowTitle()
+        assert wiz.windowTitle() == 'Setup Wizard'
+        assert 'ステップ' in wiz.step_label.text()
         assert '保存先フォルダ' in wiz.model_manager.path_label.text()
         assert wiz.model_manager._rows['qwen3-asr-1.7b']['dl_btn'].text() == 'ダウンロード'
         assert wiz.model_manager._rows['qwen3-asr-1.7b']['rec_badge'].text() == '推奨'

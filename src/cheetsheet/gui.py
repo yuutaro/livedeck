@@ -338,7 +338,7 @@ class SettingsPage(QWidget):
         self.thinking_warn.setWordWrap(True)
         self.thinking_warn.setStyleSheet('color: #fcb700; font-size: 12px;')
         self.thinking_warn.hide()
-        self.key = QLineEdit(os.environ.get("OPENAI_API_KEY", ""))
+        self.key = QLineEdit(os.environ.get("LDC_LLM_API_KEY", ""))
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         self.key.setPlaceholderText(tr('settings.llm_key_placeholder'))
         _add_tip_row(tr('settings.llm_url_label'), self.url, tr('settings.llm_url_tooltip'))
@@ -468,7 +468,23 @@ class SettingsPage(QWidget):
         layout.addStretch()
         self._toast = _ToastOverlay(self)
         self.notice = self._toast.text_label
+        self._install_no_wheel_filter()
         self.refresh_sources()
+
+    def _install_no_wheel_filter(self):
+        from PySide6.QtCore import QEvent, QObject
+
+        class _NoWheelFilter(QObject):
+            def eventFilter(self, watched, event):
+                if event.type() == QEvent.Type.Wheel:
+                    event.ignore()
+                    return True
+                return super().eventFilter(watched, event)
+
+        self._no_wheel_filter = _NoWheelFilter(self)
+        for widget in (*self.findChildren(QComboBox), *self.findChildren(QSpinBox)):
+            widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            widget.installEventFilter(self._no_wheel_filter)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -980,12 +996,12 @@ class PipelineStatusPanel(QWidget):
         }),
         'refiner_u': ('Refiner(応)', {
             'idle': ('待機', '#9aa5b5', '#202630'),
-            'bypass': ('0ms', '#8f9baa', '#202630'),
+            'bypass': (tr('pipeline.no_llm_badge'), '#8f9baa', '#202630'),
             'running': ('整形中', '#64d2b4', '#182b27'),
         }),
         'refiner_i': ('Refiner(面)', {
             'idle': ('待機', '#9aa5b5', '#202630'),
-            'bypass': ('0ms', '#8f9baa', '#202630'),
+            'bypass': (tr('pipeline.no_llm_badge'), '#8f9baa', '#202630'),
             'running': ('整形中', '#8f8dff', '#22213b'),
         }),
         'analyzer': ('Analyzer', {

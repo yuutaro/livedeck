@@ -124,8 +124,9 @@ def _default_run_subprocess(
     cmd: list[str],
     *,
     is_cancelled: Callable[[], bool] | None = None,
+    log_cb: Callable[[str], None] | None = None,
 ) -> tuple[int, str]:
-    """Run a subprocess, polling for cancellation so the UI can abort cleanly."""
+    """Run a subprocess, streaming output lines and polling for cancellation."""
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -134,7 +135,7 @@ def _default_run_subprocess(
         encoding='utf-8',
         errors='replace',
     )
-    tail: deque[str] = deque(maxlen=40)
+    lines: list[str] = []
     try:
         while True:
             if is_cancelled is not None and is_cancelled():
@@ -146,14 +147,33 @@ def _default_run_subprocess(
                 raise RuntimeSetupCancelled('STT runtime setup cancelled by user.')
             line = proc.stdout.readline() if proc.stdout is not None else ''
             if line:
-                tail.append(line.rstrip())
+                cleaned = line.rstrip()
+                if cleaned:
+                    lines.append(cleaned)
+                    if log_cb is not None:
+                        log_cb(cleaned)
             elif proc.poll() is not None:
                 break
         rc = proc.wait()
-        return rc, '\n'.join(tail)
+        return rc, '\n'.join(lines)
     finally:
         if proc.stdout is not None:
             proc.stdout.close()
+
+
+def write_error_log_txt(path: Path, title: str, lines: list[str]) -> Path:
+    """Write a diagnostic error log report to a UTF-8 `.txt` file."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    header = [
+        f'=== {title} ===',
+        f'Timestamp (UTC): {datetime.now(timezone.utc).isoformat()}',
+        f'Platform: {sys.platform}',
+        f'Python: {sys.version.splitlines()[0]}',
+        '',
+    ]
+    target.write_text('\n'.join(header + lines) + '\n', encoding='utf-8')
+    return target
 
 
 def setup_stt_runtime_sync(
@@ -163,6 +183,7 @@ def setup_stt_runtime_sync(
     uv_bin: Path | None = None,
     use_cuda: bool | None = None,
     progress_cb: Callable[[int, str], None] | None = None,
+    log_cb: Callable[[str], None] | None = None,
     is_cancelled: Callable[[], bool] | None = None,
     runner: Callable[[list[str]], tuple[int, str]] | None = None,
 ) -> Path:
@@ -189,10 +210,16 @@ def setup_stt_runtime_sync(
     def _run(cmd: list[str]) -> None:
         if is_cancelled is not None and is_cancelled():
             raise RuntimeSetupCancelled('STT runtime setup cancelled by user.')
+        if log_cb is not None:
+            log_cb(f'$ {" ".join(cmd)}')
         if runner is not None:
             rc, out = runner(cmd)
+            if out and log_cb is not None:
+                for line in out.splitlines():
+                    if line.strip():
+                        log_cb(line.strip())
         else:
-            rc, out = _default_run_subprocess(cmd, is_cancelled=is_cancelled)
+            rc, out = _default_run_subprocess(cmd, is_cancelled=is_cancelled, log_cb=log_cb)
         if rc != 0:
             snippet = out.strip().splitlines()[-1] if out.strip() else f'exit code {rc}'
             raise RuntimeError(f'Command failed ({cmd[0]}): {snippet}')
@@ -233,6 +260,7 @@ class SttRuntimeSetupWorker(QThread):
     """Background Qt worker that builds the managed local STT runtime via `uv`."""
 
     progress = Signal(int, str)
+    log_line = Signal(str)
     finished_ok = Signal(str)
     failed = Signal(str)
     cancelled = Signal()
@@ -254,9 +282,14 @@ class SttRuntimeSetupWorker(QThread):
         self._use_cuda = use_cuda
         self._runner = runner
         self._cancel_requested = False
+        self.log_lines: list[str] = []
 
     def cancel(self) -> None:
         self._cancel_requested = True
+
+    def _record_log(self, line: str) -> None:
+        self.log_lines.append(line)
+        self.log_line.emit(line)
 
     def run(self) -> None:
         try:
@@ -266,6 +299,7 @@ class SttRuntimeSetupWorker(QThread):
                 uv_bin=self._uv_bin,
                 use_cuda=self._use_cuda,
                 progress_cb=lambda pct, stage: self.progress.emit(pct, stage),
+                log_cb=self._record_log,
                 is_cancelled=lambda: self._cancel_requested,
                 runner=self._runner,
             )
@@ -273,6 +307,7 @@ class SttRuntimeSetupWorker(QThread):
         except RuntimeSetupCancelled:
             self.cancelled.emit()
         except Exception as exc:
+            self._record_log(f'ERROR: {exc}')
             self.failed.emit(str(exc))
 
 
@@ -287,7 +322,7 @@ def test_external_stt_connection(
     if not url:
         return False, 0, 'Base URL is empty.'
     t0 = monotonic_ns()
-    key = api_key.strip() or os.getenv('OPENAI_API_KEY', '').strip()
+    key = api_key.strip() or os.getenv('LDC_STT_API_KEY', '').strip()
     headers = {'Authorization': f'Bearer {key}'} if key else {}
     probe_urls = [f'{url}/models']
     if url.endswith('/v1'):

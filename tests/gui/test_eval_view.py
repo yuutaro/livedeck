@@ -71,8 +71,8 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
         assert 'vad_region_v1（既定）' in seg_texts
         vad_idx = window.settings.stt_segmenter.findData('vad_region_v1')
         assert window.settings.stt_segmenter.itemData(vad_idx, Qt.ItemDataRole.ToolTipRole)
-        assert window.settings.selected_interviewer_silence_ms() == 500
-        assert '--interviewer-silence-ms' in stt.command and '500' in stt.command
+        assert window.settings.selected_interviewer_silence_ms() == 900
+        assert '--interviewer-silence-ms' in stt.command and '900' in stt.command
         assert not window.settings.silence_reset_btn.isEnabled()
         window.settings.interviewer_silence_ms.setValue(650)
         window.settings._on_stt_silence_changed()
@@ -80,7 +80,7 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
         assert window.settings.silence_reset_btn.isEnabled()
         assert '650' in stt.command
         window.settings._reset_stt_silence()
-        assert window.settings.selected_interviewer_silence_ms() == 500
+        assert window.settings.selected_interviewer_silence_ms() == 900
         assert window.stt_eval_page.cap_sec_spin.value() == 45.0
         assert window.settings.selected_analyzer() == DEFAULT_ANALYZER
 

@@ -34,8 +34,8 @@ ResponseMode = Literal[
 ]
 
 RESPONSE_MODE_LABELS: dict[ResponseMode, str] = {
-    'no_action': '応答不要（0ms スキップ）',
-    'fixed_script': '固定台本（0ms 表示）',
+    'no_action': '応答不要（LLM非依存・スキップ）',
+    'fixed_script': '固定台本（LLM非依存・即時表示）',
     'strategy_card': '回答骨子カード（LLM · コア方針）',
     'cue_card': 'カンペ生成（LLM · 話し出し）',
     'knowledge_card': '専門解説（LLM · 図解/比較）',

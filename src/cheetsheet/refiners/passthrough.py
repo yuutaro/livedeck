@@ -10,7 +10,7 @@ from . import RefinerSpec, register_refiner
 
 PASSTHROUGH_REFINER_SPEC = RefinerSpec(
     id='passthrough',
-    label='Passthrough (0ms / no LLM)',
+    label='Passthrough (No LLM)',
     description='Projects committed STT chunks 1:1 into SpeechUnits without merging or editing.',
     requires_llm=False,
     timeout_s=1.0,

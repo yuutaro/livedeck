@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import shutil
 import threading
+import traceback
 
 from PySide6.QtCore import QThread, Signal
 
@@ -335,6 +336,7 @@ class ModelDownloadWorker(QThread):
         self._root = root
         self._snapshot_download_fn = snapshot_download_fn
         self._cancel_event = threading.Event()
+        self.last_error_details: list[str] = []
 
     def cancel(self) -> None:
         self._cancel_event.set()
@@ -354,6 +356,12 @@ class ModelDownloadWorker(QThread):
         except ModelDownloadCancelled:
             self.cancelled.emit(self.model_id)
         except Exception as exc:
+            self.last_error_details = [
+                f'Model ID: {self.model_id}',
+                f'Error: {exc}',
+                '',
+                traceback.format_exc().rstrip(),
+            ]
             self.failed.emit(self.model_id, str(exc))
         else:
             self.finished_ok.emit(self.model_id, str(path))

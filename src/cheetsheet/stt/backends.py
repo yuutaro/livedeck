@@ -88,7 +88,7 @@ def _build_openai_api(cfg: ASRConfig):
     if not cfg.base_url:
         raise ValueError('openai_api backend requires base_url.')
     model_id = cfg.model or 'whisper-1'
-    key = cfg.api_key or os.getenv('OPENAI_API_KEY', '')
+    key = cfg.api_key or os.getenv('LDC_STT_API_KEY', '')
     return load_openai_api(
         cfg.base_url,
         model_id,

@@ -476,7 +476,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model-dir", type=Path, help="Local Kotoba-Whisper model directory (for --backend kotoba)")
     parser.add_argument("--model", default="", help="Model ID for faster_whisper or openai_api")
     parser.add_argument("--base-url", default="", help="Base URL for OpenAI-compatible transcription API")
-    parser.add_argument("--api-key", default="", help="API key for OpenAI-compatible transcription API (falls back to OPENAI_API_KEY)")
+    parser.add_argument("--api-key", default="", help="API key for OpenAI-compatible transcription API (falls back to LDC_STT_API_KEY)")
     parser.add_argument("--compute-type", default="", help="faster-whisper compute type (e.g. int8, float16)")
     parser.add_argument("--language", default="auto", help="ASR language code ('auto', 'ja', 'en', ...)")
     parser.add_argument("--initial-prompt", default="", help="Optional vocabulary/domain hint prompt")
@@ -505,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
             model_dir=args.model_dir,
             model=args.model,
             base_url=args.base_url,
-            api_key=args.api_key or os.getenv("LDC_STT_API_KEY", "") or os.getenv("OPENAI_API_KEY", ""),
+            api_key=args.api_key or os.getenv("LDC_STT_API_KEY", ""),
             compute_type=args.compute_type,
             language=args.language,
             initial_prompt=args.initial_prompt,

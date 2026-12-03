@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -27,6 +28,7 @@ from .model_manager import (
     list_models,
 )
 from .paths import models_dir
+from .stt_runtime import write_error_log_txt
 
 
 class ModelManagerWidget(QWidget):
@@ -48,6 +50,7 @@ class ModelManagerWidget(QWidget):
         self._confirm_delete = confirm_delete
         self._worker: ModelDownloadWorker | None = None
         self._active_model_id: str | None = None
+        self._last_error_logs: list[str] = []
         self._rows: dict[str, dict[str, QWidget]] = {}
 
         root_layout = QVBoxLayout(self)
@@ -71,11 +74,18 @@ class ModelManagerWidget(QWidget):
         self.progress_bar.hide()
         root_layout.addWidget(self.progress_bar)
 
+        status_row = QHBoxLayout()
+        status_row.setSpacing(8)
         self.status_label = QLabel('')
         self.status_label.setStyleSheet('color: #aab3bf; font-size: 12px;')
         self.status_label.setWordWrap(True)
         self.status_label.hide()
-        root_layout.addWidget(self.status_label)
+        status_row.addWidget(self.status_label, 1)
+        self.save_log_btn = QPushButton(tr('stt_runtime.btn_save_error_log'))
+        self.save_log_btn.clicked.connect(self._on_save_log_clicked)
+        self.save_log_btn.hide()
+        status_row.addWidget(self.save_log_btn)
+        root_layout.addLayout(status_row)
 
         self.refresh()
 
@@ -146,6 +156,7 @@ class ModelManagerWidget(QWidget):
     def retranslate(self) -> None:
         storage_root = models_dir() if self._models_root is None else Path(self._models_root)
         self.path_label.setText(tr('models.storage_path', path=str(storage_root)))
+        self.save_log_btn.setText(tr('stt_runtime.btn_save_error_log'))
         for refs in self._rows.values():
             if refs['rec_badge'] is not None:
                 refs['rec_badge'].setText(tr('models.badge_recommended'))
@@ -207,6 +218,8 @@ class ModelManagerWidget(QWidget):
         if self.is_downloading:
             return
         self._active_model_id = model_id
+        self._last_error_logs = []
+        self.save_log_btn.hide()
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
         self.status_label.setText(tr('models.status_starting', model=model_id))
@@ -262,10 +275,30 @@ class ModelManagerWidget(QWidget):
         self.refresh()
 
     def _on_failed(self, model_id: str, error: str) -> None:
+        if self._worker is not None and self._worker.last_error_details:
+            self._last_error_logs = list(self._worker.last_error_details)
+        else:
+            self._last_error_logs = [f'Model ID: {model_id}', f'Error: {error}']
         self._finish_worker()
         self.status_label.setText(tr('models.status_failed', model=model_id, error=error))
         self.status_label.show()
+        self.save_log_btn.show()
         self.refresh()
+
+    def save_error_log(self, path: Path) -> Path:
+        return write_error_log_txt(path, 'LDC STT Model Download Error Log', self._last_error_logs)
+
+    def _on_save_log_clicked(self) -> None:
+        selected, _ = QFileDialog.getSaveFileName(
+            self,
+            tr('stt_runtime.save_error_log_title'),
+            'ldc-stt-model-error.txt',
+            'Text Files (*.txt);;All Files (*)',
+        )
+        if selected:
+            saved = self.save_error_log(Path(selected))
+            self.status_label.setText(tr('stt_runtime.error_log_saved', path=str(saved)))
+            self.status_label.show()
 
     def _delete_clicked(self, model_id: str) -> None:
         if self.is_downloading:

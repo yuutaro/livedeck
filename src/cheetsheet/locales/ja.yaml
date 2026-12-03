@@ -52,8 +52,8 @@ kind:
   knowledge: "専門知識"
 
 response_mode:
-  no_action: "応答不要（0ms スキップ）"
-  fixed_script: "固定台本（0ms 表示）"
+  no_action: "応答不要（LLM非依存・スキップ）"
+  fixed_script: "固定台本（LLM非依存）"
   strategy_card: "回答骨子カード（LLM · コア方針）"
   cue_card: "カンペ生成（LLM · 話し出し）"
   knowledge_card: "専門解説（LLM · 図解/比較）"
@@ -76,7 +76,7 @@ settings:
   llm_model_tooltip: "文章整形・話題解析・回答案生成に使用する LLM のモデル ID を指定します。"
   llm_key_label: "API キー"
   llm_key_placeholder: "認証不要なら空欄・ディスクには保存しません"
-  llm_key_tooltip: "接続先 API の認証キーです。ディスクには保存せず起動中のメモリ内でのみ保持します（環境変数 OPENAI_API_KEY から自動読込）。"
+  llm_key_tooltip: "接続先 API の認証キーです。ディスクには保存せず起動中のメモリ内でのみ保持します（環境変数 LDC_LLM_API_KEY から自動読込）。"
   disable_thinking: "対応する Qwen API の推論モードを無効にする"
   disable_thinking_tooltip: "Qwen3 系の思考トークン（thinking）出力を無効化し、面接中の応答速度を優先します。"
   test_llm: "接続テスト"
@@ -188,10 +188,10 @@ transcript:
   state_diff: "[差分]"
 
 answer:
-  no_action_title: "応答不要（カンペ生成スキップ · 0ms）"
+  no_action_title: "応答不要（カンペ生成スキップ · LLM非依存）"
   no_action_body: "接続確認・感想・面接官の説明など、応募者への新しい質問を含まない発話です。"
-  fixed_phrase_header: "定型フレーズ（そのまま読み上げ · 0ms）"
-  fixed_script_header: "固定台本（事前用意 · 0ms表示）"
+  fixed_phrase_header: "定型フレーズ（そのまま読み上げ · LLM非依存）"
+  fixed_script_header: "固定台本（事前用意 · LLM非依存）"
   strategy_heading: "回答の軸（コア方針）"
   strategy_points_heading: "話す要素"
   cue_hook_heading: "一言目（話し出し）"
@@ -337,7 +337,7 @@ workspace:
   records_source_deleted: "出典: {path}（削除済み）"
   records_none: "表示するレコードがありません"
   session_detail_meta: "ID: {id} · 開始: {when} · 発話 {units}件 · 話題 {topics}件 · 回答案 {answers}件"
-  tag_script_meta: "ファイル: {path} · {chars}字（0ms即反映）"
+  tag_script_meta: "ファイル: {path} · {chars}字（LLM非依存）"
   glossary_add: "+ 行を追加"
   glossary_delete: "選択行を削除"
   glossary_save: "辞書を保存"
@@ -397,13 +397,13 @@ tags:
 
 cues:
   self_intro:
-    description: "面接冒頭で自己紹介を求められたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。未作成の場合は、資料（profile / self_intro）をもとに AI が回答骨子カードを自動生成します。"
+    description: "面接冒頭で自己紹介を求められたとき、AI 生成を待たずにそのまま表示する固定台本（LLM非依存）です。未作成の場合は、資料（profile / self_intro）をもとに AI が回答骨子カードを自動生成します。"
   opening:
-    description: "面接冒頭の挨拶・接続確認に対して 0ms でそのまま表示する固定台本です。"
+    description: "面接冒頭の挨拶・接続確認に対してそのまま表示する固定台本（LLM非依存）です。"
   closing:
-    description: "面接終了時の挨拶に対して 0ms でそのまま表示する固定台本です。"
+    description: "面接終了時の挨拶に対してそのまま表示する固定台本（LLM非依存）です。"
   generic:
-    description: "「{label}」タグが検出されたとき、AI 生成を待たずに 0ms でそのまま表示する固定台本です。"
+    description: "「{label}」タグが検出されたとき、AI 生成を待たずにそのまま表示する固定台本（LLM非依存）です。"
     template: "# {label}\n\nここに話す内容を入力してください。\n"
 
 session:
@@ -463,7 +463,7 @@ models:
   delete_confirm_body: "{model} のローカルモデルファイルを削除しますか？"
 
 wizard:
-  window_title: "LDC 初回セットアップウィザード"
+  window_title: "Setup Wizard"
   step_indicator: "ステップ {current} / {total}: {title}"
   btn_back: "戻る"
   btn_next: "次へ"
@@ -477,7 +477,7 @@ wizard:
   step2_desc: "OpenAI 互換の LLM 接続先（OpenAI / Gemini / Ollama / vLLM 等）を設定します。"
   step2_url_label: "API ベース URL"
   step2_key_label: "API キー"
-  step2_key_placeholder: "空欄の場合は環境変数 OPENAI_API_KEY を使用"
+  step2_key_placeholder: "空欄の場合は環境変数 LDC_LLM_API_KEY を使用"
   step2_model_label: "モデル名"
   step2_thinking_check: "Qwen の Thinking モードを無効化（低遅延のため推奨）"
   step2_test_btn: "接続テスト"
@@ -528,6 +528,9 @@ stt_runtime:
   btn_reinstall: "再構築"
   btn_cancel: "キャンセル"
   btn_remove: "削除"
+  btn_save_error_log: "エラーログを保存 (.txt)"
+  save_error_log_title: "エラーログを保存"
+  error_log_saved: "エラーログを保存しました: {path}"
   stage_venv: "専用の Python 3.12 環境を作成中…"
   stage_torch_cuda: "PyTorch (CUDA GPU 版) をインストール中…"
   stage_torch_cpu: "PyTorch (CPU 版) をインストール中…"
@@ -543,7 +546,7 @@ stt_runtime:
   ext_model_label: "STT モデル名"
   ext_model_placeholder: "例: whisper-1 または Qwen/Qwen3-ASR-1.7B"
   ext_key_label: "API キー（任意）"
-  ext_key_placeholder: "ローカルサーバーや環境変数 OPENAI_API_KEY を使う場合は空欄"
+  ext_key_placeholder: "ローカルサーバーや環境変数 LDC_STT_API_KEY を使う場合は空欄"
   ext_test_btn: "STT 接続テスト"
   ext_testing: "STT サーバーへ接続テスト中…"
   ext_test_ok: "接続成功 ({ms} ms)"
@@ -574,3 +577,6 @@ thinking:
   medium: "Medium（本番非推奨）"
   high: "High（本番非推奨）"
   warn_live: "本番面接での利用は非推奨です：思考モードにより応答遅延が増加します。"
+
+pipeline:
+  no_llm_badge: "LLM非依存"

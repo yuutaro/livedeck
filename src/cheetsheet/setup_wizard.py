@@ -13,7 +13,7 @@ from time import monotonic_ns
 
 import httpx
 from openai import APIError, AsyncOpenAI, DefaultAsyncHttpxClient
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSpinBox,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -70,7 +71,7 @@ def _default_connection_test(url: str, model: str, api_key: str) -> tuple[bool, 
     async def _ping() -> None:
         async with AsyncOpenAI(
             base_url=cfg.base_url,
-            api_key=cfg.api_key or os.getenv('OPENAI_API_KEY', '') or 'EMPTY',
+            api_key=cfg.api_key or os.getenv('LDC_LLM_API_KEY', '') or 'EMPTY',
             max_retries=0,
             timeout=cfg.timeout_s,
             http_client=DefaultAsyncHttpxClient(follow_redirects=False),
@@ -145,7 +146,10 @@ class SetupWizard(QDialog):
         self.resize(680, 560)
         self.setStyleSheet(
             'QDialog { background: #161b22; color: #f1f3f6; }'
-            'QLabel { color: #e2e8f0; }'
+            'QScrollArea { background: #161b22; border: none; }'
+            'QScrollArea > QWidget > QWidget { background: #161b22; }'
+            'QLabel { color: #e2e8f0; background: transparent; }'
+            'QRadioButton, QCheckBox { color: #e2e8f0; background: transparent; }'
             'QLineEdit, QComboBox { background: #1d242e; color: #f1f3f6; border: 1px solid #303a49;'
             ' border-radius: 6px; padding: 6px 8px; }'
             'QPushButton { background: #26303d; color: #f1f3f6; border: 1px solid #364355;'
@@ -202,6 +206,18 @@ class SetupWizard(QDialog):
 
         self._retranslate()
         self._set_step(0)
+
+        class _NoWheelFilter(QObject):
+            def eventFilter(self, watched, event):
+                if event.type() == QEvent.Type.Wheel:
+                    event.ignore()
+                    return True
+                return super().eventFilter(watched, event)
+
+        self._no_wheel_filter = _NoWheelFilter(self)
+        for widget in (*self.findChildren(QComboBox), *self.findChildren(QSpinBox)):
+            widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            widget.installEventFilter(self._no_wheel_filter)
 
     # ------------------------------------------------------------------
     # Step builders
@@ -288,7 +304,9 @@ class SetupWizard(QDialog):
         scroll = QScrollArea()
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
+        scroll.viewport().setStyleSheet('background: #161b22;')
         page = QWidget()
+        page.setStyleSheet('background: #161b22;')
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 8, 8, 8)
         lay.setSpacing(10)

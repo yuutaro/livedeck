@@ -324,3 +324,59 @@ def test_wizard_thinking_warning_and_local_model_persistence(tmp_path: Path):
     finally:
         wiz.close()
         set_language(prev_lang)
+
+
+def test_issues_67_69_72_74_75(tmp_path: Path, monkeypatch):
+    _app()
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from cheetsheet.gui import SettingsPage
+    from cheetsheet.i18n import tr
+    from cheetsheet.model_manager_view import ModelManagerWidget
+    from cheetsheet.stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS
+    from cheetsheet.stt_runtime_view import SttRuntimeWidget
+
+    # #75: default interviewer silence is 900ms
+    assert DEFAULT_INTERVIEWER_SILENCE_MS == 900
+
+    # #74: No LLM / LLM非依存 labels
+    assert tr('pipeline.no_llm_badge', lang='en') == 'No LLM'
+    assert tr('pipeline.no_llm_badge', lang='ja') == 'LLM非依存'
+    assert tr('wizard.window_title', lang='ja') == 'Setup Wizard'
+    assert tr('wizard.window_title', lang='en') == 'Setup Wizard'
+
+    # #67: LDC_LLM_API_KEY is used instead of OPENAI_API_KEY
+    monkeypatch.setenv('OPENAI_API_KEY', 'should-not-be-loaded')
+    monkeypatch.setenv('LDC_LLM_API_KEY', 'ldc-specific-key')
+    storage = TomlSettings(tmp_path / 'settings.toml')
+    page = SettingsPage(storage, sources=lambda: [], playback_streams=lambda: [])
+    assert page.key.text() == 'ldc-specific-key'
+
+    # #72: Mouse wheel over QComboBox in SettingsPage does not change selection
+    before_idx = page.thinking_mode.currentIndex()
+    ev = QWheelEvent(
+        QPointF(5, 5),
+        QPointF(5, 5),
+        QPointF(0, 0).toPoint(),
+        QPointF(0, -120).toPoint(),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(page.thinking_mode, ev)
+    assert page.thinking_mode.currentIndex() == before_idx
+
+    # #69 + error log .txt export on SttRuntimeWidget & ModelManagerWidget
+    rt = SttRuntimeWidget(venv_dir=tmp_path / 'venv', has_nvidia_gpu=False)
+    rt._on_log_line('Downloading torch...')
+    rt._on_failed('simulated uv failure')
+    assert rt.save_log_btn.isHidden() is False
+    rt_log = rt.save_error_log(tmp_path / 'rt_err.txt')
+    assert rt_log.is_file() and 'Downloading torch...' in rt_log.read_text(encoding='utf-8')
+
+    mm = ModelManagerWidget(models_root=tmp_path / 'models')
+    mm._on_failed('qwen3-asr-1.7b', 'network error')
+    assert mm.save_log_btn.isHidden() is False
+    mm_log = mm.save_error_log(tmp_path / 'mm_err.txt')
+    assert mm_log.is_file() and 'network error' in mm_log.read_text(encoding='utf-8')

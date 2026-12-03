@@ -52,8 +52,8 @@ kind:
   knowledge: "Domain Knowledge"
 
 response_mode:
-  no_action: "No Action (0ms Skip)"
-  fixed_script: "Fixed Script (0ms Instant)"
+  no_action: "No Action (No LLM · Skip)"
+  fixed_script: "Fixed Script (No LLM)"
   strategy_card: "Strategy Card (LLM · Core Angle)"
   cue_card: "Cue Card (LLM · Spoken Opener)"
   knowledge_card: "Knowledge Card (LLM · Diagram / Compare)"
@@ -76,7 +76,7 @@ settings:
   llm_model_tooltip: "LLM model ID used for transcript refinement, topic analysis, and answer generation."
   llm_key_label: "API Key"
   llm_key_placeholder: "Leave blank if no auth required (kept in memory only)"
-  llm_key_tooltip: "API authentication key. Not saved to disk; kept in memory only (auto-loaded from OPENAI_API_KEY)."
+  llm_key_tooltip: "API authentication key. Not saved to disk; kept in memory only (auto-loaded from LDC_LLM_API_KEY)."
   disable_thinking: "Disable thinking mode for compatible Qwen APIs"
   disable_thinking_tooltip: "Disables Qwen3 thinking tokens to prioritize low-latency interview responses."
   test_llm: "Test Connection"
@@ -188,10 +188,10 @@ transcript:
   state_diff: "[Diff]"
 
 answer:
-  no_action_title: "No Action Needed (Skipped · 0ms)"
+  no_action_title: "No Action Needed (Skipped · No LLM)"
   no_action_body: "Connection check, reaction, or interviewer explanation with no new question."
-  fixed_phrase_header: "Fixed Phrase (Read Aloud · 0ms)"
-  fixed_script_header: "Fixed Script (Pre-written · 0ms)"
+  fixed_phrase_header: "Fixed Phrase (Read Aloud · No LLM)"
+  fixed_script_header: "Fixed Script (Pre-written · No LLM)"
   strategy_heading: "Core Strategy (Angle)"
   strategy_points_heading: "Key Talking Points"
   cue_hook_heading: "Opening Line (Hook)"
@@ -337,7 +337,7 @@ workspace:
   records_source_deleted: "Source: {path} (deleted)"
   records_none: "No records to display"
   session_detail_meta: "ID: {id} · Started: {when} · {units} units · {topics} topics · {answers} answers"
-  tag_script_meta: "File: {path} · {chars} chars (0ms instant)"
+  tag_script_meta: "File: {path} · {chars} chars (No LLM)"
   glossary_add: "+ Add Row"
   glossary_delete: "Delete Selected"
   glossary_save: "Save Glossary"
@@ -397,13 +397,13 @@ tags:
 
 cues:
   self_intro:
-    description: "Fixed script displayed in 0ms when asked for a self-introduction. If absent, AI generates a strategy card from your profile/self_intro records."
+    description: "Fixed script displayed immediately (No LLM) when asked for a self-introduction. If absent, AI generates a strategy card from your profile/self_intro records."
   opening:
-    description: "Fixed script displayed in 0ms for opening greetings and audio/video checks."
+    description: "Fixed script displayed immediately (No LLM) for opening greetings and audio/video checks."
   closing:
-    description: "Fixed script displayed in 0ms for closing remarks."
+    description: "Fixed script displayed immediately (No LLM) for closing remarks."
   generic:
-    description: "Fixed script displayed in 0ms when the '{label}' tag is detected."
+    description: "Fixed script displayed immediately (No LLM) when the '{label}' tag is detected."
     template: "# {label}\n\nWrite what you want to say here.\n"
 
 session:
@@ -463,7 +463,7 @@ models:
   delete_confirm_body: "Delete local model files for {model}?"
 
 wizard:
-  window_title: "LDC Setup Wizard"
+  window_title: "Setup Wizard"
   step_indicator: "Step {current} / {total}: {title}"
   btn_back: "Back"
   btn_next: "Next"
@@ -477,7 +477,7 @@ wizard:
   step2_desc: "Configure your OpenAI-compatible LLM endpoint (OpenAI, Gemini, Ollama, vLLM, etc.)."
   step2_url_label: "API Base URL"
   step2_key_label: "API Key"
-  step2_key_placeholder: "Leave blank to use OPENAI_API_KEY env var"
+  step2_key_placeholder: "Leave blank to use LDC_LLM_API_KEY env var"
   step2_model_label: "Model Name"
   step2_thinking_check: "Disable Qwen Thinking mode (recommended for low latency)"
   step2_test_btn: "Test Connection"
@@ -528,6 +528,9 @@ stt_runtime:
   btn_reinstall: "Reinstall"
   btn_cancel: "Cancel"
   btn_remove: "Remove"
+  btn_save_error_log: "Save Error Log (.txt)"
+  save_error_log_title: "Save Error Log"
+  error_log_saved: "Saved error log to: {path}"
   stage_venv: "Creating isolated Python 3.12 environment..."
   stage_torch_cuda: "Installing PyTorch (CUDA GPU)..."
   stage_torch_cpu: "Installing PyTorch (CPU)..."
@@ -543,7 +546,7 @@ stt_runtime:
   ext_model_label: "STT Model Name"
   ext_model_placeholder: "e.g. whisper-1 or Qwen/Qwen3-ASR-1.7B"
   ext_key_label: "API Key (optional)"
-  ext_key_placeholder: "Leave blank for local server or OPENAI_API_KEY env var"
+  ext_key_placeholder: "Leave blank for local server or LDC_STT_API_KEY env var"
   ext_test_btn: "Test STT Connection"
   ext_testing: "Testing STT server connection..."
   ext_test_ok: "Connected ({ms} ms)"
@@ -574,3 +577,6 @@ thinking:
   medium: "Medium (not recommended for live)"
   high: "High (not recommended for live)"
   warn_live: "Not recommended for live interviews: thinking mode increases response latency."
+
+pipeline:
+  no_llm_badge: "No LLM"
