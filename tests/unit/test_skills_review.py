@@ -177,3 +177,99 @@ def test_export_without_topics_falls_back_and_supports_no_answers(tmp_path):
     assert "label: 会話全体" in out
     assert "text: はい。" in out
     assert "answer:" not in out
+
+
+def test_export_supports_u_prefixed_unit_ids_and_source_spans(tmp_path):
+    sdir = tmp_path / "sessions" / "2027-04-15_05-30-00-uformat"
+    sdir.mkdir(parents=True, exist_ok=True)
+    (sdir / "session.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "name": "新フォーマット検証",
+                "kind": "interview",
+                "started_at": "2027-04-15T05:30:00Z",
+                "variant": "live_stt",
+                "base_session_id": None,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    _write_jsonl(
+        sdir / "speech_units.jsonl",
+        [
+            {
+                "unit_id": "u0004",
+                "speaker": "i",
+                "text": "なるほど、ありがとうございます。",
+                "start_ns": 1_000_000,
+                "end_ns": 2_000_000,
+                "source_chunk_ids": ["t0001"],
+                "source_spans": [{"chunk_id": "t0001", "start_char": 0, "end_char": 16}],
+                "backchannel": False,
+                "refined": True,
+            },
+            {
+                "unit_id": "u0002",
+                "speaker": "u",
+                "text": "はい。",
+                "start_ns": 2_100_000,
+                "end_ns": 2_500_000,
+                "source_chunk_ids": ["t0002"],
+                "source_spans": [{"chunk_id": "t0002", "start_char": 0, "end_char": 3}],
+                "backchannel": True,
+                "refined": False,
+            },
+            {
+                "unit_id": "u0005",
+                "speaker": "i",
+                "text": "志望動機を教えてください。",
+                "start_ns": 2_600_000,
+                "end_ns": 4_000_000,
+                "source_chunk_ids": ["t0001"],
+                "source_spans": [{"chunk_id": "t0001", "start_char": 16, "end_char": 29}],
+                "backchannel": False,
+                "refined": True,
+            },
+        ],
+    )
+    _write_jsonl(
+        sdir / "topics.jsonl",
+        [
+            {
+                "topic_id": "topic-001",
+                "label": "志望動機",
+                "status": "closed",
+                "unit_ids": ["u0004", "u0002", "u0005"],
+                "resolved_question": "志望動機を教えてください。",
+                "intents": ["motivation"],
+                "spoken_points": [],
+            }
+        ],
+    )
+    _write_jsonl(
+        sdir / "answers.jsonl",
+        [
+            {
+                "answer_key": 4_000_000,
+                "unit_id": "u0005",
+                "question": "志望動機を教えてください。",
+                "text": "地域密着の営業スタイルに共感しました。",
+                "format_id": "strategy_card",
+                "intents": ["motivation"],
+                "citations": [],
+            }
+        ],
+    )
+
+    exp_res = _run_script("export", str(sdir))
+    assert exp_res.returncode == 0, exp_res.stderr
+    out = exp_res.stdout
+    assert "label: 志望動機" in out
+    assert "text: なるほど、ありがとうございます。" in out
+    assert "text: 志望動機を教えてください。" in out
+    assert "answer: 地域密着の営業スタイルに共感しました。" in out
+    assert "text: はい。" not in out
+    for forbidden in ("source_spans", "start_char", "end_char", "u0004", "u0005", "t0001"):
+        assert forbidden not in out
