@@ -384,33 +384,31 @@ def test_session_with_dialogue_analyzer_filters_backchannels_waits_and_merges_to
     stt.turn("i", 0, 10, "なるほど。", pause=True)
     assert capture.cuts == []
 
-    # 2) Premise / incomplete interviewer utterance triggers analysis -> WAIT (no answer generated).
+    # 2) Premise / incomplete interviewer utterance triggers analysis -> WAIT (no answer generated, no forced STT flush).
     capture.frame = 30
     stt.turn("i", 15, 30, "学園祭の受付班のお話なんですけど、", pause=True)
-    assert capture.cuts == [1]
-    stt.ack(1, 30)
+    assert capture.cuts == []
     until(lambda: session.can_ask)
     assert requests == []
     assert "待機中" in session.status
     assert session.dialogue.topics == ()
 
-    # 3) Applicant backchannel + interviewer actual question -> SHIFT with merged question & 2-hop answer.
+    # 3) Applicant backchannel + interviewer actual question -> SHIFT with merged question & 2-hop answer (still no forced flush).
     stt.turn("u", 31, 35, "はい。")
     capture.frame = 60
     stt.turn("i", 40, 60, "具体的にどんな工夫をしましたか？", pause=True)
-    assert capture.cuts == [1, 2]
-    stt.ack(2, 60)
+    assert capture.cuts == []
     until(lambda: session.can_ask)
     assert len(requests) == 1
     assert "受付班" in requests[0].cutoff.question and "工夫" in requests[0].cutoff.question
     assert len(session.dialogue.topics) == 1
     assert topic_updates[-1] == 1
 
-    # 4) Manual ask(force=True) overrides WAIT and forces answer generation.
+    # 4) Manual ask(force=True) overrides WAIT and DOES force-flush STT capture before answer generation.
     capture.frame = 90
     stt.turn("i", 70, 90, "スーパーのアルバイトのお話なんですけど、", pause=False)
     session.ask(force=True)
-    assert capture.cuts == [1, 2, 3]
+    assert capture.cuts == [3]
     stt.ack(3, 90)
     until(lambda: session.can_ask)
     assert len(requests) == 2

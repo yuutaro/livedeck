@@ -512,32 +512,53 @@ class Session(QObject):
         self.proposal_changed.emit(None)
         self.timing_changed.emit(None)
 
-    def ask(self, *, force: bool = True, pending_unit_ids: tuple[str, ...] = ()):
+    def ask(
+        self,
+        *,
+        force: bool = True,
+        pending_unit_ids: tuple[str, ...] = (),
+        cutoff_frame: int | None = None,
+    ):
         if not self.can_ask:
             return
         self._seen_requests += 1
         started = monotonic_ns()
-        flush_speakers = None if force else ("i",)
+        snapshot_pending = self.dialogue.pending_interviewer_ids or tuple(pending_unit_ids)
+        if not force:
+            # Auto-triggered analysis already runs on a finalized `pause=True` segment.
+            # Never force-flush the STT capture here, or a long ASR decode delay will
+            # mid-word clip the head of the interviewer's next utterance.
+            frame = (
+                int(cutoff_frame)
+                if cutoff_frame is not None
+                else max((u.end_ns for u in self.dialogue.units), default=0) // FRAME_NS
+            )
+            req = _Request(
+                self._seen_requests,
+                frame,
+                started,
+                force=False,
+                pending_unit_ids=snapshot_pending,
+            )
+            self._status(tr('session.analyzing_utterance'))
+            self._start_generation_for_request(req)
+            return
         try:
-            frame = self.capture.request_cut(self._seen_requests, speakers=flush_speakers)
+            frame = self.capture.request_cut(self._seen_requests, speakers=None)
         except RuntimeError as exc:
             self._status(str(exc), "error")
             return
-        snapshot_pending = self.dialogue.pending_interviewer_ids or tuple(pending_unit_ids)
         self._pending = _Request(
             self._seen_requests,
             frame,
             started,
-            force=force,
+            force=True,
             pending_unit_ids=snapshot_pending,
         )
-        if force or self._analyzer is None:
-            self.question_changed.emit("")
-            self.proposal_changed.emit(None)
-            self.timing_changed.emit(None)
-            self._status(tr('session.flushing_stt'))
-        else:
-            self._status(tr('session.analyzing_utterance'))
+        self.question_changed.emit("")
+        self.proposal_changed.emit(None)
+        self.timing_changed.emit(None)
+        self._status(tr('session.flushing_stt'))
 
     @Slot()
     def _stt_ready(self):
@@ -629,7 +650,7 @@ class Session(QObject):
                 if recorded is not None and recorded.backchannel:
                     return
                 if self.can_ask:
-                    self.ask(force=False)
+                    self.ask(force=False, cutoff_frame=event.get("end_frame"))
                 elif self._generation is not None and not self._closing:
                     # Preempt in-flight analysis/generation when the interviewer keeps speaking.
                     self._reask_after_cancel = True
@@ -651,6 +672,9 @@ class Session(QObject):
         if self._closing or pending is None or (event["request_id"], event["end_frame"]) != (pending.id, pending.frame):
             return
         self._pending = None
+        self._start_generation_for_request(pending)
+
+    def _start_generation_for_request(self, pending: _Request):
         cutoff = self.interview.snapshot(pending.frame * FRAME_NS, after_ns=self._previous_cut_ns)
         if self._analyzer is not None:
             effective_pending_ids = (
