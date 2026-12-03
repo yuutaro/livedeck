@@ -35,6 +35,7 @@ class LocalSTT(QObject):
         self._custom_command = command
         self._initial_prompt = initial_prompt.strip()
         self._backend = ""
+        self._local_model = ""
         self._segmenter = "auto"
         self._language = "auto"
         self._interviewer_silence_ms = DEFAULT_INTERVIEWER_SILENCE_MS
@@ -97,18 +98,45 @@ class LocalSTT(QObject):
             return [sys.executable, '--stt-worker']
         return [sys.executable, '-m', 'cheetsheet.stt_worker']
 
+    def _resolve_qwen_model_arg(self) -> str:
+        qwen_17 = self._resolve_model_dir("Qwen3-ASR-1.7B")
+        qwen_06 = self._resolve_model_dir("Qwen3-ASR-0.6B")
+        sel = self._local_model.strip().lower()
+        if sel in {"qwen3-asr-0.6b", "qwen3-asr-0.6b-local", "0.6b"}:
+            return str(qwen_06) if qwen_06.is_dir() else "Qwen/Qwen3-ASR-0.6B"
+        if sel in {"qwen3-asr-1.7b", "1.7b"}:
+            return str(qwen_17) if qwen_17.is_dir() else "Qwen/Qwen3-ASR-1.7B"
+        # Auto-fallback: prefer installed local model (1.7B, then 0.6B) before triggering remote download.
+        if qwen_17.is_dir():
+            return str(qwen_17)
+        if qwen_06.is_dir():
+            return str(qwen_06)
+        return "Qwen/Qwen3-ASR-1.7B"
+
     def _build_command(self) -> tuple[str, ...]:
         if self._custom_command is not None:
             return self._custom_command
-        qwen_dir = self._resolve_model_dir("Qwen3-ASR-1.7B")
+        qwen_17 = self._resolve_model_dir("Qwen3-ASR-1.7B")
+        qwen_06 = self._resolve_model_dir("Qwen3-ASR-0.6B")
         kotoba_dir = self._resolve_model_dir("kotoba-whisper-v2.0")
+        faster_dir = self._resolve_model_dir("kotoba-whisper-v2.0-faster")
         backend = self._backend
         if not backend:
-            backend = "qwen3_asr" if qwen_dir.is_dir() else ("kotoba" if kotoba_dir.is_dir() else "qwen3_asr")
+            if qwen_17.is_dir() or qwen_06.is_dir():
+                backend = "qwen3_asr"
+            elif faster_dir.is_dir():
+                backend = "faster_whisper"
+            elif kotoba_dir.is_dir():
+                backend = "kotoba"
+            else:
+                backend = "qwen3_asr"
         cmd: list[str] = self._resolve_worker_launcher(backend=backend)
         if backend == "qwen3_asr":
-            model_arg = str(qwen_dir) if qwen_dir.is_dir() else "Qwen/Qwen3-ASR-1.7B"
-            cmd.extend(["--backend", "qwen3_asr", "--model", model_arg])
+            cmd.extend(["--backend", "qwen3_asr", "--model", self._resolve_qwen_model_arg()])
+        elif backend == "faster_whisper":
+            cmd.extend(["--backend", "faster_whisper"])
+            if faster_dir.is_dir():
+                cmd.extend(["--model", str(faster_dir)])
         elif backend == "kotoba":
             cmd.extend(["--backend", "kotoba", "--model-dir", str(kotoba_dir)])
         elif backend == "openai_api":
@@ -135,6 +163,7 @@ class LocalSTT(QObject):
         segmenter: str = "auto",
         interviewer_silence_ms: int | None = None,
         language: str | None = None,
+        local_model: str | None = None,
         api_base_url: str | None = None,
         api_model: str | None = None,
         api_key: str | None = None,
@@ -147,6 +176,7 @@ class LocalSTT(QObject):
             if interviewer_silence_ms is not None
             else self._interviewer_silence_ms
         )
+        loc_model = local_model.strip() if local_model is not None else self._local_model
         base_url = api_base_url.strip() if api_base_url is not None else self._api_base_url
         model = api_model.strip() if api_model is not None else self._api_model
         key = api_key.strip() if api_key is not None else self._api_key
@@ -155,6 +185,7 @@ class LocalSTT(QObject):
             or (s != self._segmenter)
             or (lang != self._language)
             or (sil != self._interviewer_silence_ms)
+            or (loc_model != self._local_model)
             or (base_url != self._api_base_url)
             or (model != self._api_model)
             or (key != self._api_key)
@@ -163,6 +194,7 @@ class LocalSTT(QObject):
         self._segmenter = s
         self._language = lang
         self._interviewer_silence_ms = sil
+        self._local_model = loc_model
         self._api_base_url = base_url
         self._api_model = model
         self._api_key = key

@@ -385,6 +385,7 @@ class Session(QObject):
         segmenter: str = 'auto',
         interviewer_silence_ms: int | None = None,
         language: str | None = None,
+        local_model: str | None = None,
         api_base_url: str | None = None,
         api_model: str | None = None,
         api_key: str | None = None,
@@ -398,6 +399,8 @@ class Session(QObject):
             'interviewer_silence_ms': interviewer_silence_ms,
             'language': language,
         }
+        if local_model is not None:
+            kwargs['local_model'] = local_model
         if api_base_url is not None:
             kwargs['api_base_url'] = api_base_url
         if api_model is not None:

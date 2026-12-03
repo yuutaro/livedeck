@@ -6,8 +6,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -24,6 +26,7 @@ from .paths import stt_venv_dir
 from .stt_runtime import (
     ExternalSttServerManager,
     SttRuntimeSetupWorker,
+    detect_nvidia_gpu,
     find_uv_binary,
     is_current_python_stt_ready,
     read_stt_runtime_info,
@@ -59,12 +62,14 @@ class SttRuntimeWidget(QFrame):
         venv_dir: Path | None = None,
         uv_bin: Path | None = None,
         runner: Callable[[list[str]], tuple[int, str]] | None = None,
+        has_nvidia_gpu: bool | None = None,
     ):
         super().__init__(parent)
         self._profile_id = profile_id
         self._venv_dir = venv_dir
         self._uv_bin = uv_bin
         self._runner = runner
+        self._has_nvidia_gpu = detect_nvidia_gpu() if has_nvidia_gpu is None else bool(has_nvidia_gpu)
         self._worker: SttRuntimeSetupWorker | None = None
 
         self.setStyleSheet(
@@ -104,6 +109,20 @@ class SttRuntimeWidget(QFrame):
         self.info_lbl.setStyleSheet('color: #8f9baa; font-size: 12px;')
         lay.addWidget(self.info_lbl)
 
+        device_row = QHBoxLayout()
+        device_row.setSpacing(8)
+        self.device_lbl = QLabel()
+        self.device_lbl.setStyleSheet('color: #b7c4d6; font-size: 12px;')
+        self.device_combo = QComboBox()
+        self.device_combo.addItem('', 'auto')
+        self.device_combo.addItem('', 'cuda')
+        self.device_combo.addItem('', 'cpu')
+        self._sync_cuda_availability()
+        device_row.addWidget(self.device_lbl)
+        device_row.addWidget(self.device_combo)
+        device_row.addStretch(1)
+        lay.addLayout(device_row)
+
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setFixedHeight(10)
@@ -119,6 +138,23 @@ class SttRuntimeWidget(QFrame):
 
         self.retranslate()
 
+    def _sync_cuda_availability(self) -> None:
+        model = self.device_combo.model()
+        if isinstance(model, QStandardItemModel):
+            cuda_item = model.item(1)
+            if cuda_item is not None:
+                cuda_item.setEnabled(self._has_nvidia_gpu)
+        if not self._has_nvidia_gpu and self.device_combo.currentData() == 'cuda':
+            self.device_combo.setCurrentIndex(0)
+
+    def selected_use_cuda(self) -> bool | None:
+        choice = str(self.device_combo.currentData() or 'auto')
+        if choice == 'cuda':
+            return self._has_nvidia_gpu
+        if choice == 'cpu':
+            return False
+        return self._has_nvidia_gpu
+
     def set_profile(self, profile_id: str) -> None:
         self._profile_id = profile_id or 'qwen3_asr'
         self.refresh()
@@ -127,6 +163,21 @@ class SttRuntimeWidget(QFrame):
         self.title_lbl.setText(tr('stt_runtime.section_title'))
         self.cancel_btn.setText(tr('stt_runtime.btn_cancel'))
         self.remove_btn.setText(tr('stt_runtime.btn_remove'))
+        self.device_lbl.setText(tr('stt_runtime.device_label'))
+        auto_label = (
+            tr('stt_runtime.device_auto_cuda')
+            if self._has_nvidia_gpu
+            else tr('stt_runtime.device_auto_cpu')
+        )
+        cuda_label = (
+            tr('stt_runtime.device_cuda')
+            if self._has_nvidia_gpu
+            else tr('stt_runtime.device_cuda_unavailable')
+        )
+        self.device_combo.setItemText(0, auto_label)
+        self.device_combo.setItemText(1, cuda_label)
+        self.device_combo.setItemText(2, tr('stt_runtime.device_cpu'))
+        self._sync_cuda_availability()
         self.refresh()
 
     def refresh(self) -> None:
@@ -191,6 +242,7 @@ class SttRuntimeWidget(QFrame):
             self._profile_id,
             venv_dir=self._venv_dir,
             uv_bin=self._uv_bin,
+            use_cuda=self.selected_use_cuda(),
             runner=self._runner,
             parent=self,
         )

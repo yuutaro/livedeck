@@ -29,6 +29,14 @@ from .generation import _StaticPlanner, dialogue_analyzer, routed_model
 from .i18n import STT_LANGUAGE_CHOICES, UI_LANGUAGE_CHOICES, set_language, tr
 from .intent import IntentPlanner
 from .intent_badges import IntentBadges
+from .llm import (
+    LLMConfig,
+    OpenAIAnswerModel,
+    THINKING_MODES,
+    THINKING_WARN_MODES,
+    read_thinking_mode_from_storage,
+)
+from .model_manager import list_models
 from .model_manager_view import ModelManagerWidget
 from .paths import TomlSettings, config_file
 from .refiner_eval_view import RefinerEvalPage
@@ -37,7 +45,6 @@ from .replay import cutoff_at, gold_labels, replay_turns
 from .responders import DEFAULT_RESPONDER, get_responder
 from .session import AnswerGeneration, DialogueAnswerGeneration
 from .single_turn_view import SingleTurnTestPage
-from .llm import LLMConfig, OpenAIAnswerModel
 from .search import DocumentIndex
 from .stt import (
     DEFAULT_ASR_BACKEND,
@@ -314,9 +321,23 @@ class SettingsPage(QWidget):
         form.addRow(_settings_section_header(tr('settings.section_llm')))
         self.url = QLineEdit(storage.value("llm/url", "http://127.0.0.1:8000/v1"))
         self.model = QLineEdit(storage.value("llm/model", "nvidia/Qwen3.6-35B-A3B-NVFP4"))
-        self.thinking = QCheckBox(tr('settings.disable_thinking'))
-        self.thinking.setChecked(storage.value("llm/disable_thinking", True, type=bool))
-        self.thinking.setToolTip(tr('settings.disable_thinking_tooltip'))
+        self.thinking_mode = QComboBox()
+        self.thinking_mode.setAccessibleName(tr('thinking.label'))
+        warn_tip = tr('thinking.warn_live')
+        for idx, mode in enumerate(THINKING_MODES):
+            self.thinking_mode.addItem(tr(f'thinking.{mode}'), mode)
+            if mode in THINKING_WARN_MODES:
+                self.thinking_mode.setItemData(idx, QColor('#fcb700'), Qt.ItemDataRole.ForegroundRole)
+                self.thinking_mode.setItemData(idx, warn_tip, Qt.ItemDataRole.ToolTipRole)
+            else:
+                self.thinking_mode.setItemData(idx, tr('thinking.tooltip'), Qt.ItemDataRole.ToolTipRole)
+        saved_thinking = read_thinking_mode_from_storage(storage)
+        self.thinking_mode.setCurrentIndex(max(0, self.thinking_mode.findData(saved_thinking)))
+        self.thinking_mode.currentIndexChanged.connect(self._sync_thinking_warning)
+        self.thinking_warn = QLabel('')
+        self.thinking_warn.setWordWrap(True)
+        self.thinking_warn.setStyleSheet('color: #fcb700; font-size: 12px;')
+        self.thinking_warn.hide()
         self.key = QLineEdit(os.environ.get("OPENAI_API_KEY", ""))
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         self.key.setPlaceholderText(tr('settings.llm_key_placeholder'))
@@ -325,12 +346,14 @@ class SettingsPage(QWidget):
         _add_tip_row(tr('settings.llm_key_label'), self.key, tr('settings.llm_key_tooltip'))
         llm_opts = QHBoxLayout()
         llm_opts.setSpacing(10)
-        llm_opts.addWidget(self.thinking, 1)
+        llm_opts.addWidget(self.thinking_mode, 1)
         self.test_llm_btn = QPushButton(tr('settings.test_llm'))
         self.test_llm_btn.setToolTip(tr('settings.test_llm_tooltip'))
         self.test_llm_btn.clicked.connect(self.test_llm_connection)
         llm_opts.addWidget(self.test_llm_btn)
-        form.addRow("", llm_opts)
+        _add_tip_row(tr('thinking.label'), llm_opts, tr('thinking.tooltip'))
+        form.addRow('', self.thinking_warn)
+        self._sync_thinking_warning()
 
         # --- Section 3: 認識・解析パイプライン ---
         form.addRow(_settings_section_header(tr('settings.section_pipeline')))
@@ -338,6 +361,13 @@ class SettingsPage(QWidget):
         self.stt_backend.setAccessibleName(tr('settings.stt_backend_label'))
         self.stt_backend.currentIndexChanged.connect(self._on_stt_backend_changed)
         _add_tip_row(tr('settings.stt_backend_label'), self.stt_backend, tr('settings.stt_backend_tooltip'))
+        self.stt_local_model = QComboBox()
+        self.stt_local_model.setAccessibleName(tr('settings.stt_local_model_label'))
+        self.stt_local_model.currentIndexChanged.connect(self._on_stt_local_model_changed)
+        self.stt_local_model_lbl = QLabel(tr('settings.stt_local_model_label'))
+        self.stt_local_model_lbl.setToolTip(tr('settings.stt_local_model_tooltip'))
+        self.stt_local_model.setToolTip(tr('settings.stt_local_model_tooltip'))
+        form.addRow(self.stt_local_model_lbl, self.stt_local_model)
         self.stt_segmenter = QComboBox()
         self.stt_segmenter.setAccessibleName(tr('settings.stt_segmenter_label'))
         self.stt_segmenter.currentIndexChanged.connect(self._on_stt_segmenter_changed)
@@ -488,8 +518,11 @@ class SettingsPage(QWidget):
         if wizard.exec():
             self.url.setText(str(self.storage.value('llm/url', '') or ''))
             self.model.setText(str(self.storage.value('llm/model', '') or ''))
-            self.thinking.setChecked(self.storage.value('llm/disable_thinking', False, type=bool))
+            saved_thinking = read_thinking_mode_from_storage(self.storage)
+            self.thinking_mode.setCurrentIndex(max(0, self.thinking_mode.findData(saved_thinking)))
+            self._sync_thinking_warning()
             self.refresh_stt_backends(selected=self.storage.value('dev/stt_backend', DEFAULT_ASR_BACKEND))
+            self.refresh_stt_local_models(selected=str(self.storage.value('stt/local_model', '') or ''))
             self.external_stt.load_from_storage()
             self._sync_stt_mode_widgets()
             self.refresh_sources()
@@ -509,14 +542,17 @@ class SettingsPage(QWidget):
             self.storage.remove("audio/monitor")  # playback IDs are session-local
         elif monitor:
             self.storage.setValue("audio/monitor", monitor)
+        thinking_mode = self.selected_thinking_mode()
         for key, value in {
             "audio/mic": self.mic.currentData(),
             "llm/url": self.url.text().strip(), "llm/model": self.model.text().strip(),
-            "llm/disable_thinking": self.thinking.isChecked(),
+            "llm/thinking_mode": thinking_mode,
+            "llm/disable_thinking": thinking_mode == 'off',
             "interview/auto_answer": self.auto.isChecked(),
             "interview/avoid_repetition": self.avoid_repetition.isChecked(),
             "interview/interviewer_silence_ms": self.interviewer_silence_ms.value(),
             "stt/language": self.selected_stt_language(),
+            "stt/local_model": self.selected_stt_local_model(),
             "ui/language": self.selected_ui_language(),
         }.items():
             self.storage.setValue(key, value)
@@ -651,9 +687,59 @@ class SettingsPage(QWidget):
         self.test_llm_btn.setEnabled(True)
         self.show_notice(message, 'normal' if ok else 'error')
 
+    def _sync_thinking_warning(self):
+        mode = self.selected_thinking_mode()
+        is_warn = mode in THINKING_WARN_MODES
+        if is_warn:
+            self.thinking_mode.setStyleSheet('color: #fcb700; font-weight: 600;')
+            self.thinking_mode.setToolTip(tr('thinking.warn_live'))
+            self.thinking_warn.setText(f'⚠ {tr("thinking.warn_live")}')
+            self.thinking_warn.show()
+        else:
+            self.thinking_mode.setStyleSheet('')
+            self.thinking_mode.setToolTip(tr('thinking.tooltip'))
+            self.thinking_warn.hide()
+
+    def selected_thinking_mode(self) -> str:
+        return str(self.thinking_mode.currentData() or 'off')
+
+    def refresh_stt_local_models(self, selected: str | None = None):
+        backend = self.selected_stt_backend()
+        matching = [spec for spec in list_models() if spec.backend_id == backend]
+        target = selected if selected is not None else str(
+            self.stt_local_model.currentData() or self.storage.value('stt/local_model', '') or ''
+        )
+        self.stt_local_model.blockSignals(True)
+        try:
+            self.stt_local_model.clear()
+            for spec in matching:
+                self.stt_local_model.addItem(spec.repo_id, spec.id)
+            if matching:
+                idx = self.stt_local_model.findData(target)
+                self.stt_local_model.setCurrentIndex(max(0, idx))
+        finally:
+            self.stt_local_model.blockSignals(False)
+        show_row = len(matching) > 0 and backend != 'openai_api'
+        self.stt_local_model_lbl.setVisible(show_row)
+        self.stt_local_model.setVisible(show_row)
+
+    def selected_stt_local_model(self) -> str:
+        return str(self.stt_local_model.currentData() or '')
+
+    def _on_stt_local_model_changed(self):
+        mid = self.selected_stt_local_model()
+        self.storage.setValue('stt/local_model', mid)
+        self.stt_options_changed.emit(
+            self.selected_stt_backend(),
+            self.selected_stt_segmenter(),
+            self.selected_interviewer_silence_ms(),
+            self.selected_stt_language(),
+        )
+
     def _sync_stt_mode_widgets(self):
         backend = self.selected_stt_backend()
         is_ext = backend == 'openai_api'
+        self.refresh_stt_local_models()
         self.stt_models_header.setVisible(not is_ext)
         self.stt_runtime.setVisible(not is_ext)
         self.model_manager.setVisible(not is_ext)
@@ -755,8 +841,14 @@ class SettingsPage(QWidget):
         return DEFAULT_RESPONDER
 
     def llm_config(self):
-        return LLMConfig(self.url.text().strip(), self.model.text().strip(), self.key.text().strip(),
-                         disable_qwen_thinking=self.thinking.isChecked())
+        mode = self.selected_thinking_mode()
+        return LLMConfig(
+            self.url.text().strip(),
+            self.model.text().strip(),
+            self.key.text().strip(),
+            disable_qwen_thinking=(mode == 'off'),
+            thinking_mode=mode,
+        )
 
     def session_inputs(self, workspace=None):
         monitor, mic = self.monitor.currentData(), self.mic.currentData()
@@ -1909,6 +2001,7 @@ class MainWindow(QMainWindow):
                 segmenter=segmenter,
                 interviewer_silence_ms=interviewer_silence_ms,
                 language=language,
+                local_model=self.settings.selected_stt_local_model(),
                 api_base_url=self.settings.external_stt.api_base_url(),
                 api_model=self.settings.external_stt.api_model(),
                 api_key=self.settings.external_stt.api_key(),

@@ -1,5 +1,6 @@
 """Streaming OpenAI-compatible adapter for the interview core."""
 
+import ipaddress
 import json
 import re
 from collections.abc import AsyncIterator
@@ -19,6 +20,35 @@ _MARKER = re.compile(r"\[\[(S[0-9]{1,9})\]\]")
 _PARTIAL = re.compile(r"\[|\[\[|\[\[S(?:[0-9]{1,9}\]?)?")
 _MAX_MARKER = len("[[S123456789]]")
 
+THINKING_MODES: tuple[str, ...] = ("off", "default", "low", "medium", "high")
+THINKING_WARN_MODES: frozenset[str] = frozenset({"low", "medium", "high"})
+
+
+def _is_local_or_qwen_endpoint(base_url: str, model: str) -> bool:
+    if "qwen" in model.lower():
+        return True
+    host = (urlsplit(base_url).hostname or "").strip().lower()
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback
+    except ValueError:
+        return False
+
+
+def read_thinking_mode_from_storage(storage) -> str:
+    """Read `llm/thinking_mode` with backward compatibility for legacy `llm/disable_thinking` (default: 'off')."""
+    raw = str(storage.value("llm/thinking_mode", "") or "").strip().lower()
+    if raw in THINKING_MODES:
+        return raw
+    legacy = storage.value("llm/disable_thinking", None)
+    if legacy is not None:
+        if isinstance(legacy, bool):
+            return "off" if legacy else "default"
+        return "off" if str(legacy).strip().lower() in {"1", "true", "yes"} else "default"
+    return "off"
+
 
 @dataclass(frozen=True, slots=True)
 class LLMConfig:
@@ -28,6 +58,7 @@ class LLMConfig:
     timeout_s: float = 20.0
     disable_qwen_thinking: bool = False
     temperature: float | None = None
+    thinking_mode: str = ""
 
     def __post_init__(self) -> None:
         url = urlsplit(self.base_url)
@@ -36,6 +67,57 @@ class LLMConfig:
             raise ValueError("Invalid LLM base_url, model, or timeout_s.")
         if self.temperature is not None and not 0 <= self.temperature <= 2:
             raise ValueError("LLM temperature must be between 0 and 2.")
+        if self.thinking_mode and self.thinking_mode.strip().lower() not in THINKING_MODES:
+            raise ValueError(f"Invalid LLM thinking_mode: {self.thinking_mode}")
+
+    @property
+    def effective_thinking_mode(self) -> str:
+        mode = self.thinking_mode.strip().lower()
+        if mode in THINKING_MODES:
+            return mode
+        return "off" if self.disable_qwen_thinking else "default"
+
+
+def thinking_request_kwargs(config: LLMConfig) -> dict:
+    """Build OpenAI-compatible thinking/reasoning kwargs for `chat.completions.create`."""
+    mode = config.effective_thinking_mode
+    if mode == "default":
+        return {}
+    if mode == "off":
+        if _is_local_or_qwen_endpoint(config.base_url, config.model):
+            return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+        return {"reasoning_effort": "none"}
+    return {"reasoning_effort": mode}
+
+
+def is_unsupported_thinking_param_error(exc: Exception) -> bool:
+    """Return True when a 400 error indicates the endpoint rejected thinking/reasoning parameters."""
+    if not isinstance(exc, APIStatusError) or exc.status_code != 400:
+        return False
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "reasoning_effort",
+            "chat_template_kwargs",
+            "enable_thinking",
+            "unsupported parameter",
+            "extra_forbidden",
+            "unrecognized request argument",
+            "unknown parameter",
+        )
+    )
+
+
+async def chat_create_with_thinking_fallback(client: AsyncOpenAI, config: LLMConfig, **kwargs):
+    """Call `client.chat.completions.create` with thinking kwargs, retrying once without them on 400 unsupported-param."""
+    t_kwargs = thinking_request_kwargs(config)
+    try:
+        return await client.chat.completions.create(**kwargs, **t_kwargs)
+    except APIStatusError as exc:
+        if t_kwargs and is_unsupported_thinking_param_error(exc):
+            return await client.chat.completions.create(**kwargs)
+        raise
 
 
 class LLMError(RuntimeError):
@@ -135,13 +217,13 @@ async def extract_spoken_points_llm(
             timeout=min(8.0, config.timeout_s),
             http_client=DefaultAsyncHttpxClient(follow_redirects=False),
         ) as client:
-            result = await client.chat.completions.create(
+            result = await chat_create_with_thinking_fallback(
+                client,
+                config,
                 model=config.model,
                 temperature=0,
                 max_tokens=160,
                 response_format={'type': 'json_schema', 'json_schema': _SPOKEN_POINTS_SCHEMA},
-                extra_body={'chat_template_kwargs': {'enable_thinking': False}}
-                if config.disable_qwen_thinking else None,
                 messages=[
                     {'role': 'system', 'content': load_prompt('spoken_points_v1')},
                     {'role': 'user', 'content': json.dumps({
@@ -172,11 +254,11 @@ class OpenAIAnswerModel:
             async with AsyncOpenAI(base_url=config.base_url, api_key=config.api_key or "EMPTY",
                                    max_retries=0, timeout=config.timeout_s,
                                    http_client=DefaultAsyncHttpxClient(follow_redirects=False)) as client:
-                stream = await client.chat.completions.create(
+                stream = await chat_create_with_thinking_fallback(
+                    client,
+                    config,
                     model=config.model, stream=True,
                     **({'temperature': config.temperature} if config.temperature is not None else {}),
-                    extra_body={"chat_template_kwargs": {"enable_thinking": False}}
-                    if config.disable_qwen_thinking else None,
                     messages=[{"role": "system", "content": system_prompt},
                               {"role": "user", "content": _payload(request)}],
                 )

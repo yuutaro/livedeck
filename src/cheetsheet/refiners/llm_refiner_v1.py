@@ -13,7 +13,7 @@ from openai import APIError, AsyncOpenAI, DefaultAsyncHttpxClient
 from ..core import Speaker
 from ..dialogue import DialogueState, RefinementResult, SpeechUnit, is_backchannel
 from ..i18n import load_prompt
-from ..llm import LLMConfig, LLMError
+from ..llm import LLMConfig, LLMError, chat_create_with_thinking_fallback
 from . import RefinerSpec, register_refiner
 
 _MAX_PREV_GAP_NS = 6_000_000_000  # 6.0 seconds
@@ -347,13 +347,13 @@ class LLMTranscriptRefiner:
                 timeout=min(self.spec.timeout_s, self.config.timeout_s),
                 http_client=DefaultAsyncHttpxClient(follow_redirects=False),
             ) as client:
-                result = await client.chat.completions.create(
+                result = await chat_create_with_thinking_fallback(
+                    client,
+                    self.config,
                     model=self.config.model,
                     temperature=0,
                     max_tokens=700,
                     response_format={'type': 'json_schema', 'json_schema': schema},
-                    extra_body={'chat_template_kwargs': {'enable_thinking': False}}
-                    if self.config.disable_qwen_thinking else None,
                     messages=[
                         {'role': 'system', 'content': instructions},
                         {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)},

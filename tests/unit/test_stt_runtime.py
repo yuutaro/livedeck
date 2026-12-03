@@ -197,3 +197,130 @@ def test_wizard_step3_two_modes_and_external_persistence(tmp_path: Path):
     finally:
         wiz.close()
         set_language(prev_lang)
+
+
+def test_stt_runtime_widget_cuda_disabled_without_nvidia_gpu(tmp_path: Path):
+    _app()
+    from PySide6.QtGui import QStandardItemModel
+    from cheetsheet.stt_runtime_view import SttRuntimeWidget
+
+    w_no_gpu = SttRuntimeWidget(venv_dir=tmp_path / 'v1', has_nvidia_gpu=False)
+    model = w_no_gpu.device_combo.model()
+    assert isinstance(model, QStandardItemModel)
+    assert model.item(1).isEnabled() is False  # CUDA item disabled
+    assert w_no_gpu.selected_use_cuda() is False
+
+    w_gpu = SttRuntimeWidget(venv_dir=tmp_path / 'v2', has_nvidia_gpu=True)
+    model2 = w_gpu.device_combo.model()
+    assert isinstance(model2, QStandardItemModel)
+    assert model2.item(1).isEnabled() is True
+    assert w_gpu.selected_use_cuda() is True
+    w_gpu.device_combo.setCurrentIndex(2)  # CPU only
+    assert w_gpu.selected_use_cuda() is False
+
+
+def test_local_stt_qwen_06b_selection_and_fallback(tmp_path: Path, monkeypatch):
+    _app()
+    monkeypatch.setenv('LDC_MODELS_DIR', str(tmp_path / 'models'))
+    monkeypatch.setenv('LDC_DATA_DIR', str(tmp_path / 'data'))
+    qwen_06 = tmp_path / 'models' / 'Qwen3-ASR-0.6B'
+    qwen_06.mkdir(parents=True)
+
+    stt = LocalSTT(tmp_path)
+    # Without 1.7B installed, fallback picks installed 0.6B rather than remote 1.7B
+    assert str(qwen_06) in stt.command
+
+    # Explicit 1.7B vs 0.6B selection
+    stt.set_stt_options(backend='qwen3_asr', local_model='qwen3-asr-1.7b')
+    assert 'Qwen/Qwen3-ASR-1.7B' in stt.command
+    stt.set_stt_options(backend='qwen3_asr', local_model='qwen3-asr-0.6b')
+    assert str(qwen_06) in stt.command
+
+
+def test_llm_thinking_modes_and_400_fallback(tmp_path: Path):
+    import asyncio
+    import httpx
+    from openai import BadRequestError
+    from cheetsheet.llm import (
+        LLMConfig,
+        chat_create_with_thinking_fallback,
+        read_thinking_mode_from_storage,
+        thinking_request_kwargs,
+    )
+
+    storage = TomlSettings(tmp_path / 'cfg.toml')
+    assert read_thinking_mode_from_storage(storage) == 'off'
+    storage.setValue('llm/disable_thinking', False)
+    assert read_thinking_mode_from_storage(storage) == 'default'
+    storage.setValue('llm/thinking_mode', 'low')
+    assert read_thinking_mode_from_storage(storage) == 'low'
+
+    # OpenAI cloud endpoint uses reasoning_effort='none', Qwen/local uses chat_template_kwargs
+    cloud_cfg = LLMConfig('https://api.openai.com/v1', 'gpt-4o', thinking_mode='off')
+    assert thinking_request_kwargs(cloud_cfg) == {'reasoning_effort': 'none'}
+    local_cfg = LLMConfig('http://127.0.0.1:8000/v1', 'nvidia/Qwen3.6-35B', thinking_mode='off')
+    assert thinking_request_kwargs(local_cfg) == {'extra_body': {'chat_template_kwargs': {'enable_thinking': False}}}
+    low_cfg = LLMConfig('https://api.openai.com/v1', 'o4-mini', thinking_mode='low')
+    assert thinking_request_kwargs(low_cfg) == {'reasoning_effort': 'low'}
+    default_cfg = LLMConfig('https://api.openai.com/v1', 'gpt-4o', thinking_mode='default')
+    assert thinking_request_kwargs(default_cfg) == {}
+
+    # 400 unsupported parameter triggers automatic retry without thinking kwargs
+    calls: list[dict] = []
+
+    class _FakeCompletions:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+            if 'reasoning_effort' in kwargs:
+                req = httpx.Request('POST', 'https://api.openai.com/v1/chat/completions')
+                resp = httpx.Response(400, request=req)
+                raise BadRequestError(
+                    "Unsupported parameter: 'reasoning_effort' is not supported with this model.",
+                    response=resp,
+                    body=None,
+                )
+            return {'ok': True}
+
+    class _FakeClient:
+        chat = type('_Chat', (), {'completions': _FakeCompletions()})()
+
+    out = asyncio.run(chat_create_with_thinking_fallback(_FakeClient(), cloud_cfg, model='gpt-4o', messages=[]))
+    assert out == {'ok': True}
+    assert len(calls) == 2
+    assert 'reasoning_effort' in calls[0]
+    assert 'reasoning_effort' not in calls[1]
+
+
+def test_wizard_thinking_warning_and_local_model_persistence(tmp_path: Path):
+    _app()
+    from cheetsheet.i18n import get_language, set_language
+
+    prev_lang = get_language()
+    storage = TomlSettings(tmp_path / 'config.toml')
+    wiz = SetupWizard(
+        storage,
+        sources=lambda: [],
+        playback_streams=lambda: [],
+        models_root=tmp_path / 'models',
+        workspaces_root=tmp_path / 'workspaces',
+    )
+    try:
+        # Default thinking mode is 'off' and warning is hidden
+        assert wiz.llm_thinking_mode.currentData() == 'off'
+        assert wiz.llm_thinking_warn.isHidden() is True
+
+        # Selecting 'low' shows live-interview warning
+        wiz.llm_thinking_mode.setCurrentIndex(wiz.llm_thinking_mode.findData('low'))
+        assert wiz.llm_thinking_warn.isHidden() is False
+        assert 'fcb700' in wiz.llm_thinking_mode.styleSheet()
+
+        # Selecting qwen3-asr-0.6b persists both dev/stt_backend and stt/local_model
+        wiz.stt_mode_local.setChecked(True)
+        wiz.stt_local_model.setCurrentIndex(wiz.stt_local_model.findData('qwen3-asr-0.6b'))
+        wiz._persist_settings(mark_completed=True)
+        assert storage.value('llm/thinking_mode') == 'low'
+        assert storage.value('dev/stt_backend') == 'qwen3_asr'
+        assert storage.value('stt/local_model') == 'qwen3-asr-0.6b'
+    finally:
+        wiz.close()
+        set_language(prev_lang)

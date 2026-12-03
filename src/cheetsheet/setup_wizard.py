@@ -14,6 +14,7 @@ from time import monotonic_ns
 import httpx
 from openai import APIError, AsyncOpenAI, DefaultAsyncHttpxClient
 from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -35,7 +36,13 @@ from PySide6.QtWidgets import (
 
 from .audio import AudioLevelMonitor, PlaybackStream, list_playback_streams, list_sources
 from .i18n import STT_LANGUAGE_CHOICES, get_language, set_language, tr
-from .llm import LLMConfig
+from .llm import (
+    LLMConfig,
+    THINKING_MODES,
+    THINKING_WARN_MODES,
+    read_thinking_mode_from_storage,
+)
+from .model_manager import get_model_spec, list_models
 from .model_manager_view import ModelManagerWidget
 from .paths import repo_root, workspaces_dir
 from .stt import DEFAULT_ASR_BACKEND, list_asr_backends
@@ -243,16 +250,27 @@ class SetupWizard(QDialog):
         self.llm_key = QLineEdit(str(self.storage.value('llm/api_key', '') or ''))
         self.llm_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.llm_model = QLineEdit(str(self.storage.value('llm/model', '') or ''))
-        self.llm_thinking = QCheckBox()
-        self.llm_thinking.setChecked(bool(self.storage.value('llm/disable_thinking', True, type=bool)))
+        self.llm_thinking_mode = QComboBox()
+        for mode in THINKING_MODES:
+            self.llm_thinking_mode.addItem('', mode)
+        saved_thinking = read_thinking_mode_from_storage(self.storage)
+        self.llm_thinking_mode.setCurrentIndex(max(0, self.llm_thinking_mode.findData(saved_thinking)))
+        self.llm_thinking_mode.currentIndexChanged.connect(self._sync_thinking_warning)
+
+        self.llm_thinking_warn = QLabel('')
+        self.llm_thinking_warn.setWordWrap(True)
+        self.llm_thinking_warn.setStyleSheet('color: #fcb700; font-size: 12px;')
+        self.llm_thinking_warn.hide()
 
         self.s2_url_lbl = QLabel()
         self.s2_key_lbl = QLabel()
         self.s2_model_lbl = QLabel()
+        self.s2_thinking_lbl = QLabel()
         form.addRow(self.s2_url_lbl, self.llm_url)
         form.addRow(self.s2_key_lbl, self.llm_key)
         form.addRow(self.s2_model_lbl, self.llm_model)
-        form.addRow('', self.llm_thinking)
+        form.addRow(self.s2_thinking_lbl, self.llm_thinking_mode)
+        form.addRow('', self.llm_thinking_warn)
         lay.addLayout(form)
 
         test_row = QHBoxLayout()
@@ -312,23 +330,34 @@ class SetupWizard(QDialog):
 
         backend_form = QFormLayout()
         backend_form.setSpacing(8)
-        self.stt_backend = QComboBox()
-        for spec in list_asr_backends():
-            if spec.id == 'openai_api':
-                continue
-            self.stt_backend.addItem(spec.label, spec.id)
-        local_default = saved_backend if saved_backend != 'openai_api' else DEFAULT_ASR_BACKEND
-        self.stt_backend.setCurrentIndex(max(0, self.stt_backend.findData(local_default)))
+        self.stt_local_model = QComboBox()
+        for spec in list_models():
+            self.stt_local_model.addItem(f'{spec.repo_id} ({spec.backend_id})', spec.id)
+        saved_local_model = str(self.storage.value('stt/local_model', '') or '').strip()
+        if not saved_local_model:
+            for spec in list_models():
+                if spec.backend_id == saved_backend:
+                    saved_local_model = spec.id
+                    break
+        if saved_local_model:
+            self.stt_local_model.setCurrentIndex(max(0, self.stt_local_model.findData(saved_local_model)))
         self.s3_backend_lbl = QLabel()
-        backend_form.addRow(self.s3_backend_lbl, self.stt_backend)
+        backend_form.addRow(self.s3_backend_lbl, self.stt_local_model)
         local_lay.addLayout(backend_form)
+
+        def _selected_local_backend() -> str:
+            mid = str(self.stt_local_model.currentData() or '')
+            try:
+                return get_model_spec(mid).backend_id
+            except ValueError:
+                return DEFAULT_ASR_BACKEND
 
         self.stt_runtime_widget = SttRuntimeWidget(
             self.local_stt_container,
-            profile_id=str(self.stt_backend.currentData() or DEFAULT_ASR_BACKEND),
+            profile_id=_selected_local_backend(),
         )
-        self.stt_backend.currentIndexChanged.connect(
-            lambda _i: self.stt_runtime_widget.set_profile(str(self.stt_backend.currentData() or DEFAULT_ASR_BACKEND))
+        self.stt_local_model.currentIndexChanged.connect(
+            lambda _i: self.stt_runtime_widget.set_profile(_selected_local_backend())
         )
         local_lay.addWidget(self.stt_runtime_widget)
 
@@ -495,14 +524,25 @@ class SetupWizard(QDialog):
         self.s2_key_lbl.setText(tr('wizard.step2_key_label'))
         self.llm_key.setPlaceholderText(tr('wizard.step2_key_placeholder'))
         self.s2_model_lbl.setText(tr('wizard.step2_model_label'))
-        self.llm_thinking.setText(tr('wizard.step2_thinking_check'))
+        self.s2_thinking_lbl.setText(tr('thinking.label'))
+        self.llm_thinking_mode.setToolTip(tr('thinking.tooltip'))
+        warn_tip = tr('thinking.warn_live')
+        for idx, mode in enumerate(THINKING_MODES):
+            self.llm_thinking_mode.setItemText(idx, tr(f'thinking.{mode}'))
+            if mode in THINKING_WARN_MODES:
+                self.llm_thinking_mode.setItemData(idx, QColor('#fcb700'), Qt.ItemDataRole.ForegroundRole)
+                self.llm_thinking_mode.setItemData(idx, warn_tip, Qt.ItemDataRole.ToolTipRole)
+            else:
+                self.llm_thinking_mode.setItemData(idx, None, Qt.ItemDataRole.ForegroundRole)
+                self.llm_thinking_mode.setItemData(idx, tr('thinking.tooltip'), Qt.ItemDataRole.ToolTipRole)
+        self._sync_thinking_warning()
         self.llm_test_btn.setText(tr('wizard.step2_test_btn'))
 
         self.s3_desc.setText(tr('wizard.step3_desc'))
         self.s3_lang_lbl.setText(tr('wizard.step3_lang_label'))
         self.stt_mode_local.setText(tr('wizard.step3_mode_local'))
         self.stt_mode_external.setText(tr('wizard.step3_mode_external'))
-        self.s3_backend_lbl.setText(tr('wizard.step3_backend_label'))
+        self.s3_backend_lbl.setText(tr('wizard.step3_local_model_label'))
         cur_stt = self.stt_lang.currentData()
         for idx, code in enumerate(STT_LANGUAGE_CHOICES):
             self.stt_lang.setItemText(idx, tr(f'stt_lang.{code}'))
@@ -569,6 +609,19 @@ class SetupWizard(QDialog):
     # ------------------------------------------------------------------
     # Step 2: LLM connection test
     # ------------------------------------------------------------------
+    def _sync_thinking_warning(self) -> None:
+        mode = str(self.llm_thinking_mode.currentData() or 'off')
+        is_warn = mode in THINKING_WARN_MODES
+        if is_warn:
+            self.llm_thinking_mode.setStyleSheet('color: #fcb700; font-weight: 600;')
+            self.llm_thinking_mode.setToolTip(tr('thinking.warn_live'))
+            self.llm_thinking_warn.setText(f'⚠ {tr("thinking.warn_live")}')
+            self.llm_thinking_warn.show()
+        else:
+            self.llm_thinking_mode.setStyleSheet('')
+            self.llm_thinking_mode.setToolTip(tr('thinking.tooltip'))
+            self.llm_thinking_warn.hide()
+
     def _run_llm_test(self) -> None:
         url = self.llm_url.text().strip()
         model = self.llm_model.text().strip()
@@ -697,13 +750,21 @@ class SetupWizard(QDialog):
             self.storage.setValue('llm/api_key', self.llm_key.text().strip())
         if self.llm_model.text().strip():
             self.storage.setValue('llm/model', self.llm_model.text().strip())
-        self.storage.setValue('llm/disable_thinking', self.llm_thinking.isChecked())
+        thinking_mode = str(self.llm_thinking_mode.currentData() or 'off')
+        self.storage.setValue('llm/thinking_mode', thinking_mode)
+        self.storage.setValue('llm/disable_thinking', thinking_mode == 'off')
         if self.stt_lang.currentData():
             self.storage.setValue('stt/language', self.stt_lang.currentData())
         if self.stt_mode_external.isChecked():
             self.storage.setValue('dev/stt_backend', 'openai_api')
-        elif self.stt_backend.currentData():
-            self.storage.setValue('dev/stt_backend', self.stt_backend.currentData())
+        else:
+            mid = str(self.stt_local_model.currentData() or '')
+            if mid:
+                self.storage.setValue('stt/local_model', mid)
+                try:
+                    self.storage.setValue('dev/stt_backend', get_model_spec(mid).backend_id)
+                except ValueError:
+                    self.storage.setValue('dev/stt_backend', DEFAULT_ASR_BACKEND)
         self.external_stt_widget.save_to_storage()
 
         mon = self.audio_monitor.currentData()
