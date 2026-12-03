@@ -256,6 +256,7 @@ async def evaluate_refiner_on_stt_report(
             uncertain_spans=tuple(chunk.uncertain_spans),
             first_token_prob=chunk.first_token_prob,
         )
+        unit_id = state.units[-1].unit_id
         if not rec.backchannel:
             t0 = monotonic_ns()
             result = await invoke_refiner(
@@ -264,7 +265,7 @@ async def evaluate_refiner_on_stt_report(
                 speaker,
                 glossary=glossary_hints,
                 products=product_readings,
-                target_unit_ids=(turn_id,),
+                target_unit_ids=(unit_id,),
             )
             elapsed_ms = (monotonic_ns() - t0) / 1_000_000
             latencies.append(float(result.latency_ms or elapsed_ms))

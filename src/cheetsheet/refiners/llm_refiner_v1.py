@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import json
 from time import monotonic_ns
 
@@ -11,7 +11,7 @@ import httpx
 from openai import APIError, AsyncOpenAI, DefaultAsyncHttpxClient
 
 from ..core import Speaker
-from ..dialogue import DialogueState, RefinementResult, SpeechUnit, is_backchannel
+from ..dialogue import ChunkSpan, DialogueState, RefinementResult, SpeechUnit, align_source_spans, is_backchannel
 from ..i18n import load_prompt
 from ..llm import LLMConfig, LLMError, chat_create_with_thinking_fallback
 from . import RefinerSpec, register_refiner
@@ -129,6 +129,7 @@ def _build_units_from_llm_output(
     targets: tuple[SpeechUnit, ...],
     refiner_id: str,
     latency_ms: int,
+    raw_texts: Mapping[str, str] | None = None,
 ) -> RefinementResult:
     rows = raw.get('units') if isinstance(raw, dict) else None
     if not isinstance(rows, list) or not rows:
@@ -168,17 +169,14 @@ def _build_units_from_llm_output(
     replace_ids: list[str] = [prev_unit.unit_id] if use_prev and prev_unit is not None else []
     replace_ids.extend(u.unit_id for u in targets)
 
-    # Group rows sharing the same base unit_id so splits (1->N) get unique IDs & proportional timestamps.
-    new_units: list[SpeechUnit] = []
-    used_ids: set[str] = set()
-    total_chars = sum(len(text) for text, _, _ in cleaned_rows) or 1
     span_start = min(
         [u.start_ns for u in targets] + ([prev_unit.start_ns] if use_prev and prev_unit is not None else [])
     )
     span_end = max(u.end_ns for u in targets)
-    cursor_ns = span_start
 
-    for idx, (text, src_unit_ids, merge_prev) in enumerate(cleaned_rows):
+    # 1. Finalize texts and per-row source chunk lists (with truncation/merge fail-safes).
+    prepared_rows: list[tuple[str, tuple[str, ...], list[SpeechUnit], bool, tuple[str, ...]]] = []
+    for idx, (text, src_unit_ids, _merge_prev) in enumerate(cleaned_rows):
         ordered_src = tuple(sorted(src_unit_ids, key=lambda uid: target_order[uid]))
         src_units = [target_by_id[uid] for uid in ordered_src]
         include_prev = (idx == 0 and use_prev and prev_unit is not None)
@@ -193,7 +191,6 @@ def _build_units_from_llm_output(
             chunk_ids = tuple(
                 dict.fromkeys((*prev_unit.source_chunk_ids, *(cid for u in src_units for cid in u.source_chunk_ids)))
             )
-            base_id = prev_unit.unit_id
         else:
             # Fail-safe: reject severe truncation (>35% dropped) on single-row output.
             src_total_len = sum(len(u.text.strip()) for u in src_units)
@@ -205,26 +202,51 @@ def _build_units_from_llm_output(
                     warning='severe_truncation',
                 )
             chunk_ids = tuple(dict.fromkeys(cid for u in src_units for cid in u.source_chunk_ids))
-            base_id = ordered_src[0]
+        prepared_rows.append((text, ordered_src, src_units, include_prev, chunk_ids))
 
-        unit_id = base_id
-        suffix = 2
-        while unit_id in used_ids:
-            unit_id = f'{base_id}#{suffix}'
-            suffix += 1
-        used_ids.add(unit_id)
+    # 2. Compute exact/aligned ChunkSpan tuples over the ordered raw chunks covered by this refinement.
+    source_units_all: list[SpeechUnit] = ([prev_unit] if use_prev and prev_unit is not None else []) + list(targets)
+    fallback_chunk_texts: dict[str, str] = {}
+    ordered_all_chunks: list[str] = []
+    for u in source_units_all:
+        for cid in u.source_chunk_ids:
+            if cid not in fallback_chunk_texts:
+                fallback_chunk_texts[cid] = u.text
+                ordered_all_chunks.append(cid)
+    chunk_pairs: list[tuple[str, str]] = [
+        (cid, (raw_texts[cid] if raw_texts is not None and cid in raw_texts else fallback_chunk_texts.get(cid, '')))
+        for cid in ordered_all_chunks
+    ]
+    aligned_spans = align_source_spans(chunk_pairs, [row[0] for row in prepared_rows])
 
-        if len(cleaned_rows) == 1:
+    # 3. Build unallocated SpeechUnits (`unit_id=''`); DialogueState.apply_refinement allocates unique `uXXXX` IDs.
+    new_units: list[SpeechUnit] = []
+    total_chars = sum(len(row[0]) for row in prepared_rows) or 1
+    cursor_ns = span_start
+    for idx, (text, ordered_src, src_units, include_prev, fallback_chunk_ids) in enumerate(prepared_rows):
+        row_spans = aligned_spans[idx] if idx < len(aligned_spans) else ()
+        chunk_ids = tuple(dict.fromkeys(s.chunk_id for s in row_spans)) or fallback_chunk_ids
+        if not row_spans and chunk_ids:
+            row_spans = tuple(
+                ChunkSpan(
+                    cid,
+                    0,
+                    len(raw_texts[cid] if raw_texts is not None and cid in raw_texts else fallback_chunk_texts.get(cid, '')),
+                )
+                for cid in chunk_ids
+            )
+
+        if len(prepared_rows) == 1:
             u_start = span_start
             u_end = span_end
-        elif len(ordered_src) == 1 and sum(1 for _, sids, _ in cleaned_rows if ordered_src[0] in sids) == 1:
+        elif len(ordered_src) == 1 and sum(1 for _, sids, _, _, _ in prepared_rows if ordered_src[0] in sids) == 1:
             u_start = prev_unit.start_ns if (include_prev and prev_unit is not None) else src_units[0].start_ns
             u_end = src_units[-1].end_ns
             cursor_ns = max(cursor_ns, u_end)
         else:
             # Proportional timestamp interpolation for split or re-segmented units.
             u_start = cursor_ns
-            if idx == len(cleaned_rows) - 1:
+            if idx == len(prepared_rows) - 1:
                 u_end = max(u_start, span_end)
             else:
                 share = max(1, int((span_end - span_start) * (len(text) / total_chars)))
@@ -232,7 +254,7 @@ def _build_units_from_llm_output(
             cursor_ns = u_end
 
         new_units.append(SpeechUnit(
-            unit_id=unit_id,
+            unit_id='',
             speaker=speaker,
             start_ns=u_start,
             end_ns=max(u_start, u_end),
@@ -240,6 +262,7 @@ def _build_units_from_llm_output(
             source_chunk_ids=chunk_ids,
             backchannel=is_backchannel(text),
             refined=True,
+            source_spans=row_spans,
         ))
 
     return RefinementResult(
@@ -329,6 +352,7 @@ class LLMTranscriptRefiner:
                 warning='llm_error',
             )
         latency_ms = (monotonic_ns() - t0) // 1_000_000
+        raw_texts = {rc.turn_id: rc.utterance.text for rc in state.raw_chunks}
         return _build_units_from_llm_output(
             raw,
             speaker=speaker,
@@ -336,6 +360,7 @@ class LLMTranscriptRefiner:
             targets=targets,
             refiner_id=self.spec.id,
             latency_ms=latency_ms,
+            raw_texts=raw_texts,
         )
 
     async def _complete(self, instructions: str, payload: dict, schema: dict) -> dict:

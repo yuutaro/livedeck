@@ -595,15 +595,16 @@ class Session(QObject):
                                       event["end_frame"] * FRAME_NS, text)
                 self.interview.record(utterance)
                 self._turn_seq += 1
-                unit_id = f"t{self._turn_seq:04d}"
+                chunk_id = f"t{self._turn_seq:04d}"
                 raw_spans = event.get("uncertain_spans") or ()
                 first_prob = event.get("first_token_prob")
                 recorded = self.dialogue.record(
-                    unit_id,
+                    chunk_id,
                     utterance,
                     uncertain_spans=tuple((str(s), float(p)) for s, p in raw_spans if isinstance(s, str)),
                     first_token_prob=float(first_prob) if first_prob is not None else None,
                 )
+                unit_id = self.dialogue.units[-1].unit_id
                 glossary = self._search.glossary_hints() if (self._search is not None and hasattr(self._search, 'glossary_hints')) else ()
                 products = self._search.product_readings() if (self._search is not None and hasattr(self._search, 'product_readings')) else ()
                 self.scheduler.handle_final_unit(
@@ -952,6 +953,10 @@ class Session(QObject):
                         'end_ms': u.end_ns // 1_000_000,
                         'text': u.text,
                         'source_chunk_ids': list(u.source_chunk_ids),
+                        'source_spans': [
+                            {'chunk_id': s.chunk_id, 'start_char': s.start_char, 'end_char': s.end_char}
+                            for s in u.source_spans
+                        ],
                         'backchannel': u.backchannel,
                         'refined': u.refined,
                     }

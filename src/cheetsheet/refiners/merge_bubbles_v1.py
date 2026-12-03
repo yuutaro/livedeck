@@ -6,7 +6,7 @@ from collections.abc import Sequence
 import re
 
 from ..core import Speaker
-from ..dialogue import DialogueState, RefinementResult, SpeechUnit, is_backchannel
+from ..dialogue import ChunkSpan, DialogueState, RefinementResult, SpeechUnit, is_backchannel
 from . import RefinerSpec, register_refiner
 
 MERGE_BUBBLES_REFINER_SPEC = RefinerSpec(
@@ -131,8 +131,16 @@ class MergeBubblesRefiner:
             return RefinementResult(refiner_id=self.spec.id, changed=False, latency_ms=0)
 
         merged_sources = tuple(dict.fromkeys((*prev.source_chunk_ids, *target.source_chunk_ids)))
+        raw_texts = {rc.turn_id: rc.utterance.text for rc in state.raw_chunks}
+        prev_spans = prev.source_spans or tuple(
+            ChunkSpan(cid, 0, len(raw_texts.get(cid, prev.text))) for cid in prev.source_chunk_ids
+        )
+        target_spans = target.source_spans or tuple(
+            ChunkSpan(cid, 0, len(raw_texts.get(cid, target.text))) for cid in target.source_chunk_ids
+        )
+        merged_spans = tuple(dict.fromkeys((*prev_spans, *target_spans)))
         merged = SpeechUnit(
-            unit_id=prev.unit_id,
+            unit_id='',
             speaker=speaker,
             start_ns=min(prev.start_ns, target.start_ns),
             end_ns=max(prev.end_ns, target.end_ns),
@@ -140,6 +148,7 @@ class MergeBubblesRefiner:
             source_chunk_ids=merged_sources,
             backchannel=is_backchannel(merged_text),
             refined=True,
+            source_spans=merged_spans,
         )
         return RefinementResult(
             replace_unit_ids=(prev.unit_id, target.unit_id),

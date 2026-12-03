@@ -77,6 +77,6 @@ def test_custom_analyzer_registration_and_parallel_execution():
         assert results['custom_parallel_test'].topic_label == 'カスタム話題'
         # Original state must not be mutated by parallel runs.
         assert state.topics == ()
-        assert state.pending_interviewer_ids == ('t0001',)
+        assert state.pending_interviewer_ids == ('u0001',)
     finally:
         unregister_analyzer('custom_parallel_test')

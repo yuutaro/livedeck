@@ -84,8 +84,10 @@ def test_dialogue_state_merges_backchannel_split_question_and_preserves_raw_utte
     assert rec_bc.backchannel is True
     state.record('t0017', _u(3, Speaker.INTERVIEWER, '具体的にどういう状況で気づいて、他の3人にどう相談しましたか？'))
 
-    # Pending interviewer buffer must retain both t0015 and t0017 across the backchannel.
-    assert state.pending_interviewer_ids == ('t0015', 't0017')
+    # Pending interviewer buffer must retain both interviewer units across the backchannel.
+    u1, u2, u3 = (u.unit_id for u in state.units)
+    assert (u1, u2, u3) == ('u0001', 'u0002', 'u0003')
+    assert state.pending_interviewer_ids == (u1, u3)
 
     analysis = TurnAnalysis(
         action=TurnAction.SHIFT,
@@ -98,7 +100,7 @@ def test_dialogue_state_merges_backchannel_split_question_and_preserves_raw_utte
     assert topic is not None
     assert topic.status == TopicStatus.ACTIVE
     assert topic.label == '学園祭受付の待機列分離'
-    assert topic.utterance_ids == ('t0015', 't0017')
+    assert topic.utterance_ids == (u1, u3)
     assert state.pending_interviewer_ids == ()
 
     # Applicant answers while interviewer interjects a backchannel "なるほど。"
@@ -168,19 +170,29 @@ def test_normalize_analysis_drops_non_actionable_and_promotes_first_continue_to_
     # CONTINUE + no_action attaches turn to active topic without overwriting its substantive question/intents
     state = DialogueState()
     state.record('t0003', _u(3, Speaker.INTERVIEWER, '自己紹介をお願いします。'))
-    state.apply_analysis(res)
+    u1 = state.units[-1].unit_id
+    res_for_state = TurnAnalysis(
+        action=res.action,
+        topic_label=res.topic_label,
+        resolved_question=res.resolved_question,
+        parts=res.parts,
+        utterance_ids=(u1,),
+    )
+    state.apply_analysis(res_for_state)
     state.record('t0004', _u(4, Speaker.USER, '高橋と申します。'))
+    u2 = state.units[-1].unit_id
     state.record('t0005', _u(5, Speaker.INTERVIEWER, 'ありがとうございます、分かりやすかったです。'))
+    u3 = state.units[-1].unit_id
     reaction = _normalize_analysis(
         {'action': 'continue', 'topic_label': '', 'resolved_question': '', 'parts': [{'intent': 'no_action', 'question': ''}]},
-        pending_ids=('t0005',),
+        pending_ids=(u3,),
         pending_text='ありがとうございます、分かりやすかったです。',
         has_active_topic=True,
         tags=DEFAULT_TAG_REGISTRY,
     )
     updated = state.apply_analysis(reaction)
     assert updated is not None
-    assert updated.utterance_ids == ('t0003', 't0004', 't0005')
+    assert updated.utterance_ids == (u1, u2, u3)
     assert updated.intents == ('self_intro',)
     assert updated.resolved_question == '自己紹介をお願いします。'
     assert state.pending_interviewer_ids == ()
@@ -305,15 +317,17 @@ def test_default_attach_and_shift_only_split_with_consecutive_shift_guard():
     # Every subsequent utterance (backchannel AND interviewer speech) default-attaches to active_topic immediately
     state.record('t2', _u(2, Speaker.USER, '水野遥と申します。経営学部4年です。'))
     state.record('t3', _u(3, Speaker.INTERVIEWER, 'あーなるほど。'))
+    u3 = state.units[-1].unit_id
     state.record('t4', _u(4, Speaker.INTERVIEWER, 'では次に学園祭の受付班について聞かせてください。'))
-    assert 't3' in state.active_topic.utterance_ids
-    assert 't4' in state.active_topic.utterance_ids
+    u4 = state.units[-1].unit_id
+    assert u3 in state.active_topic.utterance_ids
+    assert u4 in state.active_topic.utterance_ids
 
-    # WAIT does not move t4 out of active_topic
+    # WAIT does not move u4 out of active_topic
     state.apply_analysis(TurnAnalysis(action=TurnAction.WAIT))
-    assert 't4' in state.active_topic.utterance_ids
+    assert u4 in state.active_topic.utterance_ids
 
-    # Genuine SHIFT detaches t4 from the previous topic into the newly created topic (leaving t3 backchannel behind)
+    # Genuine SHIFT detaches u4 from the previous topic into the newly created topic (leaving u3 backchannel behind)
     t_fest = state.apply_analysis(TurnAnalysis(
         action=TurnAction.SHIFT,
         topic_label='学園祭エピソード',
@@ -322,13 +336,15 @@ def test_default_attach_and_shift_only_split_with_consecutive_shift_guard():
     ))
     assert t_fest is not None
     assert len(state.topics) == 2
-    assert 't3' in state.topics[0].utterance_ids
-    assert 't4' not in state.topics[0].utterance_ids
-    assert state.topics[1].utterance_ids == ('t4',)
+    assert u3 in state.topics[0].utterance_ids
+    assert u4 not in state.topics[0].utterance_ids
+    assert state.topics[1].utterance_ids == (u4,)
 
     # Consecutive SHIFT before any substantive applicant answer (only backchannel "はい。") is absorbed as CONTINUE
     state.record('t5', _u(5, Speaker.USER, 'はい。'))
+    u5 = state.units[-1].unit_id
     state.record('t6', _u(6, Speaker.INTERVIEWER, '具体的にどういう状況で滞留に気づきましたか？'))
+    u6 = state.units[-1].unit_id
     absorbed = state.apply_analysis(TurnAnalysis(
         action=TurnAction.SHIFT,
         topic_label='学園祭エピソード',
@@ -339,12 +355,13 @@ def test_default_attach_and_shift_only_split_with_consecutive_shift_guard():
     assert len(state.topics) == 2
     assert absorbed.topic_id == t_fest.topic_id
     assert absorbed.intents == ('experience',)
-    assert 't5' in absorbed.utterance_ids and 't6' in absorbed.utterance_ids
+    assert u5 in absorbed.utterance_ids and u6 in absorbed.utterance_ids
 
 
 def test_shift_moves_subsequent_utterances_arriving_during_async_analysis():
     state = DialogueState()
     state.record('t1', _u(1, Speaker.INTERVIEWER, '自己紹介をお願いします。'))
+    u1 = state.units[-1].unit_id
     state.apply_analysis(TurnAnalysis(
         action=TurnAction.SHIFT,
         topic_label='自己紹介',
@@ -352,18 +369,22 @@ def test_shift_moves_subsequent_utterances_arriving_during_async_analysis():
         parts=(AnalyzedPart('self_intro'),),
     ))
     state.record('t2', _u(2, Speaker.USER, '水野遥と申します。'))
+    u2 = state.units[-1].unit_id
 
-    # Interviewer starts a new topic question (t3); analyzer begins async analysis for ('t3',)
+    # Interviewer starts a new topic question (u3); analyzer begins async analysis for (u3,)
     state.record('t3', _u(3, Speaker.INTERVIEWER, '次に学園祭の受付班について教えてください。'))
+    u3 = state.units[-1].unit_id
     in_flight_ids = state.pending_interviewer_ids
-    assert in_flight_ids == ('t3',)
+    assert in_flight_ids == (u3,)
 
-    # While analyzer is still running, applicant starts replying (t4, t5) -> default-attached to topic 1
+    # While analyzer is still running, applicant starts replying (u4, u5) -> default-attached to topic 1
     state.record('t4', _u(4, Speaker.USER, 'はい。'))
+    u4 = state.units[-1].unit_id
     state.record('t5', _u(5, Speaker.USER, '大学2年生の秋の学園祭当日に受付を担当しました。'))
-    assert 't4' in state.topics[0].utterance_ids and 't5' in state.topics[0].utterance_ids
+    u5 = state.units[-1].unit_id
+    assert u4 in state.topics[0].utterance_ids and u5 in state.topics[0].utterance_ids
 
-    # Async analyzer finishes with SHIFT for t3 -> t3 AND subsequent t4, t5 must all move into topic 2
+    # Async analyzer finishes with SHIFT for u3 -> u3 AND subsequent u4, u5 must all move into topic 2
     t2 = state.apply_analysis(TurnAnalysis(
         action=TurnAction.SHIFT,
         topic_label='学園祭エピソード',
@@ -372,14 +393,15 @@ def test_shift_moves_subsequent_utterances_arriving_during_async_analysis():
         utterance_ids=in_flight_ids,
     ))
     assert t2 is not None
-    assert state.topics[0].utterance_ids == ('t1', 't2')
-    assert state.topics[1].utterance_ids == ('t3', 't4', 't5')
+    assert state.topics[0].utterance_ids == (u1, u2)
+    assert state.topics[1].utterance_ids == (u3, u4, u5)
     assert state.topics[1].spoken_points  # applicant spoken points migrated to new topic
 
 
 def test_shift_start_unit_id_keeps_leading_reaction_in_previous_topic():
     state = DialogueState()
     state.record('t1', _u(1, Speaker.INTERVIEWER, '学園祭の受付班について教えてください。'))
+    u1 = state.units[-1].unit_id
     state.apply_analysis(TurnAnalysis(
         action=TurnAction.SHIFT,
         topic_label='学園祭エピソード',
@@ -387,18 +409,21 @@ def test_shift_start_unit_id_keeps_leading_reaction_in_previous_topic():
         parts=(AnalyzedPart('experience'),),
     ))
     state.record('t2', _u(2, Speaker.USER, '自分の時計で目安を計って、列を分離しました。'))
+    u2 = state.units[-1].unit_id
 
-    # Interviewer gives a reaction to the previous answer (t3) and immediately transitions to a new topic (t4).
+    # Interviewer gives a reaction to the previous answer (u3) and immediately transitions to a new topic (u4).
     state.record('t3', _u(3, Speaker.INTERVIEWER, 'なるほどですね。すごくわかりやすくて誠実なお話でありがたいです。'))
+    u3 = state.units[-1].unit_id
     state.record('t4', _u(4, Speaker.INTERVIEWER, 'じゃあ次に駅前スーパーの品出しアルバイトについて詳しく教えてください。'))
-    assert state.pending_interviewer_ids == ('t3', 't4')
+    u4 = state.units[-1].unit_id
+    assert state.pending_interviewer_ids == (u3, u4)
 
     analysis = _normalize_analysis(
         {
             'action': 'shift',
             'topic_label': 'アルバイトエピソード',
             'resolved_question': '駅前スーパーの品出しアルバイトについて詳しく教えてください。',
-            'shift_start_unit_id': 't4',
+            'shift_start_unit_id': u4,
             'parts': [{'intent': 'experience', 'question': ''}],
         },
         pending_ids=state.pending_interviewer_ids,
@@ -407,13 +432,13 @@ def test_shift_start_unit_id_keeps_leading_reaction_in_previous_topic():
         tags=DEFAULT_TAG_REGISTRY,
         active_topic_intents=('experience',),
     )
-    assert analysis.shift_start_unit_id == 't4'
+    assert analysis.shift_start_unit_id == u4
 
     next_topic = state.apply_analysis(analysis)
     assert next_topic is not None
     assert len(state.topics) == 2
-    assert state.topics[0].utterance_ids == ('t1', 't2', 't3')
-    assert state.topics[1].utterance_ids == ('t4',)
+    assert state.topics[0].utterance_ids == (u1, u2, u3)
+    assert state.topics[1].utterance_ids == (u4,)
     assert state.pending_interviewer_ids == ()
 
 
@@ -456,20 +481,22 @@ def test_normalize_analysis_promotes_continue_to_shift_on_distinct_phase_change(
 def test_restore_pending_ids_recovers_interviewer_turn_cleared_by_fast_applicant_reply():
     state = DialogueState()
     state.record('t1', _u(1, Speaker.INTERVIEWER, '音声と映像、問題なく届いていますか？'))
+    u1 = state.units[-1].unit_id
     snapshot = state.pending_interviewer_ids
-    assert snapshot == ('t1',)
+    assert snapshot == (u1,)
 
     # Applicant replies immediately before flush completes -> clears pending buffer
     state.record('t2', _u(2, Speaker.USER, 'はい、音声も映像も問題なく届いております。'))
+    u2 = state.units[-1].unit_id
     assert state.pending_interviewer_ids == ()
 
     # Clone + restore recovers the unconsumed interviewer turn for analysis
     working = state.clone()
     restored = working.restore_pending_ids(snapshot)
-    assert restored == ('t1',)
-    assert working.pending_interviewer_ids == ('t1',)
+    assert restored == (u1,)
+    assert working.pending_interviewer_ids == (u1,)
 
-    # Applying SHIFT on the first topic also captures already-arrived t2 in topic 1
+    # Applying SHIFT on the first topic also captures already-arrived u2 in topic 1
     analysis = TurnAnalysis(
         action=TurnAction.SHIFT,
         topic_label='挨拶・接続確認',
@@ -479,8 +506,8 @@ def test_restore_pending_ids_recovers_interviewer_turn_cleared_by_fast_applicant
     )
     topic = state.apply_analysis(analysis)
     assert topic is not None
-    assert topic.utterance_ids == ('t1', 't2')
-    # Once consumed, restore_pending_ids must not resurrect t1
+    assert topic.utterance_ids == (u1, u2)
+    # Once consumed, restore_pending_ids must not resurrect u1
     assert state.resolve_unconsumed_interviewer_ids(snapshot) == ()
 
 
@@ -489,20 +516,23 @@ def test_apply_refinement_prevents_duplicate_unit_ids_on_repeated_split():
 
     state = DialogueState()
     state.record('t0010', _u(1, Speaker.INTERVIEWER, 'ありがとうございます。今日は30分ほどお聞きします。'))
+    u1 = state.units[-1].unit_id
     split_result = RefinementResult(
-        replace_unit_ids=('t0010',),
+        replace_unit_ids=(u1,),
         new_units=(
-            SpeechUnit('t0010', Speaker.INTERVIEWER, 1, 2, 'ありがとうございます。', ('t0010',), False, True),
-            SpeechUnit('t0010#2', Speaker.INTERVIEWER, 2, 3, '今日は30分ほどお聞きします。', ('t0010',), False, True),
+            SpeechUnit('', Speaker.INTERVIEWER, 1, 2, 'ありがとうございます。', ('t0010',), False, True),
+            SpeechUnit('', Speaker.INTERVIEWER, 2, 3, '今日は30分ほどお聞きします。', ('t0010',), False, True),
         ),
         refiner_id='llm_refiner_v1',
         changed=True,
     )
     # Apply the same split twice (simulating concurrent bg + inline refiner race)
-    state.apply_refinement(split_result)
-    state.apply_refinement(split_result)
+    first = state.apply_refinement(split_result)
+    second = state.apply_refinement(split_result)
+    assert len(first) == 2
+    assert second == ()
     unit_ids = [u.unit_id for u in state.units]
-    assert unit_ids == ['t0010', 't0010#2']
+    assert unit_ids == ['u0002', 'u0003']
     assert len(unit_ids) == len(set(unit_ids))
 
 
@@ -511,26 +541,27 @@ def test_apply_refinement_does_not_requeue_unchanged_consumed_unit():
 
     state = DialogueState()
     state.record('t0021', _u(1, Speaker.INTERVIEWER, '学園祭の受付班について教えてください。'))
+    u1 = state.units[-1].unit_id
     state.apply_analysis(TurnAnalysis(
         action=TurnAction.SHIFT,
         topic_label='学園祭エピソード',
         resolved_question='学園祭の受付班について教えてください。',
         parts=(AnalyzedPart('experience'),),
-        utterance_ids=('t0021',),
+        utterance_ids=(u1,),
     ))
     assert state.pending_interviewer_ids == ()
 
-    # Same text re-refinement must not re-queue t0021
+    # Same text re-refinement must not re-queue the consumed unit
     state.apply_refinement(RefinementResult(
-        replace_unit_ids=('t0021',),
+        replace_unit_ids=(u1,),
         new_units=(
-            SpeechUnit('t0021', Speaker.INTERVIEWER, 1, 2, '学園祭の受付班について教えてください。', ('t0021',), False, True),
+            SpeechUnit('', Speaker.INTERVIEWER, 1, 2, '学園祭の受付班について教えてください。', ('t0021',), False, True),
         ),
         refiner_id='llm_refiner_v1',
         changed=True,
     ))
     assert state.pending_interviewer_ids == ()
-    assert state.resolve_unconsumed_interviewer_ids(('t0021',)) == ()
+    assert state.resolve_unconsumed_interviewer_ids((u1,)) == ()
 
 
 def test_normalize_analysis_empty_resolved_question_respects_shift_start_unit_id():
@@ -551,3 +582,118 @@ def test_normalize_analysis_empty_resolved_question_respects_shift_start_unit_id
     assert res.action == TurnAction.SHIFT
     assert res.shift_start_unit_id == 't0045'
     assert res.resolved_question == '駅前スーパーの品出しアルバイトについて教えてください。'
+
+
+def test_align_source_spans_split_and_resegment_with_typo_fix():
+    from cheetsheet.dialogue import ChunkSpan, align_source_spans
+
+    # 1 -> 2 split with typo correction ("新浜" -> "新居浜")
+    raw = 'なるほど、ありがとうございます。では次に、新浜飲料での課題について教えてください。'
+    spans = align_source_spans(
+        [('t0005', raw)],
+        ['なるほど、ありがとうございます。', 'では次に、新居浜飲料での課題について教えてください。'],
+    )
+    assert len(spans) == 2
+    assert spans[0] == (ChunkSpan('t0005', 0, 16),)
+    assert spans[1] == (ChunkSpan('t0005', 16, len(raw)),)
+    assert raw[spans[0][0].start_char:spans[0][0].end_char] == 'なるほど、ありがとうございます。'
+    assert raw[spans[1][0].start_char:spans[1][0].end_char] == 'では次に、新浜飲料での課題について教えてください。'
+
+    # 2 -> 2 cross-chunk re-segmentation
+    c1 = '学生時代の経験について'
+    c2 = '教えてください。あと志望動機もお願いします。'
+    reseg = align_source_spans(
+        [('t0001', c1), ('t0002', c2)],
+        ['学生時代の経験について教えてください。', 'あと志望動機もお願いします。'],
+    )
+    assert reseg[0] == (ChunkSpan('t0001', 0, len(c1)), ChunkSpan('t0002', 0, 8))
+    assert reseg[1] == (ChunkSpan('t0002', 8, len(c2)),)
+    assert c2[reseg[0][1].start_char:reseg[0][1].end_char] == '教えてください。'
+    assert c2[reseg[1][0].start_char:reseg[1][0].end_char] == 'あと志望動機もお願いします。'
+
+
+def test_non_contiguous_refinement_preserves_order_and_saves_dialogue(tmp_path):
+    from datetime import datetime, timezone
+    from cheetsheet.conversations import ConversationStore, SessionInfo
+    from cheetsheet.refiners.llm_refiner_v1 import _build_units_from_llm_output
+
+    state = DialogueState()
+    state.record('t0001', _u(1, Speaker.INTERVIEWER, 'なるほど、ありがとうございます。'))
+    state.record('t0002', _u(2, Speaker.USER, 'はい。'))
+    state.record('t0003', _u(3, Speaker.INTERVIEWER, 'では次に志望動機を教えてください。'))
+    u1, u2, u3 = state.units
+
+    # Simulate LLM refiner replacing non-contiguous (u1, u3) across backchannel u2 with 2 units
+    res = _build_units_from_llm_output(
+        {
+            'units': [
+                {'text': 'なるほど、ありがとうございます。', 'source_unit_ids': [u3.unit_id], 'merge_with_previous': True},
+                {'text': 'では次に志望動機を教えてください。', 'source_unit_ids': [u3.unit_id], 'merge_with_previous': False},
+            ]
+        },
+        speaker=Speaker.INTERVIEWER,
+        prev_unit=u1,
+        targets=(u3,),
+        refiner_id='llm_refiner_v1',
+        latency_ms=10,
+        raw_texts={rc.turn_id: rc.utterance.text for rc in state.raw_chunks},
+    )
+    assert res.changed is True
+    applied = state.apply_refinement(res)
+    assert [u.unit_id for u in applied] == ['u0004', 'u0005']
+    # Intervening backchannel u0002 remains in its natural chronological position between u0004 and u0005
+    assert [u.unit_id for u in state.units] == ['u0004', 'u0002', 'u0005']
+    assert state.units[0].source_spans[0].chunk_id == 't0001'
+    assert state.units[2].source_spans[0].chunk_id == 't0003'
+
+    # Saving to ConversationStore must succeed even though unit IDs are [u0004, u0002, u0005]
+    store = ConversationStore(tmp_path)
+    saved = store.save_dialogue(
+        SessionInfo(name='Non-contiguous Demo', kind='example', started_at=datetime(2027, 4, 15, 5, 30, tzinfo=timezone.utc), variant='live_stt'),
+        state,
+    )
+    loaded = store.load(saved.id)
+    assert [u.unit_id for u in loaded.speech_units] == ['u0004', 'u0002', 'u0005']
+    assert loaded.speech_units[0].source_spans[0].start_char == 0
+    assert loaded.speech_units[0].source_spans[0].end_char == len('なるほど、ありがとうございます。')
+    restored = loaded.to_dialogue_state()
+    assert [u.unit_id for u in restored.units] == ['u0004', 'u0002', 'u0005']
+    assert restored.allocate_unit_id() == 'u0006'
+
+
+def test_multi_step_split_resolves_provenance_graph():
+    from cheetsheet.dialogue import ChunkSpan, RefinementResult, SpeechUnit
+
+    state = DialogueState()
+    raw = 'はい。まず自己紹介をお願いします。あと志望動機も教えてください。'
+    state.record('t0001', _u(1, Speaker.INTERVIEWER, raw))
+    u1 = state.units[0].unit_id
+    assert u1 == 'u0001'
+
+    # Step 1: 1 -> 2 split
+    step1 = state.apply_refinement(RefinementResult(
+        replace_unit_ids=(u1,),
+        new_units=(
+            SpeechUnit('', Speaker.INTERVIEWER, 1, 2, 'はい。', ('t0001',), True, True, source_spans=(ChunkSpan('t0001', 0, 3),)),
+            SpeechUnit('', Speaker.INTERVIEWER, 2, 3, 'まず自己紹介をお願いします。あと志望動機も教えてください。', ('t0001',), False, True, source_spans=(ChunkSpan('t0001', 3, len(raw)),)),
+        ),
+        refiner_id='llm_refiner_v1',
+        changed=True,
+    ))
+    assert [u.unit_id for u in step1] == ['u0002', 'u0003']
+
+    # Step 2: Split u0003 again into 2 units
+    step2 = state.apply_refinement(RefinementResult(
+        replace_unit_ids=('u0003',),
+        new_units=(
+            SpeechUnit('', Speaker.INTERVIEWER, 2, 2, 'まず自己紹介をお願いします。', ('t0001',), False, True, source_spans=(ChunkSpan('t0001', 3, 17),)),
+            SpeechUnit('', Speaker.INTERVIEWER, 2, 3, 'あと志望動機も教えてください。', ('t0001',), False, True, source_spans=(ChunkSpan('t0001', 17, len(raw)),)),
+        ),
+        refiner_id='llm_refiner_v1',
+        changed=True,
+    ))
+    assert [u.unit_id for u in step2] == ['u0004', 'u0005']
+    assert [u.unit_id for u in state.units] == ['u0002', 'u0004', 'u0005']
+    # Provenance graph resolves original u0001 across two split hops
+    assert state.resolve_unit_ids((u1,)) == ('u0002', 'u0004', 'u0005')
+    assert state.resolve_unconsumed_interviewer_ids((u1,)) == ('u0004', 'u0005')

@@ -171,7 +171,7 @@ def test_reverse_question_receives_cross_topic_history():
         topic_label='志望動機',
         resolved_question='志望動機を教えてください。',
         parts=(AnalyzedPart('motivation', '志望動機を教えてください。'),),
-        utterance_ids=('t1',),
+        utterance_ids=state.pending_interviewer_ids,
     ))
     state.record('t2', Utterance(Speaker.USER, 3, 4, '店頭の工夫に魅力を感じました。'))
     state.record('t3', Utterance(Speaker.INTERVIEWER, 5, 6, '最後に何か聞いておきたいことはありますか？'))
@@ -180,7 +180,7 @@ def test_reverse_question_receives_cross_topic_history():
         topic_label='逆質問',
         resolved_question='最後に何か聞いておきたいことはありますか？',
         parts=(AnalyzedPart('reverse_question', '最後に何か聞いておきたいことはありますか？'),),
-        utterance_ids=('t3',),
+        utterance_ids=state.pending_interviewer_ids,
     ))
 
     scoped = state.cutoff_for_active_topic(include_full_history=False)

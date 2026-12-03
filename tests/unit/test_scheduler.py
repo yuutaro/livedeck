@@ -22,10 +22,12 @@ def test_scheduler_zero_ms_bypass_mutates_synchronously(qt_app):
     refiner = build_refiner('merge_bubbles_v1')
 
     state.record('t1', Utterance(Speaker.INTERVIEWER, 0, 1_000_000_000, '志望動機について'))
-    assert scheduler.handle_final_unit(state, Speaker.INTERVIEWER, 't1', backchannel=False, refiner=refiner) is False
+    u1 = state.units[-1].unit_id
+    assert scheduler.handle_final_unit(state, Speaker.INTERVIEWER, u1, backchannel=False, refiner=refiner) is False
 
     state.record('t2', Utterance(Speaker.INTERVIEWER, 1_200_000_000, 2_500_000_000, '教えていただけますか？'))
-    changed = scheduler.handle_final_unit(state, Speaker.INTERVIEWER, 't2', backchannel=False, refiner=refiner)
+    u2 = state.units[-1].unit_id
+    changed = scheduler.handle_final_unit(state, Speaker.INTERVIEWER, u2, backchannel=False, refiner=refiner)
     assert changed is True
     assert len(state.units) == 1
     assert state.units[0].text == '志望動機について教えていただけますか？'

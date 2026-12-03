@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 from enum import StrEnum
 import re
 
@@ -51,6 +52,101 @@ class TurnAnalysis:
 
 
 @dataclass(frozen=True, slots=True)
+class ChunkSpan:
+    """Half-open character range [start_char, end_char) within a Layer 1 raw STT chunk."""
+
+    chunk_id: str
+    start_char: int
+    end_char: int
+
+
+def align_source_spans(
+    chunks: Sequence[tuple[str, str]],
+    refined_texts: Sequence[str],
+) -> tuple[tuple[ChunkSpan, ...], ...]:
+    """Compute ChunkSpan tuples mapping each refined text back to raw chunk character ranges.
+
+    Handles 1->1, N->1 (merge), 1->N (split), and N->M (re-segment) uniformly with 0ms
+    standard-library sequence alignment and proportional fallback when text is heavily rewritten.
+    """
+    n_out = len(refined_texts)
+    if n_out == 0:
+        return ()
+    valid_chunks = [(str(cid), str(txt)) for cid, txt in chunks if str(cid)]
+    if not valid_chunks:
+        return tuple(() for _ in range(n_out))
+    if n_out == 1:
+        return (tuple(ChunkSpan(cid, 0, len(txt)) for cid, txt in valid_chunks),)
+
+    # Build concatenated coordinate space over source raw chunks.
+    chunk_ranges: list[tuple[str, int, int]] = []
+    raw_parts: list[str] = []
+    offset = 0
+    for cid, txt in valid_chunks:
+        end = offset + len(txt)
+        chunk_ranges.append((cid, offset, end))
+        raw_parts.append(txt)
+        offset = end
+    raw_joined = ''.join(raw_parts)
+    raw_len = len(raw_joined)
+
+    ref_bounds: list[int] = [0]
+    for txt in refined_texts:
+        ref_bounds.append(ref_bounds[-1] + len(txt))
+    ref_joined = ''.join(refined_texts)
+    ref_len = len(ref_joined)
+
+    if raw_len == 0 or ref_len == 0:
+        first_cid, first_txt = valid_chunks[0]
+        return tuple((ChunkSpan(first_cid, 0, len(first_txt)),) for _ in range(n_out))
+
+    opcodes = SequenceMatcher(None, raw_joined, ref_joined, autojunk=False).get_opcodes()
+
+    def _map_ref_pos(pos: int) -> int:
+        if pos <= 0:
+            return 0
+        if pos >= ref_len:
+            return raw_len
+        for tag, i1, i2, j1, j2 in opcodes:
+            if j1 <= pos <= j2:
+                if tag == 'equal':
+                    return i1 + (pos - j1)
+                if j2 == j1:
+                    return i1
+                ratio = (pos - j1) / (j2 - j1)
+                return i1 + round((i2 - i1) * ratio)
+        return round(raw_len * (pos / ref_len))
+
+    raw_bounds: list[int] = [0]
+    for b in ref_bounds[1:-1]:
+        mapped = max(raw_bounds[-1], min(raw_len, _map_ref_pos(b)))
+        raw_bounds.append(mapped)
+    raw_bounds.append(raw_len)
+
+    results: list[tuple[ChunkSpan, ...]] = []
+    for idx in range(n_out):
+        a = raw_bounds[idx]
+        b = raw_bounds[idx + 1]
+        spans: list[ChunkSpan] = []
+        for cid, c_start, c_end in chunk_ranges:
+            lo = max(a, c_start)
+            hi = min(b, c_end)
+            if hi > lo:
+                spans.append(ChunkSpan(cid, lo - c_start, hi - c_start))
+        if not spans:
+            # Degenerate zero-width boundary: anchor to the chunk covering `a` so provenance is never lost.
+            anchor_cid, anchor_start, anchor_end = chunk_ranges[-1]
+            for cid, c_start, c_end in chunk_ranges:
+                if c_start <= a <= c_end:
+                    anchor_cid, anchor_start, anchor_end = cid, c_start, c_end
+                    break
+            pos = max(0, min(anchor_end - anchor_start, a - anchor_start))
+            spans.append(ChunkSpan(anchor_cid, pos, pos))
+        results.append(tuple(spans))
+    return tuple(results)
+
+
+@dataclass(frozen=True, slots=True)
 class SpeechUnit:
     """Layer 2 semantic utterance entity (1:1 with GUI transcript bubble and TopicSegment member)."""
 
@@ -64,6 +160,15 @@ class SpeechUnit:
     refined: bool = False
     uncertain_spans: tuple[tuple[str, float], ...] = ()
     first_token_prob: float | None = None
+    source_spans: tuple[ChunkSpan, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.source_chunk_ids and self.source_spans:
+            object.__setattr__(
+                self,
+                'source_chunk_ids',
+                tuple(dict.fromkeys(s.chunk_id for s in self.source_spans)),
+            )
 
     def to_utterance(self) -> Utterance:
         return Utterance(self.speaker, self.start_ns, self.end_ns, self.text)
@@ -180,6 +285,16 @@ class DialogueState:
         self._pending_interviewer_ids: list[str] = []
         self._consumed_interviewer_ids: set[str] = set()
         self._consumed_unit_texts: dict[str, str] = {}
+        self._next_unit_seq: int = 1
+        self._replaced_by: dict[str, tuple[str, ...]] = {}
+
+    def allocate_unit_id(self) -> str:
+        """Allocate a unique monotonic Layer 2 SpeechUnit ID (`u0001`, `u0002`, ...)."""
+        while True:
+            uid = f'u{self._next_unit_seq:04d}'
+            self._next_unit_seq += 1
+            if uid not in self._units_by_id and uid not in self._replaced_by:
+                return uid
 
     def clone(self) -> DialogueState:
         """Return an independent shallow copy safe to inspect/advance on a worker thread."""
@@ -192,6 +307,8 @@ class DialogueState:
         copied._pending_interviewer_ids = list(self._pending_interviewer_ids)
         copied._consumed_interviewer_ids = set(self._consumed_interviewer_ids)
         copied._consumed_unit_texts = dict(self._consumed_unit_texts)
+        copied._next_unit_seq = self._next_unit_seq
+        copied._replaced_by = dict(self._replaced_by)
         return copied
 
     @classmethod
@@ -253,7 +370,7 @@ class DialogueState:
         return tuple(self._units_by_id[uid] for uid in self._pending_interviewer_ids if uid in self._units_by_id)
 
     def resolve_unit_ids(self, unit_ids: Sequence[str]) -> tuple[str, ...]:
-        """Resolve unit IDs to current Layer 2 unit IDs, following merges/splits via source_chunk_ids."""
+        """Resolve unit IDs (or raw chunk IDs) to current Layer 2 unit IDs across merges/splits."""
         if not unit_ids:
             return ()
         resolved: list[str] = []
@@ -261,6 +378,24 @@ class DialogueState:
             if uid in self._units_by_id:
                 resolved.append(uid)
                 continue
+            # Follow replacement provenance graph (handles multi-step splits/re-segments).
+            if uid in self._replaced_by:
+                stack = list(reversed(self._replaced_by[uid]))
+                visited: set[str] = {uid}
+                found_via_graph = False
+                while stack:
+                    cur = stack.pop()
+                    if cur in visited:
+                        continue
+                    visited.add(cur)
+                    if cur in self._units_by_id:
+                        resolved.append(cur)
+                        found_via_graph = True
+                    elif cur in self._replaced_by:
+                        stack.extend(reversed(self._replaced_by[cur]))
+                if found_via_graph:
+                    continue
+            # Fallback: resolve Layer 1 raw chunk IDs via source_chunk_ids.
             for unit in self._units:
                 if uid in unit.source_chunk_ids:
                     resolved.append(unit.unit_id)
@@ -332,8 +467,9 @@ class DialogueState:
         self._raw_chunks.append(rec)
         self._raw_by_id[turn_id] = rec
 
+        unit_id = self.allocate_unit_id()
         unit = SpeechUnit(
-            unit_id=turn_id,
+            unit_id=unit_id,
             speaker=utterance.speaker,
             start_ns=utterance.start_ns,
             end_ns=utterance.end_ns,
@@ -343,6 +479,7 @@ class DialogueState:
             refined=False,
             uncertain_spans=norm_spans,
             first_token_prob=first_token_prob,
+            source_spans=(ChunkSpan(turn_id, 0, len(utterance.text)),),
         )
         self._units.append(unit)
         self._units_by_id[unit.unit_id] = unit
@@ -373,33 +510,71 @@ class DialogueState:
             return ()
 
         first_idx = min(matched_positions)
-        # Deduplicate new_units by unit_id (last wins) to guarantee unique Layer 2 unit IDs.
-        deduped_new: list[SpeechUnit] = []
+        surviving_ids = {u.unit_id for u in self._units if u.unit_id not in replace_set}
+
+        # Assign unique Layer 2 IDs (`uXXXX`) for unallocated or colliding new units.
+        allocated_new: list[SpeechUnit] = []
         seen_new_ids: set[str] = set()
         for u in result.new_units:
-            if u.unit_id in seen_new_ids:
-                deduped_new = [x for x in deduped_new if x.unit_id != u.unit_id]
-            seen_new_ids.add(u.unit_id)
-            deduped_new.append(u)
-        new_units = tuple(deduped_new)
+            uid = u.unit_id
+            if not uid or uid in surviving_ids or uid in seen_new_ids:
+                uid = self.allocate_unit_id()
+            seen_new_ids.add(uid)
+            allocated_new.append(replace(u, unit_id=uid) if uid != u.unit_id else u)
+
+        new_units = tuple(allocated_new)
         new_unit_ids = tuple(u.unit_id for u in new_units)
         new_unit_id_set = set(new_unit_ids)
 
-        # 1. Replace in Layer 2 `_units` and `_units_by_id` (also drop any pre-existing unit
-        #    whose unit_id collides with `new_units` so concurrent split/refine results never duplicate IDs).
-        updated_units: list[SpeechUnit] = []
-        inserted = False
-        for i, u in enumerate(self._units):
-            if i == first_idx and not inserted:
+        # Record provenance graph so stale IDs (from async workers/analysis) resolve accurately.
+        for old_id in result.replace_unit_ids:
+            if old_id not in new_unit_id_set:
+                self._replaced_by[old_id] = new_unit_ids
+
+        # 1. Replace in Layer 2 `_units` and `_units_by_id`.
+        is_contiguous = (matched_positions[-1] - matched_positions[0] + 1 == len(matched_positions))
+        if is_contiguous or len(new_units) <= 1:
+            updated_units: list[SpeechUnit] = []
+            inserted = False
+            for i, u in enumerate(self._units):
+                if i == first_idx and not inserted:
+                    updated_units.extend(new_units)
+                    inserted = True
+                if u.unit_id in replace_set:
+                    self._units_by_id.pop(u.unit_id, None)
+                    continue
+                updated_units.append(u)
+            if not inserted:
                 updated_units.extend(new_units)
-                inserted = True
-            if u.unit_id in replace_set or u.unit_id in new_unit_id_set:
-                self._units_by_id.pop(u.unit_id, None)
-                continue
-            updated_units.append(u)
-        if not inserted:
-            updated_units.extend(new_units)
-        self._units = updated_units
+            self._units = updated_units
+        else:
+            # Non-contiguous replacement with multiple outputs (e.g. an opposite-speaker backchannel
+            # sits between `prev_unit` and `target`): place each new unit at its source chunk's slot
+            # so interleaved backchannels keep their natural chronological position.
+            chunk_pos: dict[str, int] = {}
+            for i, u in enumerate(self._units):
+                for cid in u.source_chunk_ids:
+                    chunk_pos.setdefault(cid, i)
+            survivors: list[tuple[int, int, SpeechUnit]] = []
+            for i, u in enumerate(self._units):
+                if u.unit_id in replace_set:
+                    self._units_by_id.pop(u.unit_id, None)
+                    continue
+                survivors.append((i, 0, u))
+            placed_new: list[tuple[int, int, SpeechUnit]] = []
+            prev_slot = first_idx
+            for order_idx, u in enumerate(new_units):
+                slot = prev_slot
+                cids = tuple(s.chunk_id for s in u.source_spans) or u.source_chunk_ids
+                for cid in cids:
+                    if cid in chunk_pos:
+                        slot = max(prev_slot, chunk_pos[cid])
+                        break
+                prev_slot = slot
+                placed_new.append((slot, 1 + order_idx, u))
+            merged_entries = sorted((*survivors, *placed_new), key=lambda item: (item[0], item[1]))
+            self._units = [item[2] for item in merged_entries]
+
         for u in new_units:
             self._units_by_id[u.unit_id] = u
 

@@ -16,6 +16,7 @@ from pydantic import Field, model_validator
 
 from .core import Cutoff, Proposal, Source, Speaker, Utterance
 from .dialogue import (
+    ChunkSpan,
     DialogueState,
     RecordedUtterance,
     SpeechUnit,
@@ -60,7 +61,7 @@ class SessionInfo(Strict):
 
 
 class Turn(Strict):
-    id: str = Field(pattern=r'^t[0-9]{4,}(?:#[0-9]+)?$')
+    id: str = Field(pattern=r'^(?:u|t)[0-9]{4,}(?:#[0-9]+)?$')
     speaker: Literal['i', 'u']
     text: str = Field(min_length=1)
     start_ns: int | None = Field(default=None, ge=0)
@@ -92,13 +93,26 @@ class SavedRawChunk(Strict):
         return self
 
 
+class SavedChunkSpan(Strict):
+    chunk_id: str = Field(min_length=1)
+    start_char: int = Field(ge=0)
+    end_char: int = Field(ge=0)
+
+    @model_validator(mode='after')
+    def check_span(self) -> Self:
+        if self.start_char > self.end_char:
+            raise ValueError('Invalid chunk span character offsets.')
+        return self
+
+
 class SavedSpeechUnit(Strict):
-    unit_id: str = Field(pattern=r'^t[0-9]{4,}(?:#[0-9]+)?$')
+    unit_id: str = Field(pattern=r'^(?:u|t)[0-9]{4,}(?:#[0-9]+)?$')
     speaker: Literal['i', 'u']
     text: str = Field(min_length=1)
     start_ns: int | None = Field(default=None, ge=0)
     end_ns: int | None = Field(default=None, ge=0)
     source_chunk_ids: list[str] = Field(default_factory=list)
+    source_spans: list[SavedChunkSpan] = Field(default_factory=list)
     backchannel: bool = False
     refined: bool = False
 
@@ -183,6 +197,13 @@ def _validate_turns(turns):
     turns = tuple(turns)
     if not turns:
         raise ValueError('Conversation contains no turns.')
+    if any(t.id.startswith('u') for t in turns):
+        seen: set[str] = set()
+        for t in turns:
+            if t.id in seen:
+                raise ValueError(f'Duplicate turn ID: {t.id}.')
+            seen.add(t.id)
+        return turns
     keys = [_unit_sort_key(t.id) for t in turns]
     if keys[0][0] < 1 or any(b <= a for a, b in zip(keys, keys[1:])):
         raise ValueError('Turn IDs must be strictly ascending starting from t0001.')
@@ -193,9 +214,11 @@ def _validate_speech_units(units: Iterable[SavedSpeechUnit]) -> tuple[SavedSpeec
     items = tuple(units)
     if not items:
         raise ValueError('Conversation contains no speech units.')
-    keys = [_unit_sort_key(u.unit_id) for u in items]
-    if keys[0][0] < 1 or any(b <= a for a, b in zip(keys, keys[1:])):
-        raise ValueError('Speech unit IDs must be strictly ascending starting from t0001.')
+    seen: set[str] = set()
+    for u in items:
+        if u.unit_id in seen:
+            raise ValueError(f'Duplicate speech unit ID: {u.unit_id}.')
+        seen.add(u.unit_id)
     return items
 
 
@@ -266,21 +289,31 @@ class SavedConversation:
             state._raw_chunks.append(rec)
             state._raw_by_id[rec.turn_id] = rec
 
+        max_u_seq = 0
         for idx, su in enumerate(self.speech_units, 1):
             start_ns = su.start_ns if su.start_ns is not None else idx
             end_ns = su.end_ns if su.end_ns is not None else start_ns
+            spans = tuple(
+                ChunkSpan(s.chunk_id, s.start_char, s.end_char)
+                for s in su.source_spans
+            )
+            chunk_ids = tuple(su.source_chunk_ids) or tuple(dict.fromkeys(s.chunk_id for s in spans)) or (su.unit_id,)
             unit = SpeechUnit(
                 unit_id=su.unit_id,
                 speaker=Speaker(su.speaker),
                 start_ns=start_ns,
                 end_ns=end_ns,
                 text=su.text,
-                source_chunk_ids=tuple(su.source_chunk_ids) or (su.unit_id,),
+                source_chunk_ids=chunk_ids,
                 backchannel=su.backchannel,
                 refined=su.refined,
+                source_spans=spans,
             )
             state._units.append(unit)
             state._units_by_id[unit.unit_id] = unit
+            if su.unit_id.startswith('u') and su.unit_id[1:].isdigit():
+                max_u_seq = max(max_u_seq, int(su.unit_id[1:]))
+        state._next_unit_seq = max(max_u_seq + 1, len(self.speech_units) + 1)
 
         for tp in self.topics:
             state._topics.append(TopicSegment(
@@ -464,6 +497,7 @@ class ConversationStore:
                 start_ns=t.start_ns,
                 end_ns=t.end_ns,
                 source_chunk_ids=[t.id],
+                source_spans=[SavedChunkSpan(chunk_id=t.id, start_char=0, end_char=len(t.text))],
                 backchannel=is_backchannel(t.text),
                 refined=False,
             )
@@ -511,6 +545,10 @@ class ConversationStore:
                 start_ns=u.start_ns,
                 end_ns=u.end_ns,
                 source_chunk_ids=list(u.source_chunk_ids),
+                source_spans=[
+                    SavedChunkSpan(chunk_id=s.chunk_id, start_char=s.start_char, end_char=s.end_char)
+                    for s in u.source_spans
+                ],
                 backchannel=u.backchannel,
                 refined=u.refined,
             ))
