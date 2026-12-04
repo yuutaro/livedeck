@@ -97,7 +97,7 @@ def test_answer_view_host_renders_all_six_modes_with_tag_accents(qt_app):
         format_id='knowledge_card',
     ))
     html_know = host.rich_view.toHtml()
-    assert 'フロー図' in html_know and '比較テーブル' in html_know and '#c9a7ff' in html_know.lower()
+    assert '仕組み・流れ' in html_know and '比較' in html_know and '#c9a7ff' in html_know.lower()
 
     # 6. choice_cards (reverse_question -> #c2db89)
     host.set_proposal(Proposal(
