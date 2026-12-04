@@ -546,7 +546,7 @@ stt_runtime:
   btn_save_error_log: "エラーログを保存 (.txt)"
   save_error_log_title: "エラーログを保存"
   error_log_saved: "エラーログを保存しました: {path}"
-  stage_venv: "専用の Python 3.12 環境を作成中…"
+  stage_venv: "専用の Python 3.14 環境を作成中…"
   stage_torch_cuda: "PyTorch (CUDA GPU 版) をインストール中…"
   stage_torch_cpu: "PyTorch (CPU 版) をインストール中…"
   stage_packages: "STT パッケージをインストール中…"

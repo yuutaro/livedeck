@@ -70,6 +70,7 @@ def test_setup_stt_runtime_sync_cuda_and_cpu(tmp_path: Path):
     assert is_stt_runtime_installed(venv_dir) is True
     info = read_stt_runtime_info(venv_dir)
     assert info is not None and info['profile'] == 'qwen3_asr' and info['device'] == 'cuda'
+    assert any('--python' in c and '3.14' in c for c in calls)
     assert any('--torch-backend=auto' in c for c in calls)
     assert any('qwen-asr' in c for c in calls)
     assert progress_events[-1] == (100, 'done')

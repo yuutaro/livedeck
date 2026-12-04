@@ -546,7 +546,7 @@ stt_runtime:
   btn_save_error_log: "Save Error Log (.txt)"
   save_error_log_title: "Save Error Log"
   error_log_saved: "Saved error log to: {path}"
-  stage_venv: "Creating isolated Python 3.12 environment..."
+  stage_venv: "Creating isolated Python 3.14 environment..."
   stage_torch_cuda: "Installing PyTorch (CUDA GPU)..."
   stage_torch_cpu: "Installing PyTorch (CPU)..."
   stage_packages: "Installing STT backend packages..."

@@ -22,6 +22,7 @@ from PySide6.QtCore import QObject, QProcess, QThread, QTimer, Signal
 from .paths import bundle_root, bundled_uv_path, is_frozen, repo_root, stt_venv_dir, stt_venv_python
 
 RUNTIME_READY_MARKER = '.livedeck_runtime_ready'
+STT_VENV_PYTHON_VERSION = '3.14'
 PYTORCH_CUDA_INDEX = 'https://download.pytorch.org/whl/cu124'
 PYTORCH_CPU_INDEX = 'https://download.pytorch.org/whl/cpu'
 
@@ -227,7 +228,7 @@ def setup_stt_runtime_sync(
             raise RuntimeError(f'Command failed ({cmd[0]}): {snippet}')
 
     _emit(10, 'venv')
-    _run([str(uv), 'venv', '--python', '3.12', '--clear', str(target)])
+    _run([str(uv), 'venv', '--python', STT_VENV_PYTHON_VERSION, '--clear', str(target)])
 
     if profile.needs_torch:
         _emit(35, 'torch_cuda' if cuda else 'torch_cpu')

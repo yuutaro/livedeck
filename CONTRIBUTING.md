@@ -4,7 +4,7 @@ Thank you for your interest in contributing to **LiveDeck**!
 
 ## Development Setup
 
-LiveDeck supports **Python 3.12–3.15** and uses [`uv`](https://github.com/astral-sh/uv) (`uv.lock` + `uv sync`) for environment management.
+LiveDeck supports **Python 3.12–3.15** (**Python 3.14** is the primary development, build, and STT runtime version pinned via `.python-version`) and uses [`uv`](https://github.com/astral-sh/uv) (`uv.lock` + `uv sync`) for environment management.
 
 ```bash
 git clone https://github.com/yuutaro/livedeck.git

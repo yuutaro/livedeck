@@ -34,9 +34,9 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Sync Python 3.12 build environment
+      - name: Sync Python 3.14 build environment
         shell: bash
-        run: uv sync --frozen --python 3.12 --extra build
+        run: uv sync --frozen --python 3.14 --extra build
 
       - name: Build PyInstaller bundle and archive
         shell: bash
