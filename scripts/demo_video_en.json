@@ -1,0 +1,75 @@
+{
+  "app_name": "LiveDeck",
+  "locale": "en",
+  "input_video": "artifacts/videos/raw/demo_en_raw.mp4",
+  "session_dir": "/home/yuutaro/.local/share/LDC/workspaces/niihama-beverage-en/sessions/2027-04-15_05-30-00-demo1",
+  "output_dir": "artifacts/videos/en_full",
+  "output_filename": "demo_en_full_1080p60.mp4",
+  "trim_start_s": 5.5,
+  "trim_end_s": 1176.5,
+  "audio_start_s_in_source": 6.51,
+  "intro_duration_s": 12.0,
+  "outro_duration_s": 7.0,
+  "fade_duration_s": 0.6,
+  "fps": 60,
+  "pad_color": "#191e24",
+  "intro": {
+    "subtitle": "Full 20-minute uncut 1x real-time mock interview demo (English)",
+    "left_section_title": "How to Read the Screen",
+    "left_items": [
+      {
+        "index": "01",
+        "heading": "Left Pane — Live Transcript, Refiner & Topic Split",
+        "body": "Transcribes speaker-separated audio in real time, fixes ASR typos and\nsentence boundaries via the Refiner, and groups turns into topics."
+      },
+      {
+        "index": "02",
+        "heading": "Right Pane — Prep Docs × Live Context Answer Cards",
+        "body": "Combines pre-interview notes (resume, essay, company research) with live\nconversation context to surface structured answer points and follow-up questions."
+      }
+    ],
+    "right_section_title": "Runtime Environment & Measured Speed",
+    "specs": [
+      {
+        "label": "STT (Speech Recognition)",
+        "value": "Qwen3-ASR-1.7B",
+        "detail": "NVIDIA GeForce RTX 4070 Ti SUPER (16GB)"
+      },
+      {
+        "label": "LLM (Refiner / Analyzer / Answer)",
+        "value": "Qwen3.6-35B-A3B (NVFP4)",
+        "detail": "NVIDIA RTX PRO 6000 × 1"
+      },
+      {
+        "label": "Measured LLM Throughput",
+        "value": "~107 tok/s  /  TTFT ~0.14–0.28 s",
+        "detail": "Non-thinking mode  /  ~2,100 input tokens (avg. of 3 runs)"
+      }
+    ],
+    "footnote": "* Uses synthetic demo voices along with a fictional company (Niihama Beverage) and candidate profile."
+  },
+  "outro": {
+    "profile": {
+      "avatar_path": "artifacts/videos/assets/github_avatar.png",
+      "name": "Yutaro Mikasa",
+      "login": "yuutaro",
+      "bio": "Master's student in Information Sciences\nat Tokyo University of Science",
+      "location": "Japan, Saitama",
+      "profile_url": "github.com/yuutaro"
+    },
+    "repo_owner": "yuutaro",
+    "repo_name": "livedeck",
+    "repo_url": "https://github.com/yuutaro/livedeck",
+    "qr_caption": "Scan to open the GitHub repository",
+    "qr_subcaption": "Use the chapters in the description to jump\nto specific topics (deep-dives, Q&A, etc.).",
+    "thanks": "Thanks for watching."
+  },
+  "youtube_description": {
+    "header": "Full 20-minute uncut 1x real-time mock interview demo of {app_name} (English).\n\nWatch LiveDeck combine pre-interview prep documents (application essay, company research, job description) with live dialogue context to run real-time transcription, Refiner cleanup, automatic topic segmentation, and intent-aware answer & candidate-question cards.\n* Uses synthetic demo audio and a fictional company (Niihama Beverage) and candidate.",
+    "env_heading": "Environment",
+    "chapters_heading": "Chapters",
+    "highlight_labels": [
+      "Candidate questions and closing"
+    ]
+  }
+}
