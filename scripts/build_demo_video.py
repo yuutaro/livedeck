@@ -232,18 +232,22 @@ def render_outro_card(cfg: dict, out_path: Path) -> None:
     p.setPen(QColor(INK_MUTED))
     p.drawText(QRectF(mx, name_y + 50, left_w, 38), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, prof["login"])
 
-    # Bio
-    bio_y = name_y + 112
-    p.setFont(_font(sans, 18, QFont.Weight.Normal))
-    p.setPen(QColor(INK_SECONDARY))
-    p.drawText(
-        QRectF(mx, bio_y, left_w, 96),
-        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
-        prof["bio"],
-    )
+    # Bio (optional)
+    bio_text = str(prof.get("bio") or "").strip()
+    if bio_text:
+        bio_y = name_y + 112
+        p.setFont(_font(sans, 18, QFont.Weight.Normal))
+        p.setPen(QColor(INK_SECONDARY))
+        p.drawText(
+            QRectF(mx, bio_y, left_w, 96),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
+            bio_text,
+        )
+        meta_y = bio_y + 108
+    else:
+        meta_y = name_y + 116
 
     # GitHub-style metadata lines
-    meta_y = bio_y + 108
     _hline(p, mx, mx + left_w, meta_y, RULE_HAIRLINE, 1.0)
     p.setFont(_font(mono, 15, QFont.Weight.Normal))
     p.setPen(QColor(INK_SECONDARY))
