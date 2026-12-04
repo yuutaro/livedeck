@@ -63,7 +63,23 @@ flowchart LR
 2. Extract the archive and launch `LiveDeck` (or `LiveDeck.exe` on Windows).
 3. Follow the built-in **First-Run Setup Wizard** to configure your LLM endpoint, STT mode (API or Local), and sample workspace.
 
-### Option B: Run from Source
+### Option B: Install via `pip` / `uv` (PyPI)
+
+Requires **Python 3.12–3.15** (3.14 recommended). On Linux, `pactl` and `parecord` (PipeWire/PulseAudio) are used for live audio capture.
+
+```bash
+# With uv (recommended — isolated tool environment)
+uv tool install livedeck
+livedeck
+
+# Or with pip
+pip install livedeck
+livedeck
+```
+
+> Local STT models and the isolated `stt-venv` can still be set up from inside the app (requires `uv` on `PATH` when installed via PyPI).
+
+### Option C: Run from Source
 
 Requires **Python 3.12–3.15** (3.14 recommended) and [`uv`](https://github.com/astral-sh/uv). On Linux, `pactl` and `parecord` (PipeWire/PulseAudio) are used for live audio capture.
 

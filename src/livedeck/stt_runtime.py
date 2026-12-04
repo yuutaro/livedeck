@@ -19,7 +19,7 @@ from time import monotonic, monotonic_ns
 import httpx
 from PySide6.QtCore import QObject, QProcess, QThread, QTimer, Signal
 
-from .paths import bundle_root, bundled_uv_path, is_frozen, repo_root, stt_venv_dir, stt_venv_python
+from .paths import bundle_root, bundled_uv_path, is_frozen, repo_root, stt_venv_dir, stt_venv_python, stt_worker_pythonpath
 
 RUNTIME_READY_MARKER = '.livedeck_runtime_ready'
 STT_VENV_PYTHON_VERSION = '3.14'
@@ -578,7 +578,7 @@ class SttSmokeTestWorker(QThread):
             return
 
         env = os.environ.copy()
-        env['PYTHONPATH'] = str(self._root / 'src')
+        env['PYTHONPATH'] = str(stt_worker_pythonpath(self._root))
         if self._api_key:
             env['LIVEDECK_STT_API_KEY'] = self._api_key
         else:

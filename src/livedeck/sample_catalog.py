@@ -133,8 +133,15 @@ def sample_workspace_source_dir(sample_id: str, *, root: Path | None = None) -> 
     spec = get_sample_workspace(sample_id)
     if spec is None:
         raise ValueError(f'Unknown sample workspace: {sample_id}')
-    base = repo_root() if root is None else Path(root)
-    return base / spec.source_relpath
+    if root is not None:
+        return Path(root) / spec.source_relpath
+    repo_candidate = repo_root() / spec.source_relpath
+    if repo_candidate.is_dir():
+        return repo_candidate
+    pkg_candidate = Path(__file__).resolve().parent / 'sample_workspaces' / spec.default_dirname
+    if pkg_candidate.is_dir():
+        return pkg_candidate
+    return repo_candidate
 
 
 def import_sample_workspace(

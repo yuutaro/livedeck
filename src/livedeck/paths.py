@@ -193,6 +193,59 @@ def bundled_uv_path(*, root: Path | None = None, platform: str | None = None) ->
     return None
 
 
+def stt_worker_pythonpath(
+    root: Path | None = None,
+    *,
+    pkg_dir: Path | None = None,
+    shim_root: Path | None = None,
+) -> Path:
+    """Return a clean `PYTHONPATH` directory exposing only the `livedeck` package.
+
+    - Source checkouts and PyInstaller bundles have `<root>/src/livedeck` (no third-party packages).
+    - Pure Python wheel installs live in `site-packages/livedeck`, where exposing `site-packages`
+      directly on `PYTHONPATH` could shadow `stt-venv`'s own C extensions (e.g. `numpy`/`torch`
+      across Python versions). For wheel installs, expose an isolated `<cache_dir>/stt-pythonpath`
+      directory containing only `livedeck`.
+    """
+    base = bundle_root() if root is None else Path(root)
+    src_dir = base / 'src'
+    if (src_dir / 'livedeck').is_dir():
+        return src_dir
+
+    actual_pkg = Path(__file__).resolve().parent if pkg_dir is None else Path(pkg_dir).resolve()
+    pkg_parent = actual_pkg.parent
+    if pkg_parent.name == 'src' and (pkg_parent / 'livedeck').is_dir():
+        return pkg_parent
+
+    shim_dir = (cache_dir() / 'stt-pythonpath') if shim_root is None else Path(shim_root)
+    shim_dir.mkdir(parents=True, exist_ok=True)
+    link_path = shim_dir / 'livedeck'
+    try:
+        if link_path.is_symlink():
+            if link_path.resolve() == actual_pkg:
+                return shim_dir
+            link_path.unlink()
+        elif link_path.exists():
+            import shutil
+            shutil.rmtree(link_path)
+        os.symlink(actual_pkg, link_path, target_is_directory=True)
+        return shim_dir
+    except OSError:
+        # Windows without Developer Mode / symlink privilege: mirror only `.py` files into shim dir.
+        import shutil
+
+        if link_path.exists():
+            shutil.rmtree(link_path)
+        shutil.copytree(
+            actual_pkg,
+            link_path,
+            ignore=shutil.ignore_patterns(
+                '__pycache__', '*.pyc', 'locales', 'assets', 'sample_workspaces',
+            ),
+        )
+        return shim_dir
+
+
 def _toml_key(name: str) -> str:
     if name and all(c.isalnum() or c in '_-' for c in name):
         return name
