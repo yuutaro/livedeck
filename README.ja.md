@@ -65,7 +65,7 @@ flowchart LR
 
 ### 方法 B：ソースコードから起動
 
-**Python 3.12〜3.15** と [`uv`](https://github.com/astral-sh/uv) が必要です（Linux でリアルタイム音声取得を使う場合は `pactl` / `parecord` を使用します）。
+**Python 3.12〜3.15**（推奨: 3.14）と [`uv`](https://github.com/astral-sh/uv) が必要です（Linux でリアルタイム音声取得を使う場合は `pactl` / `parecord` を使用します）。
 
 ```bash
 git clone https://github.com/yuutaro/livedeck.git

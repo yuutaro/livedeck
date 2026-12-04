@@ -65,7 +65,7 @@ flowchart LR
 
 ### Option B: Run from Source
 
-Requires **Python 3.12–3.15** and [`uv`](https://github.com/astral-sh/uv). On Linux, `pactl` and `parecord` (PipeWire/PulseAudio) are used for live audio capture.
+Requires **Python 3.12–3.15** (3.14 recommended) and [`uv`](https://github.com/astral-sh/uv). On Linux, `pactl` and `parecord` (PipeWire/PulseAudio) are used for live audio capture.
 
 ```bash
 git clone https://github.com/yuutaro/livedeck.git

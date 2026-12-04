@@ -45,8 +45,8 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Sync Python 3.12 environment
-        run: uv sync --frozen --python 3.12 --extra test
+      - name: Sync Python 3.14 environment
+        run: uv sync --frozen --python 3.14 --extra test
 
       - name: Run deterministic retrieval & workspace integrity evaluation
         run: |
