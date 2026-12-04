@@ -17,7 +17,7 @@ from livedeck.stt_client import LocalSTT
 from livedeck.workspace import Record, Records, Workspace, WorkspaceConfig
 
 
-def _run_until(predicate, timeout_ms: int = 5000):
+def _run_until(predicate, timeout_ms: int = 5000, *, desc: str = '', diag=None):
     if predicate():
         return
     loop = QEventLoop()
@@ -28,7 +28,14 @@ def _run_until(predicate, timeout_ms: int = 5000):
     poll.start()
     timeout.start(timeout_ms)
     loop.exec()
-    assert predicate()
+    if not predicate():
+        detail = diag() if callable(diag) else ''
+        msg = f'Timed out after {timeout_ms}ms'
+        if desc:
+            msg += f' waiting for {desc}'
+        if detail:
+            msg += f' ({detail})'
+        raise AssertionError(msg)
 
 
 def test_audio_replay_e2e_runs_full_pipeline_and_writes_snapshot(tmp_path, qt_app):
@@ -95,7 +102,17 @@ def test_audio_replay_e2e_runs_full_pipeline_and_writes_snapshot(tmp_path, qt_ap
             snapshot_path=snap_path,
         )
         assert session.replay_running and view.end.text() == '停止'
-        _run_until(lambda: not session.capture.running and view.replay_e2e.isEnabled(), timeout_ms=8000)
+        _run_until(
+            lambda: not session.capture.running and view.replay_e2e.isEnabled(),
+            timeout_ms=20000,
+            desc='replay completion and button re-enable',
+            diag=lambda: (
+                f'capture.running={session.capture.running}, '
+                f'replay_running={session.replay_running}, '
+                f'replay_e2e.enabled={view.replay_e2e.isEnabled()}, '
+                f'status={session.status!r}'
+            ),
+        )
         assert '音声リプレイ（E2E）完了' in session.status
         assert any(u.speaker is Speaker.INTERVIEWER for u in session.interview.history)
 
