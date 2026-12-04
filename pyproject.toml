@@ -15,6 +15,7 @@ dependencies = [
     "matplotlib>=3.9,<4",
     "PyYAML>=6.0,<7",
     "huggingface-hub>=0.26,<2",
+    "keyring>=25,<26",
     "PyAudioWPatch>=0.2.12; sys_platform == 'win32'",
 ]
 

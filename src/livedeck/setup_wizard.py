@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from .audio import AudioLevelMonitor, PlaybackStream, list_playback_streams, list_sources
 from .i18n import STT_LANGUAGE_CHOICES, get_language, set_language, tr
+from .secrets import LLM_API_KEY_NAME, resolve_secret, save_secret
 from .llm import (
     LLMConfig,
     THINKING_MODES,
@@ -264,7 +265,9 @@ class SetupWizard(QDialog):
         form = QFormLayout()
         form.setSpacing(10)
         self.llm_url = QLineEdit(str(self.storage.value('llm/url', 'http://localhost:11434/v1') or ''))
-        self.llm_key = QLineEdit(str(self.storage.value('llm/api_key', '') or ''))
+        self.llm_key = QLineEdit(
+            resolve_secret('LIVEDECK_LLM_API_KEY', LLM_API_KEY_NAME, legacy_storage=self.storage, legacy_key='llm/api_key')
+        )
         self.llm_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.llm_model = QLineEdit(str(self.storage.value('llm/model', '') or ''))
         self.llm_thinking_mode = QComboBox()
@@ -796,7 +799,9 @@ class SetupWizard(QDialog):
         if self.llm_url.text().strip():
             self.storage.setValue('llm/url', self.llm_url.text().strip())
         if self.llm_key.text().strip():
-            self.storage.setValue('llm/api_key', self.llm_key.text().strip())
+            save_secret(LLM_API_KEY_NAME, self.llm_key.text().strip())
+        if self.storage.value('llm/api_key', ''):
+            self.storage.remove('llm/api_key')
         if self.llm_model.text().strip():
             self.storage.setValue('llm/model', self.llm_model.text().strip())
         thinking_mode = str(self.llm_thinking_mode.currentData() or 'off')

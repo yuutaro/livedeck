@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .i18n import tr
+from .secrets import STT_API_KEY_NAME, resolve_secret, save_secret
 from .paths import stt_venv_dir
 from .stt_runtime import (
     ExternalSttServerManager,
@@ -393,7 +394,9 @@ class ExternalSttServerWidget(QFrame):
         form.setSpacing(6)
         self.url_input = QLineEdit(str(storage.value('stt/api_base_url', '') or ''))
         self.model_input = QLineEdit(str(storage.value('stt/api_model', 'whisper-1') or 'whisper-1'))
-        self.key_input = QLineEdit(str(storage.value('stt/api_key', '') or ''))
+        self.key_input = QLineEdit(
+            resolve_secret('LIVEDECK_STT_API_KEY', STT_API_KEY_NAME, legacy_storage=storage, legacy_key='stt/api_key')
+        )
         self.key_input.setEchoMode(QLineEdit.EchoMode.Password)
 
         self.url_lbl = QLabel()
@@ -470,14 +473,18 @@ class ExternalSttServerWidget(QFrame):
     def load_from_storage(self) -> None:
         self.url_input.setText(str(self.storage.value('stt/api_base_url', '') or ''))
         self.model_input.setText(str(self.storage.value('stt/api_model', 'whisper-1') or 'whisper-1'))
-        self.key_input.setText(str(self.storage.value('stt/api_key', '') or ''))
+        self.key_input.setText(
+            resolve_secret('LIVEDECK_STT_API_KEY', STT_API_KEY_NAME, legacy_storage=self.storage, legacy_key='stt/api_key')
+        )
         self.cmd_input.setText(str(self.storage.value('stt/server_command', '') or ''))
         self.autostart_check.setChecked(bool(self.storage.value('stt/server_autostart', False, type=bool)))
 
     def save_to_storage(self) -> None:
         self.storage.setValue('stt/api_base_url', self.url_input.text().strip())
         self.storage.setValue('stt/api_model', self.model_input.text().strip() or 'whisper-1')
-        self.storage.setValue('stt/api_key', self.key_input.text().strip())
+        save_secret(STT_API_KEY_NAME, self.key_input.text().strip())
+        if self.storage.value('stt/api_key', ''):
+            self.storage.remove('stt/api_key')
         self.storage.setValue('stt/server_command', self.cmd_input.text().strip())
         self.storage.setValue('stt/server_autostart', self.autostart_check.isChecked())
 

@@ -67,6 +67,8 @@ hiddenimports = [
     'livedeck.model_manager_view',
     'yaml',
     'huggingface_hub',
+    'keyring',
+    *collect_submodules('keyring.backends'),
     *collect_submodules('livedeck.analyzers'),
     *collect_submodules('livedeck.refiners'),
     *collect_submodules('livedeck.responders'),
