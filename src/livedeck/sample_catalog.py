@@ -54,8 +54,9 @@ SAMPLE_WORKSPACES: tuple[SampleWorkspaceSpec, ...] = (
                 session_id='2027-04-15_05-30-00-quick',
                 duration_min=2,
                 turn_count=10,
-                approx_mb=12,
+                approx_mb=9,
                 zip_filename='niihama-beverage-ja-quick.zip',
+                sha256='35821175ba14d09a8143283a4663ca6069f945a2fa221b2b3ebd2185fd61e96a',
                 recommended=True,
             ),
             DemoAudioPreset(
@@ -63,8 +64,9 @@ SAMPLE_WORKSPACES: tuple[SampleWorkspaceSpec, ...] = (
                 session_id='2027-04-15_05-30-00-demo1',
                 duration_min=20,
                 turn_count=84,
-                approx_mb=115,
+                approx_mb=93,
                 zip_filename='niihama-beverage-ja-demo1.zip',
+                sha256='99ffe4c90dd6efa550367bfebc25654083111b96f72cde39bace68f1fea7e40c',
                 recommended=False,
             ),
         ),
@@ -80,8 +82,9 @@ SAMPLE_WORKSPACES: tuple[SampleWorkspaceSpec, ...] = (
                 session_id='2027-04-15_05-30-00-quick',
                 duration_min=2,
                 turn_count=10,
-                approx_mb=10,
+                approx_mb=8,
                 zip_filename='niihama-beverage-en-quick.zip',
+                sha256='4ede7c0d44ca8ad15917c5db149fd91572d1297c09be8a2f3d20a364fabc8c7e',
                 recommended=True,
             ),
             DemoAudioPreset(
@@ -89,8 +92,9 @@ SAMPLE_WORKSPACES: tuple[SampleWorkspaceSpec, ...] = (
                 session_id='2027-04-15_05-30-00-demo1',
                 duration_min=20,
                 turn_count=84,
-                approx_mb=110,
+                approx_mb=89,
                 zip_filename='niihama-beverage-en-demo1.zip',
+                sha256='14e6c68fe13c7128fa7260f4029a215e8f0096c64e0a71690638c3734beb5fde',
                 recommended=False,
             ),
         ),
@@ -276,7 +280,7 @@ def download_demo_audio_sync(
                         if progress_cb is not None:
                             progress_cb(downloaded, total)
 
-        if preset.sha256 and hasher.hexdigest().lower() != preset.sha256.lower():
+        if preset.sha256 and not url_override and hasher.hexdigest().lower() != preset.sha256.lower():
             raise ValueError(
                 f'Checksum mismatch for {preset.zip_filename}: '
                 f'expected {preset.sha256}, got {hasher.hexdigest()}'
