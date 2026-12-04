@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .core import Speaker
 from .dialogue import DialogueState, is_backchannel
+from .i18n import tr
 from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 from .transcript_layout import Fragment
 
@@ -109,6 +110,16 @@ INITIAL_SETUP_TOPIC = TopicMeta(
 )
 
 
+def initial_setup_topic() -> TopicMeta:
+    """Return the localized provisional initial topic for the active UI language."""
+    return TopicMeta(
+        topic_id=INITIAL_SETUP_TOPIC.topic_id,
+        label=tr('transcript.initial_setup_topic'),
+        intents=INITIAL_SETUP_TOPIC.intents,
+        waiting=False,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class TopicInfo:
     topic_id: str
@@ -146,7 +157,7 @@ def topic_map_from_dialogue_state(state: DialogueState) -> dict[int, TopicMeta]:
 
     pending_ids = set(state.pending_interviewer_ids)
     result: dict[int, TopicMeta] = {}
-    last_meta = INITIAL_SETUP_TOPIC
+    last_meta = initial_setup_topic()
     for unit in state.units:
         assigned = topic_by_unit.get(unit.unit_id)
         is_waiting = unit.unit_id in pending_ids
@@ -294,8 +305,8 @@ def build_topic_rows(
                     intents=last_meta.intents,
                     waiting=False,
                 )
-            last_meta = INITIAL_SETUP_TOPIC
-            return INITIAL_SETUP_TOPIC
+            last_meta = initial_setup_topic()
+            return last_meta
         # Try matching by fragment.end_ns (replay uses 1-based end_ns == turn_num) or turn_num.
         meta = tmap.get(frag.end_ns) or tmap.get(turn_num)
         if meta is not None:
@@ -310,15 +321,15 @@ def build_topic_rows(
                     intents=last_meta.intents,
                     waiting=False,
                 )
-            last_meta = INITIAL_SETUP_TOPIC
-            return INITIAL_SETUP_TOPIC
+            last_meta = initial_setup_topic()
+            return last_meta
         if frag.speaker == Speaker.INTERVIEWER and not is_backchannel(frag.text):
             fallback_topic_num += 1
             current_fallback_id = f'topic-{fallback_topic_num:02d}'
         elif fallback_topic_num == 0:
             fallback_topic_num = 1
             current_fallback_id = 'topic-01'
-        fb = TopicMeta(topic_id=current_fallback_id, label=f'話題 {fallback_topic_num}')
+        fb = TopicMeta(topic_id=current_fallback_id, label=f"{tr('transcript.topic_prefix')} {fallback_topic_num}")
         last_meta = fb
         return fb
 

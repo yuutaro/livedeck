@@ -310,12 +310,16 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert "研究用のUIを設計しました" not in view.history.toPlainText()
         assert requests[1].cutoff.history[1].speaker is Speaker.USER
         assert view.source_card.isVisible() and not view.sources_body.isVisible() and view.question.isVisible()
-        assert "出典 (1件)" in view.sources_toggle.text()
+        assert "出典（1件）" in view.sources_toggle.text()
         QTest.mouseClick(view.sources_toggle, Qt.MouseButton.LeftButton)
         assert view.sources_body.isVisible() and view.sources.isVisible()
         assert view.sources.count() == 1 and "実績.md" in view.sources.item(0).text()
         assert "演習と手順書" in view.excerpt.toPlainText()
-        assert "区切りから" in view.timing.text()
+        assert view.timing.text().startswith("生成 ")
+        view.set_developer_mode(True)
+        assert "1文目" in view.timing.text() and "完了" in view.timing.text()
+        view.set_developer_mode(False)
+        assert view.timing.text().startswith("生成 ")
         # Verify live keyboard navigation: Up steps to previous answer, Down returns to latest, Esc clears selection
         # Also verify manual Enter (ask(force=True) emitting question="") never wipes previous answers!
         prev_answer_count = len(view._answers)

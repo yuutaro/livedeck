@@ -1334,6 +1334,8 @@ class InterviewPage(QWidget):
         self.timing.hide()
         answer_layout.addWidget(self.timing)
         self._citations = ()
+        self._developer_mode = False
+        self._last_timing = None
         self._answers = {}
         self._selected = None
         self._latest = ("", None, None)
@@ -1462,10 +1464,20 @@ class InterviewPage(QWidget):
         if self._selected in (None, self._latest_key):
             self._refresh_answer()
 
+    def set_developer_mode(self, enabled: bool) -> None:
+        self._developer_mode = bool(enabled)
+        if self._last_timing is not None:
+            self.show_timing(self._last_timing)
+
     def _update_sources_toggle_label(self):
-        arrow = "▾" if self.sources_toggle.isChecked() else "▸"
+        expanded = self.sources_toggle.isChecked()
         count = len(self._citations)
-        self.sources_toggle.setText(f"{arrow} 出典 ({count}件)" if count else f"{arrow} 出典")
+        if count:
+            key = 'interview.citations_open_count' if expanded else 'interview.citations_toggle_count'
+            self.sources_toggle.setText(tr(key, count=count))
+        else:
+            key = 'interview.citations_open' if expanded else 'interview.citations_toggle'
+            self.sources_toggle.setText(tr(key))
 
     def _toggle_sources(self, expanded: bool):
         self.sources_body.setVisible(expanded)
@@ -1494,7 +1506,7 @@ class InterviewPage(QWidget):
             self._update_sources_toggle_label()
             for source in citations:
                 path = ' › '.join((Path(source.path).name, *source.headings))
-                self.sources.addItem(f"{path} · {source.first_line}–{source.last_line} 行")
+                self.sources.addItem(f"{path} · L{source.first_line}–{source.last_line}")
             if citations:
                 row_height = self.sources.sizeHintForRow(0)
                 self.sources.setFixedHeight(min(85, row_height * len(citations) + 14))
@@ -1505,15 +1517,27 @@ class InterviewPage(QWidget):
     def _show_source(self, row):
         if 0 <= row < len(self._citations):
             source = self._citations[row]
-            self.excerpt.setPlainText(f"{source.path}\n{source.first_line}–{source.last_line} 行\n\n{source.text}")
+            self.excerpt.setPlainText(f"{source.path}\nL{source.first_line}–{source.last_line}\n\n{source.text}")
 
     def show_timing(self, timing):
+        self._last_timing = timing
         self.timing.setVisible(timing is not None)
         if timing is None:
             self.timing.clear()
             return
-        first = "—" if timing.first_sentence_ms is None else f"{timing.first_sentence_ms / 1000:.2f} 秒"
-        self.timing.setText(f"区切りから：確定 {timing.flush_ms / 1000:.2f} 秒 ／ 一文 {first} ／ 完了 {timing.completion_ms / 1000:.2f} 秒")
+        total_s = f"{timing.completion_ms / 1000:.2f}"
+        if not self._developer_mode:
+            self.timing.setText(tr('interview.timing_simple', total_s=total_s))
+            return
+        first = "—" if timing.first_sentence_ms is None else f"{timing.first_sentence_ms / 1000:.2f}s"
+        self.timing.setText(
+            tr(
+                'interview.timing_dev',
+                flush_s=f"{timing.flush_ms / 1000:.2f}",
+                first=first,
+                total_s=total_s,
+            )
+        )
 
 
 
@@ -2182,6 +2206,7 @@ class MainWindow(QMainWindow):
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
         self.interview.pipeline_panel.setVisible(enabled)
         self.interview.replay_e2e.setVisible(enabled)
+        self.interview.set_developer_mode(enabled)
         if not enabled:
             self.interview.replay_progress_label.hide()
         self._apply_stt_options(
