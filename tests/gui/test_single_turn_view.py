@@ -78,7 +78,7 @@ def test_single_turn_test_page_loads_samples_and_writes_single_snapshot(tmp_path
     qt_app.processEvents()
     assert page.job is None
     assert 'fp-opening' in page._results
-    assert '固定台本' in page.answer_view.rich_view.toHtml()
+    assert '台本' in page.answer_view.rich_view.toHtml()
     assert snap.is_file()
     doc = json.loads(snap.read_text(encoding='utf-8'))
     assert doc['generated_by'] == 'src/livedeck/single_turn_view.py'

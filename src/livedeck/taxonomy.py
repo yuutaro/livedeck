@@ -34,12 +34,12 @@ ResponseMode = Literal[
 ]
 
 RESPONSE_MODE_LABELS: dict[ResponseMode, str] = {
-    'no_action': '応答不要（LLM非依存・スキップ）',
-    'fixed_script': '固定台本（LLM非依存・即時表示）',
-    'strategy_card': '回答骨子カード（LLM · コア方針）',
-    'cue_card': 'カンペ生成（LLM · 話し出し）',
-    'knowledge_card': '専門解説（LLM · 図解/比較）',
-    'choice_cards': '選択候補カード（LLM · 逆質問向け）',
+    'no_action': '応答不要',
+    'fixed_script': '台本',
+    'strategy_card': '方針カード',
+    'cue_card': 'カンペ',
+    'knowledge_card': '専門解説',
+    'choice_cards': '選択候補',
 }
 
 TAG_ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,39}$')

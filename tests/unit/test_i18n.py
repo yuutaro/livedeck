@@ -89,7 +89,7 @@ def test_tr_fallback_and_formatting():
     try:
         set_language('en')
         assert tr('settings.ui_language_label') == 'Display Language'
-        assert tr('cues.generic.description', label='Custom') == "Fixed script displayed immediately (No LLM) when the 'Custom' tag is detected."
+        assert tr('cues.generic.description', label='Custom') == "Script displayed immediately when the 'Custom' tag is detected."
         assert tr('nonexistent.key') == 'nonexistent.key'
         # Missing format kwarg does not crash
         assert '{label}' in tr('cues.generic.description')

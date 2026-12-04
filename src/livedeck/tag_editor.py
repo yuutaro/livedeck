@@ -681,8 +681,10 @@ class TagSettingsWidget(QWidget):
         self.fallback_toggle.setVisible(is_script)
         self.fallback_format_label.setVisible(is_script)
         if is_script:
-            arrow = '▾' if self.fallback_toggle.isChecked() else '▸'
-            self.fallback_toggle.setText(f'{arrow} 台本未作成時のフォールバック設定（任意）')
+            self.fallback_toggle.setText(
+                tr('tag_editor.fallback_toggle_open') if self.fallback_toggle.isChecked()
+                else tr('tag_editor.fallback_toggle_closed')
+            )
             self.llm_box.setVisible(self.fallback_toggle.isChecked())
         else:
             self.llm_box.setVisible(is_llm)
@@ -833,7 +835,7 @@ class TagSettingsWidget(QWidget):
         spec = self._current_cue_spec()
         ws = self.workspace
         if spec is None or ws is None:
-            self.script_label.setText('固定台本ファイル')
+            self.script_label.setText(tr('tag_editor.fixed_script_file'))
             self.cue_preview.setHtml('')
             self.cue_editor.setPlainText('')
             for b in (self.cue_edit_btn, self.cue_template_btn, self.cue_save_btn, self.cue_open_btn):
@@ -892,7 +894,7 @@ class TagSettingsWidget(QWidget):
             ws.cues_dir.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding='utf-8')
         except OSError as exc:
-            self.status_label.setText(f'固定台本を保存できませんでした: {exc}')
+            self.status_label.setText(f'台本を保存できませんでした: {exc}')
             return
         self._load_cue_for_current_tag()
         self.status_label.setText(f'{spec.rel_path} を保存しました')

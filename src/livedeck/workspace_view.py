@@ -355,7 +355,7 @@ def _doc_row_widget(
     top.addWidget(name, 1)
 
     if drift_count > 0:
-        top.addWidget(_make_pill(f'⚠ 乖離 {drift_count}', '#fcb700'))
+        top.addWidget(_make_pill(f'⚠ 不一致 {drift_count}', '#fcb700'))
     if not has_index:
         badge_text, badge_color = '未変換', '#aab3bf'
     elif records:
@@ -419,7 +419,7 @@ def _render_coverage_html(
                 f'<span style="color:#fcb700;font-size:11px;font-weight:bold;margin-left:6px;">'
                 f'⚠ 行ズレ (現在 L{st.matched_first_line}–{st.matched_last_line})</span>'
             )
-        return '<span style="color:#ff9b91;font-size:11px;font-weight:bold;margin-left:6px;">⚠ 本文乖離</span>'
+        return '<span style="color:#ff9b91;font-size:11px;font-weight:bold;margin-left:6px;">⚠ 本文不一致</span>'
 
     for idx, raw_line in enumerate(doc.lines, 1):
         rec = line_owner.get(idx)
@@ -1763,7 +1763,7 @@ class WorkspacePage(QWidget):
                 self.rec_pull_doc_btn.hide()
             elif st.kind == 'diverged':
                 self.rec_drift_label.setText(
-                    '⚠ 本文乖離：元ドキュメントの該当行とレコード本文が一致しません。'
+                    '⚠ 本文不一致：元ドキュメントの該当行とレコード本文が一致しません。'
                 )
                 self.rec_sync_lines_btn.hide()
                 doc = self._originals.get(rec.path)
@@ -1865,7 +1865,7 @@ class WorkspacePage(QWidget):
             summary='',
             cautions=[],
             mode='fixed',
-            text='ここに入力した内容が RAG でプロンプトに注入されます。',
+            text='ここに入力した内容が回答生成時に参照されます。',
             locked=True,
         )
         updated_records = [*self._all_records, new_rec]

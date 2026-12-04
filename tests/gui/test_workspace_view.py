@@ -266,7 +266,7 @@ def test_bidirectional_links_drift_warnings_and_one_click_repairs(qt_app, tmp_pa
         ws_page = window.workspace_page
         window.tabs.setCurrentWidget(ws_page)
         qt_app.processEvents()
-        assert '乖離1件' in ws_page.status_badge.text()
+        assert '不一致1件' in ws_page.status_badge.text()
 
         # Bidirectional jump: document -> record -> document
         ws_page.jump_to_record('rec-1')

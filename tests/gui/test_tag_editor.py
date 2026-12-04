@@ -59,7 +59,7 @@ def test_tag_settings_widget_edit_toggle_reset(tmp_path, qt_app):
     widget.fallback_toggle.setChecked(True)
     assert not widget.llm_box.isHidden()
     assert not widget.fallback_format_label.isHidden()
-    assert 'strategy_card' in widget.fallback_format_label.text()
+    assert '方針カード' in widget.fallback_format_label.text()
 
     # Inline fixed cue viewer/editor works for seeded opening.md as well
     opening_row = next(

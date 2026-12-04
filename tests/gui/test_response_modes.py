@@ -82,7 +82,7 @@ def test_answer_view_host_renders_all_six_modes_with_tag_accents(qt_app):
     host.set_proposal(Proposal(cutoff, '水野と申します。', intents=('self_intro',), format_id='fixed_script'))
     assert host.stack.currentWidget() is host.rich_view
     html_script = host.rich_view.toHtml()
-    assert '固定台本' in html_script and '#a9baff' in html_script.lower()
+    assert '台本' in html_script and '#a9baff' in html_script.lower()
 
     # 4. cue_card (motivation -> #ffc477)
     host.set_proposal(Proposal(cutoff, '一言: 地域密着に共感\n順1: 店頭POPの経験', intents=('motivation',), format_id='cue_card'))
