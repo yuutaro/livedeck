@@ -202,7 +202,7 @@ answer:
   compare_heading: "比較テーブル"
   knowledge_points_heading: "要点"
   notes_heading: "補足・ポイント"
-  choices_heading: "質問候補（1つ選んで聞く）"
+  choices_heading: "質問候補"
   choice_aim_prefix: "ねらい："
   choice_item_prefix: "候補 "
 

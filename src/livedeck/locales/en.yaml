@@ -202,7 +202,7 @@ answer:
   compare_heading: "Comparison Table"
   knowledge_points_heading: "Key Points"
   notes_heading: "Key Notes"
-  choices_heading: "Question Options (Pick One to Ask)"
+  choices_heading: "Question Options"
   choice_aim_prefix: "Aim: "
   choice_item_prefix: "Option "
 
