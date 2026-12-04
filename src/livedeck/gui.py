@@ -12,7 +12,7 @@ from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QCloseEvent, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QDoubleSpinBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
     QVBoxLayout, QWidget,
 )
@@ -30,13 +30,16 @@ from .i18n import STT_LANGUAGE_CHOICES, UI_LANGUAGE_CHOICES, set_language, tr
 from .intent import IntentPlanner
 from .intent_badges import IntentBadges
 from .llm import (
+    DEFAULT_ANALYZER_TEMPERATURE,
+    DEFAULT_REFINER_TEMPERATURE,
+    DEFAULT_RESPONDER_TEMPERATURE,
     LLMConfig,
     OpenAIAnswerModel,
     THINKING_MODES,
     THINKING_WARN_MODES,
     read_thinking_mode_from_storage,
 )
-from .model_manager import list_models
+from .model_manager import get_model_spec, is_model_installed, list_models
 from .model_manager_view import ModelManagerWidget
 from .paths import TomlSettings, config_file
 from .refiner_eval_view import RefinerEvalPage
@@ -51,6 +54,7 @@ from .sample_catalog import (
     list_sample_workspaces,
     resolve_demo_audio,
 )
+from .secrets import LLM_API_KEY_NAME, resolve_secret, save_secret
 from .session import AnswerGeneration, DialogueAnswerGeneration
 from .single_turn_view import SingleTurnTestPage
 from .search import DocumentIndex
@@ -347,7 +351,9 @@ class SettingsPage(QWidget):
         self.thinking_warn.setWordWrap(True)
         self.thinking_warn.setStyleSheet('color: #fcb700; font-size: 12px;')
         self.thinking_warn.hide()
-        self.key = QLineEdit(os.environ.get("LIVEDECK_LLM_API_KEY", ""))
+        self.key = QLineEdit(
+            resolve_secret('LIVEDECK_LLM_API_KEY', LLM_API_KEY_NAME, legacy_storage=storage, legacy_key='llm/api_key')
+        )
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         self.key.setPlaceholderText(tr('settings.llm_key_placeholder'))
         _add_tip_row(tr('settings.llm_url_label'), self.url, tr('settings.llm_url_tooltip'))
@@ -364,12 +370,74 @@ class SettingsPage(QWidget):
         form.addRow('', self.thinking_warn)
         self._sync_thinking_warning()
 
+        def _make_temp_row(storage_key: str, default_val: float, label_text: str) -> QDoubleSpinBox:
+            tip = tr('settings.temp_tooltip', default=default_val)
+            spin = QDoubleSpinBox()
+            spin.setAccessibleName(label_text)
+            spin.setRange(0.0, 2.0)
+            spin.setDecimals(1)
+            spin.setSingleStep(0.1)
+            try:
+                saved_val = float(storage.value(storage_key, default_val))
+            except (TypeError, ValueError):
+                saved_val = default_val
+            spin.setValue(max(0.0, min(2.0, saved_val)))
+            spin.setToolTip(tip)
+            hint = QLabel()
+            hint.setStyleSheet('color: #8f9baa; font-size: 12px;')
+            hint.setToolTip(tip)
+            reset_btn = QPushButton(tr('common.reset_default'))
+            reset_btn.setToolTip(tr('settings.temp_reset_tooltip', default=default_val))
+
+            def _sync(*_):
+                is_def = abs(spin.value() - default_val) < 1e-6
+                hint.setText(
+                    tr('settings.temp_default_active', default=default_val)
+                    if is_def
+                    else tr('settings.temp_default_hint', default=default_val)
+                )
+                reset_btn.setEnabled(not is_def)
+
+            def _commit():
+                storage.setValue(storage_key, round(spin.value(), 2))
+                _sync()
+
+            def _reset():
+                spin.setValue(default_val)
+                _commit()
+
+            spin.valueChanged.connect(_sync)
+            spin.editingFinished.connect(_commit)
+            reset_btn.clicked.connect(_reset)
+            _sync()
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(spin)
+            row.addWidget(hint)
+            row.addWidget(reset_btn)
+            row.addStretch(1)
+            _add_tip_row(label_text, row, tip)
+            return spin
+
+        self.refiner_temperature = _make_temp_row(
+            'llm/refiner_temperature', DEFAULT_REFINER_TEMPERATURE, tr('settings.temp_refiner_label'),
+        )
+        self.analyzer_temperature = _make_temp_row(
+            'llm/analyzer_temperature', DEFAULT_ANALYZER_TEMPERATURE, tr('settings.temp_analyzer_label'),
+        )
+        self.responder_temperature = _make_temp_row(
+            'llm/responder_temperature', DEFAULT_RESPONDER_TEMPERATURE, tr('settings.temp_responder_label'),
+        )
+
         # --- Section 3: 認識・解析パイプライン ---
         form.addRow(_settings_section_header(tr('settings.section_pipeline')))
         self.stt_backend = QComboBox()
         self.stt_backend.setAccessibleName(tr('settings.stt_backend_label'))
         self.stt_backend.currentIndexChanged.connect(self._on_stt_backend_changed)
         _add_tip_row(tr('settings.stt_backend_label'), self.stt_backend, tr('settings.stt_backend_tooltip'))
+        self.external_stt = ExternalSttServerWidget(storage, self)
+        self.external_stt.settings_changed.connect(self._on_external_stt_changed)
+        form.addRow(self.external_stt)
         self.stt_local_model = QComboBox()
         self.stt_local_model.setAccessibleName(tr('settings.stt_local_model_label'))
         self.stt_local_model.currentIndexChanged.connect(self._on_stt_local_model_changed)
@@ -428,16 +496,14 @@ class SettingsPage(QWidget):
         _add_tip_row(tr('settings.analyzer_label'), self.analyzer, tr('settings.analyzer_tooltip'))
         self.refresh_analyzers(selected=storage.value('dev/analyzer', DEFAULT_ANALYZER))
 
-        # --- Section 3.5: ローカル STT ランタイム・モデル管理 / 外部 STT サーバー ---
+        # --- Section 3.5: ローカル STT ランタイム・モデル管理 ---
         self.stt_models_header = _settings_section_header(tr('models.section_title'))
         form.addRow(self.stt_models_header)
         self.stt_runtime = SttRuntimeWidget(self, profile_id=self.selected_stt_backend())
         form.addRow(self.stt_runtime)
         self.model_manager = ModelManagerWidget(self)
+        self.model_manager.model_changed.connect(self._on_local_model_catalog_changed)
         form.addRow(self.model_manager)
-        self.external_stt = ExternalSttServerWidget(storage, self)
-        self.external_stt.settings_changed.connect(self._on_external_stt_changed)
-        form.addRow(self.external_stt)
         self.stt_smoke_test = SttSmokeTestWidget(self._current_stt_smoke_config, self)
         form.addRow(self.stt_smoke_test)
         self._sync_stt_mode_widgets()
@@ -503,7 +569,7 @@ class SettingsPage(QWidget):
                 return super().eventFilter(watched, event)
 
         self._no_wheel_filter = _NoWheelFilter(self)
-        for widget in (*self.findChildren(QComboBox), *self.findChildren(QSpinBox)):
+        for widget in (*self.findChildren(QComboBox), *self.findChildren(QSpinBox), *self.findChildren(QDoubleSpinBox)):
             widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             widget.installEventFilter(self._no_wheel_filter)
 
@@ -585,14 +651,21 @@ class SettingsPage(QWidget):
             "llm/url": self.url.text().strip(), "llm/model": self.model.text().strip(),
             "llm/thinking_mode": thinking_mode,
             "llm/disable_thinking": thinking_mode == 'off',
+            "llm/refiner_temperature": round(self.refiner_temperature.value(), 2),
+            "llm/analyzer_temperature": round(self.analyzer_temperature.value(), 2),
+            "llm/responder_temperature": round(self.responder_temperature.value(), 2),
             "interview/auto_answer": self.auto.isChecked(),
             "interview/avoid_repetition": self.avoid_repetition.isChecked(),
             "interview/interviewer_silence_ms": self.interviewer_silence_ms.value(),
+            "dev/stt_backend": self.selected_stt_backend(),
             "stt/language": self.selected_stt_language(),
             "stt/local_model": self.selected_stt_local_model(),
             "ui/language": self.selected_ui_language(),
         }.items():
             self.storage.setValue(key, value)
+        save_secret(LLM_API_KEY_NAME, self.key.text().strip())
+        if self.storage.value('llm/api_key', ''):
+            self.storage.remove('llm/api_key')
         self.external_stt.save_to_storage()
         self.stt_options_changed.emit(
             self.selected_stt_backend(),
@@ -673,23 +746,29 @@ class SettingsPage(QWidget):
             self.refiner_changed.emit(name)
 
     def refresh_stt_backends(self, selected: str | None = None):
-        target = selected or self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
+        raw_target = selected if selected is not None else (
+            self.stt_backend.currentData() or self.storage.value('dev/stt_backend', '') or ''
+        )
+        raw_str = str(raw_target or '').strip()
+        if raw_str == 'openai_api':
+            target_mode = 'openai_api'
+        elif raw_str:
+            target_mode = 'local'
+        else:
+            has_local = any(is_model_installed(spec.id) for spec in list_models())
+            target_mode = 'local' if has_local else 'openai_api'
         self.stt_backend.blockSignals(True)
         try:
             self.stt_backend.clear()
-            for spec in list_asr_backends():
-                if spec.id == 'openai_api':
-                    continue
-                text = f"{spec.label}{tr('common.default_suffix')}" if spec.id == DEFAULT_ASR_BACKEND else spec.label
-                self.stt_backend.addItem(text, spec.id)
-                self.stt_backend.setItemData(self.stt_backend.count() - 1, spec.description, Qt.ItemDataRole.ToolTipRole)
-            idx = self.stt_backend.findData(target)
+            self.stt_backend.addItem(tr('settings.stt_mode_api'), 'openai_api')
+            self.stt_backend.addItem(tr('settings.stt_mode_local'), 'local')
+            idx = self.stt_backend.findData(target_mode)
             self.stt_backend.setCurrentIndex(max(0, idx))
         finally:
             self.stt_backend.blockSignals(False)
 
     def refresh_stt_segmenters(self, selected: str | None = None):
-        backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
+        backend = self.selected_stt_backend()
         model_default = default_segmenter_for(backend)
         target = selected if selected is not None else (self.stt_segmenter.currentData() or 'auto')
         self.stt_segmenter.blockSignals(True)
@@ -741,48 +820,68 @@ class SettingsPage(QWidget):
         return str(self.thinking_mode.currentData() or 'off')
 
     def refresh_stt_local_models(self, selected: str | None = None):
-        backend = self.selected_stt_backend()
-        matching = [spec for spec in list_models() if spec.backend_id == backend]
+        is_local = self.stt_backend.currentData() == 'local'
+        installed = [spec for spec in list_models() if is_model_installed(spec.id)]
         target = selected if selected is not None else str(
             self.stt_local_model.currentData() or self.storage.value('stt/local_model', '') or ''
         )
         self.stt_local_model.blockSignals(True)
         try:
             self.stt_local_model.clear()
-            for spec in matching:
-                self.stt_local_model.addItem(spec.repo_id, spec.id)
-            if matching:
+            if installed:
+                for spec in installed:
+                    self.stt_local_model.addItem(spec.repo_id, spec.id)
                 idx = self.stt_local_model.findData(target)
                 self.stt_local_model.setCurrentIndex(max(0, idx))
+                self.stt_local_model.setEnabled(True)
+            else:
+                self.stt_local_model.addItem(tr('settings.stt_local_model_empty'), '')
+                self.stt_local_model.setCurrentIndex(0)
+                self.stt_local_model.setEnabled(False)
         finally:
             self.stt_local_model.blockSignals(False)
-        show_row = len(matching) > 0 and backend != 'openai_api'
-        self.stt_local_model_lbl.setVisible(show_row)
-        self.stt_local_model.setVisible(show_row)
+        self.stt_local_model_lbl.setVisible(is_local)
+        self.stt_local_model.setVisible(is_local)
 
     def selected_stt_local_model(self) -> str:
         return str(self.stt_local_model.currentData() or '')
 
+    def _on_local_model_catalog_changed(self, _model_id: str = ''):
+        self.refresh_stt_local_models()
+        self.refresh_stt_segmenters(selected=self.selected_stt_segmenter())
+        if self.stt_backend.currentData() == 'local':
+            backend = self.selected_stt_backend()
+            self.stt_runtime.set_profile(backend)
+            self.storage.setValue('dev/stt_backend', backend)
+            self.storage.setValue('stt/local_model', self.selected_stt_local_model())
+
     def _on_stt_local_model_changed(self):
         mid = self.selected_stt_local_model()
+        backend = self.selected_stt_backend()
         self.storage.setValue('stt/local_model', mid)
+        self.storage.setValue('dev/stt_backend', backend)
+        self.refresh_stt_segmenters(selected='auto')
+        self.storage.setValue('dev/stt_segmenter', 'auto')
+        self.stt_runtime.set_profile(backend)
+        lang = self.selected_stt_language()
+        if backend == 'kotoba' and lang == 'en':
+            self.show_notice(tr('settings.stt_kotoba_ja_only_note'), 'error')
         self.stt_options_changed.emit(
-            self.selected_stt_backend(),
+            backend,
             self.selected_stt_segmenter(),
             self.selected_interviewer_silence_ms(),
-            self.selected_stt_language(),
+            lang,
         )
 
     def _sync_stt_mode_widgets(self):
-        backend = self.selected_stt_backend()
-        is_ext = backend == 'openai_api'
+        is_ext = self.stt_backend.currentData() == 'openai_api'
         self.refresh_stt_local_models()
         self.stt_models_header.setVisible(not is_ext)
         self.stt_runtime.setVisible(not is_ext)
         self.model_manager.setVisible(not is_ext)
         self.external_stt.setVisible(is_ext)
         if not is_ext:
-            self.stt_runtime.set_profile(backend)
+            self.stt_runtime.set_profile(self.selected_stt_backend())
 
     def _current_stt_smoke_config(self) -> dict:
         from .i18n import get_language
@@ -808,26 +907,35 @@ class SettingsPage(QWidget):
 
     def _on_external_stt_changed(self):
         self.external_stt.save_to_storage()
+        if not self.external_stt.api_base_url():
+            return
+        backend = self.selected_stt_backend()
+        self.storage.setValue('dev/stt_backend', backend)
         self.stt_options_changed.emit(
-            self.selected_stt_backend(),
+            backend,
             self.selected_stt_segmenter(),
             self.selected_interviewer_silence_ms(),
             self.selected_stt_language(),
         )
 
     def _on_stt_backend_changed(self):
-        backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
-        self.storage.setValue('dev/stt_backend', backend)
-        self.refresh_stt_segmenters(selected='auto')
-        self.storage.setValue('dev/stt_segmenter', 'auto')
         self._sync_stt_mode_widgets()
+        backend = self.selected_stt_backend()
+        self.refresh_stt_segmenters(selected='auto')
+        # Do not restart the STT worker with an incomplete config when merely switching modes.
+        if backend == 'openai_api' and not self.external_stt.api_base_url():
+            return
+        if backend != 'openai_api' and not self.selected_stt_local_model():
+            return
+        self.storage.setValue('dev/stt_backend', backend)
+        self.storage.setValue('dev/stt_segmenter', 'auto')
         lang = self.selected_stt_language()
         if backend == 'kotoba' and lang == 'en':
             self.show_notice(tr('settings.stt_kotoba_ja_only_note'), 'error')
         self.stt_options_changed.emit(backend, 'auto', self.selected_interviewer_silence_ms(), lang)
 
     def _on_stt_segmenter_changed(self):
-        backend = self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
+        backend = self.selected_stt_backend()
         seg = self.stt_segmenter.currentData() or 'auto'
         self.storage.setValue('dev/stt_segmenter', seg)
         self.stt_options_changed.emit(
@@ -875,7 +983,19 @@ class SettingsPage(QWidget):
         )
 
     def selected_stt_backend(self) -> str:
-        return self.stt_backend.currentData() or DEFAULT_ASR_BACKEND
+        mode = self.stt_backend.currentData()
+        if mode == 'openai_api':
+            return 'openai_api'
+        mid = self.selected_stt_local_model()
+        if mid:
+            try:
+                return get_model_spec(mid).backend_id
+            except ValueError:
+                pass
+        saved = str(self.storage.value('dev/stt_backend', '') or '').strip()
+        if saved and saved != 'openai_api':
+            return saved
+        return DEFAULT_ASR_BACKEND
 
     def selected_stt_segmenter(self) -> str:
         return self.stt_segmenter.currentData() or 'auto'
@@ -907,6 +1027,9 @@ class SettingsPage(QWidget):
             self.key.text().strip(),
             disable_qwen_thinking=(mode == 'off'),
             thinking_mode=mode,
+            refiner_temperature=round(self.refiner_temperature.value(), 2),
+            analyzer_temperature=round(self.analyzer_temperature.value(), 2),
+            responder_temperature=round(self.responder_temperature.value(), 2),
         )
 
     def session_inputs(self, workspace=None):
@@ -2223,6 +2346,9 @@ class MainWindow(QMainWindow):
         interviewer_silence_ms: int | None = None,
         language: str | None = None,
     ):
+        api_base_url = self.settings.external_stt.api_base_url()
+        if backend == 'openai_api' and not api_base_url:
+            return
         setter = getattr(self.session, 'set_stt_options', None)
         if setter is not None:
             setter(
@@ -2231,7 +2357,7 @@ class MainWindow(QMainWindow):
                 interviewer_silence_ms=interviewer_silence_ms,
                 language=language,
                 local_model=self.settings.selected_stt_local_model(),
-                api_base_url=self.settings.external_stt.api_base_url(),
+                api_base_url=api_base_url,
                 api_model=self.settings.external_stt.api_model(),
                 api_key=self.settings.external_stt.api_key(),
             )

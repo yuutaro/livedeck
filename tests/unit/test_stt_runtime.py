@@ -191,7 +191,9 @@ def test_wizard_step3_two_modes_and_external_persistence(tmp_path: Path):
         assert storage.value('dev/stt_backend') == 'openai_api'
         assert storage.value('stt/api_base_url') == 'http://127.0.0.1:8001/v1'
         assert storage.value('stt/api_model') == 'Qwen/Qwen3-ASR-1.7B'
-        assert storage.value('stt/api_key') == 'local-key'
+        # API keys are stored in OS Keyring, never written in plaintext to config.toml (#94)
+        assert storage.value('stt/api_key') is None
+        assert 'local-key' not in (tmp_path / 'config.toml').read_text(encoding='utf-8')
         assert storage.value('stt/server_command') == 'vllm serve Qwen/Qwen3-ASR-1.7B --port 8001'
         assert storage.value('stt/server_autostart', False, type=bool) is True
     finally:
@@ -380,3 +382,67 @@ def test_issues_67_69_72_74_75(tmp_path: Path, monkeypatch):
     assert mm.save_log_btn.isHidden() is False
     mm_log = mm.save_error_log(tmp_path / 'mm_err.txt')
     assert mm_log.is_file() and 'network error' in mm_log.read_text(encoding='utf-8')
+
+
+def test_issues_91_92_93_94_stt_modes_temperatures_keyring_and_progress(tmp_path: Path, monkeypatch):
+    _app()
+    from livedeck.gui import SettingsPage
+    from livedeck.model_manager import _dir_size_bytes, _estimate_total_bytes, get_model_spec
+
+    # #91: disk byte polling helper ignores downloading marker and sums real bytes
+    dl_dir = tmp_path / 'dl'
+    dl_dir.mkdir()
+    (dl_dir / '.livedeck_downloading').write_text('downloading\n', encoding='utf-8')
+    (dl_dir / 'model.safetensors.incomplete').write_bytes(b'x' * 4096)
+    assert _dir_size_bytes(dl_dir) == 4096
+    assert _estimate_total_bytes(get_model_spec('qwen3-asr-1.7b'), query_hub=False) > 1024 * 1024
+
+    # #92, #93, #94: SettingsPage 2-mode STT, 3-stage temperatures (0.1/0.1/0.5), and no plaintext API keys
+    monkeypatch.setattr('livedeck.gui.is_model_installed', lambda mid: mid == 'qwen3-asr-1.7b')
+    storage = TomlSettings(tmp_path / 'settings.toml')
+    page = SettingsPage(storage, lambda: [], lambda: [])
+    try:
+        # #92: 2-mode STT dropdown (API / Local)
+        modes = [page.stt_backend.itemData(i) for i in range(page.stt_backend.count())]
+        assert modes == ['openai_api', 'local']
+
+        # API mode shows external_stt and hides local model dropdown; blank base_url does not emit worker restart
+        emitted: list[str] = []
+        page.stt_options_changed.connect(lambda b, *_rest: emitted.append(b))
+        page.stt_backend.setCurrentIndex(page.stt_backend.findData('openai_api'))
+        assert page.external_stt.isHidden() is False
+        assert page.stt_local_model.isHidden() is True
+        assert page.selected_stt_backend() == 'openai_api'
+        assert emitted == []
+
+        # Local mode shows only downloaded models
+        page.stt_backend.setCurrentIndex(page.stt_backend.findData('local'))
+        assert page.external_stt.isHidden() is True
+        assert page.stt_local_model.isHidden() is False
+        assert page.stt_local_model.count() == 1
+        assert page.stt_local_model.itemData(0) == 'qwen3-asr-1.7b'
+        assert page.selected_stt_backend() == 'qwen3_asr'
+
+        # #93: 3-stage LLM temperatures with defaults 0.1, 0.1, 0.5
+        assert page.refiner_temperature.value() == 0.1
+        assert page.analyzer_temperature.value() == 0.1
+        assert page.responder_temperature.value() == 0.5
+        page.refiner_temperature.setValue(0.2)
+        page.analyzer_temperature.setValue(0.0)
+        page.responder_temperature.setValue(0.7)
+        cfg = page.llm_config()
+        assert (cfg.refiner_temperature, cfg.analyzer_temperature, cfg.responder_temperature) == (0.2, 0.0, 0.7)
+
+        # #94: API key placeholders mention env vars and save() never writes plaintext keys to config.toml
+        assert 'LIVEDECK_LLM_API_KEY' in page.key.placeholderText()
+        assert 'LIVEDECK_STT_API_KEY' in page.external_stt.key_input.placeholderText()
+        page.key.setText('secret-llm-key')
+        page.external_stt.key_input.setText('secret-stt-key')
+        page.save()
+        raw_toml = (tmp_path / 'settings.toml').read_text(encoding='utf-8')
+        assert 'secret-llm-key' not in raw_toml
+        assert 'secret-stt-key' not in raw_toml
+        assert storage.value('llm/responder_temperature') == 0.7
+    finally:
+        page.close()
+        page.deleteLater()
