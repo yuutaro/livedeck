@@ -242,7 +242,7 @@ def logic_hash() -> str:
 def current_git_sha(repo_root: Path) -> str:
     try:
         proc = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], cwd=repo_root,
-                              capture_output=True, text=True, timeout=3, check=False)
+                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=3, check=False)
         return proc.stdout.strip() if proc.returncode == 0 else ''
     except (OSError, subprocess.SubprocessError):
         return ''

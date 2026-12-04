@@ -37,8 +37,8 @@ def test_no_question_at_cutoff():
 
 
 def test_proposal_is_not_history_and_does_not_remove_previous_evidence(tmp_path):
-    (tmp_path / "a.md").write_text("# 実績\nプロジェクトAで研究用のUIを作るのに苦労しました。\n")
-    (tmp_path / "b.txt").write_text("プロジェクトBでは新メンバーの教育を担当し、演習と手順書を用意しました。\n")
+    (tmp_path / "a.md").write_text("# 実績\nプロジェクトAで研究用のUIを作るのに苦労しました。\n", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("プロジェクトBでは新メンバーの教育を担当し、演習と手順書を用意しました。\n", encoding="utf-8")
     index = DocumentIndex.load([tmp_path])
     interview = Interview()
     settings = InterviewSettings(situation="技術面接", answer_policy="短い日本語")
@@ -110,7 +110,7 @@ def test_closing_proposal_closes_provider_and_does_not_commit_partial_result():
 
 def test_index_loads_only_text_documents_and_reports_useful_line_numbers(tmp_path):
     source = tmp_path / "portfolio.MD"
-    source.write_text("\ufeff# 実績\n\n音声処理\n分離と認識\n\n" + "x" * 1201)
+    source.write_text("\ufeff# 実績\n\n音声処理\n分離と認識\n\n" + "x" * 1201, encoding="utf-8")
     (tmp_path / "ignored.pdf").write_bytes(b"\xff")
     index = DocumentIndex.load([tmp_path, source])
     interview = Interview()

@@ -458,6 +458,8 @@ def run_pi_preparation_case(
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_s,
         )
         elapsed_s = round(time.monotonic() - t0, 2)

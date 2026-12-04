@@ -26,6 +26,8 @@ def run_script(*args: str, input_text: str | None = None) -> subprocess.Complete
         input=input_text,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
 
 

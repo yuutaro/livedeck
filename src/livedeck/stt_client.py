@@ -70,6 +70,8 @@ class LocalSTT(QObject):
     def _apply_process_env(self) -> None:
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONPATH", str(self.root / "src"))
+        env.insert("PYTHONUTF8", "1")
+        env.insert("PYTHONIOENCODING", "utf-8")
         if self._api_key:
             env.insert("LIVEDECK_STT_API_KEY", self._api_key)
         else:
