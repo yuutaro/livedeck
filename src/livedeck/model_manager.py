@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import shutil
 import threading
@@ -149,9 +150,47 @@ class ModelDownloadCancelled(RuntimeError):
 ProgressCallback = Callable[[int, int, str], None]
 
 
+def _dir_size_bytes(directory: Path) -> int:
+    """Return total bytes currently written under `directory` (including HF incomplete cache files)."""
+    total = 0
+    try:
+        for root_str, _dirs, files in os.walk(directory):
+            for fname in files:
+                if fname == _DOWNLOADING_MARKER:
+                    continue
+                try:
+                    total += (Path(root_str) / fname).stat().st_size
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return total
+
+
+def _estimate_total_bytes(spec: ModelSpec, *, query_hub: bool = True) -> int:
+    """Query exact total repo bytes via HfApi (falling back to `spec.approx_size_mb`)."""
+    fallback = max(1, int(spec.approx_size_mb * 1024 * 1024))
+    if not query_hub:
+        return fallback
+    try:
+        from huggingface_hub import HfApi
+
+        info = HfApi().model_info(spec.repo_id, files_metadata=True, timeout=5.0)
+        sizes = [int(getattr(s, 'size', 0) or 0) for s in (getattr(info, 'siblings', None) or ())]
+        total = sum(sz for sz in sizes if sz > 0)
+        if total > 0:
+            return total
+    except Exception:
+        pass
+    return fallback
+
+
 def _make_progress_tqdm_class(
     cancel_event: threading.Event,
     on_progress: ProgressCallback | None,
+    *,
+    has_byte_bar: list[bool] | None = None,
+    prefer_disk_poll: list[bool] | None = None,
 ):
     """Build a tqdm-compatible progress class for `huggingface_hub.snapshot_download`."""
     lock = threading.Lock()
@@ -164,10 +203,14 @@ def _make_progress_tqdm_class(
         with lock:
             byte_bars = [b for b in bars.values() if b[3] and b[1] > 0]
             if byte_bars:
+                if has_byte_bar is not None:
+                    has_byte_bar[0] = True
                 done = sum(b[0] for b in byte_bars)
                 total = sum(b[1] for b in byte_bars)
                 desc = byte_bars[-1][2]
             else:
+                if prefer_disk_poll is not None and prefer_disk_poll[0]:
+                    return
                 file_bars = [b for b in bars.values() if b[1] > 0]
                 if not file_bars:
                     return
@@ -296,11 +339,42 @@ def download_model_sync(
     marker.write_text('downloading\n', encoding='utf-8')
 
     ev = cancel_event if cancel_event is not None else threading.Event()
+    use_real_hub = snapshot_download_fn is None
     if snapshot_download_fn is None:
         from huggingface_hub import snapshot_download
         snapshot_download_fn = snapshot_download
 
-    tqdm_cls = _make_progress_tqdm_class(ev, on_progress)
+    has_byte_bar = [False]
+    prefer_disk_poll = [False]
+    tqdm_cls = _make_progress_tqdm_class(
+        ev,
+        on_progress,
+        has_byte_bar=has_byte_bar,
+        prefer_disk_poll=prefer_disk_poll,
+    )
+
+    stop_poll = threading.Event()
+    poll_thread: threading.Thread | None = None
+    total_bytes = _estimate_total_bytes(spec, query_hub=use_real_hub) if on_progress is not None else 0
+    if on_progress is not None and use_real_hub and total_bytes > 0:
+        prefer_disk_poll[0] = True
+
+        def _poll_disk_progress() -> None:
+            last_done = -1
+            while not stop_poll.wait(0.4):
+                if ev.is_set() or has_byte_bar[0]:
+                    return
+                done = _dir_size_bytes(target)
+                if done != last_done and done > 0:
+                    last_done = done
+                    clamped = min(done, max(1, total_bytes - 1))
+                    done_gb = clamped / (1024 ** 3)
+                    total_gb = total_bytes / (1024 ** 3)
+                    on_progress(clamped, total_bytes, f'{done_gb:.2f} / {total_gb:.2f} GB')
+
+        poll_thread = threading.Thread(target=_poll_disk_progress, daemon=True)
+        poll_thread.start()
+
     try:
         snapshot_download_fn(
             repo_id=spec.repo_id,
@@ -309,8 +383,15 @@ def download_model_sync(
         )
     except ModelDownloadCancelled:
         raise
+    finally:
+        stop_poll.set()
+        if poll_thread is not None:
+            poll_thread.join(timeout=1.0)
     if ev.is_set():
         raise ModelDownloadCancelled('Download cancelled.')
+    if on_progress is not None and prefer_disk_poll[0] and not has_byte_bar[0] and total_bytes > 0:
+        total_gb = total_bytes / (1024 ** 3)
+        on_progress(total_bytes, total_bytes, f'{total_gb:.2f} / {total_gb:.2f} GB')
     marker.unlink(missing_ok=True)
     return target
 
