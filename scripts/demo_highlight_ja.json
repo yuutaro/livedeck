@@ -1,0 +1,94 @@
+{
+  "app_name": "LiveDeck",
+  "locale": "ja",
+  "input_video": "artifacts/videos/raw/demo_ja_raw.mp4",
+  "output_dir": "artifacts/videos/ja_highlight",
+  "highlight_filename": "demo_ja_highlight_1080p60.mp4",
+  "fps": 60,
+  "pad_color": "#191e24",
+  "fade_s": 0.35,
+  "slate_duration_s": 1.6,
+  "outro_duration_s": 6.0,
+  "short_intro": {
+    "duration_s": 4.0,
+    "tagline": "ローカル完結・リアルタイム面接支援 — 1倍速ハイライト（日本語）",
+    "meta": "Qwen3-ASR-1.7B（ローカル）  ·  Qwen3.6-35B-A3B  ·  すべて1倍速ノーカット抜粋"
+  },
+  "highlight_scenes": [
+    {
+      "index": "01 / 04",
+      "title": "事前台本の即時表示",
+      "subtitle": "自己紹介の依頼を検知し、事前用意した台本を即座に表示。",
+      "start_s": 20.5,
+      "end_s": 35.0
+    },
+    {
+      "index": "02 / 04",
+      "title": "トピック自動分割 × 根拠・注意点",
+      "subtitle": "面接官の感想を分離して新トピックを立て、未計測の誇張を防ぐ注意点まで提示。",
+      "start_s": 242.5,
+      "end_s": 264.5
+    },
+    {
+      "index": "03 / 04",
+      "title": "複合質問の同時構造化",
+      "subtitle": "他社選考状況と比較軸など、複数の質問観点を整理して回答方針を提示。",
+      "start_s": 908.0,
+      "end_s": 928.5
+    },
+    {
+      "index": "04 / 04",
+      "title": "会話文脈を踏まえた逆質問候補",
+      "subtitle": "それまでの会話全体を踏まえ、重複を避けた具体的な逆質問候補を提案。",
+      "start_s": 978.5,
+      "end_s": 998.5
+    }
+  ],
+  "outro": {
+    "profile": {
+      "avatar_path": "artifacts/videos/assets/github_avatar.png",
+      "name": "Yutaro Mikasa",
+      "login": "yuutaro",
+      "bio": "Master's student in Information Sciences\nat Tokyo University of Science",
+      "location": "Japan, Saitama",
+      "profile_url": "github.com/yuutaro"
+    },
+    "repo_owner": "yuutaro",
+    "repo_name": "livedeck",
+    "repo_url": "https://github.com/yuutaro/livedeck",
+    "qr_caption": "QRコードからリポジトリを開けます",
+    "qr_subcaption": "20分間の1倍速ノーカット完全版は\n概要欄・リポジトリの README からご覧いただけます。",
+    "thanks": "ご視聴ありがとうございました。"
+  },
+  "readme_gif": {
+    "gif_filename": "demo_ja_readme.gif",
+    "mp4_filename": "demo_ja_readme_preview.mp4",
+    "width": 1080,
+    "fps": 10,
+    "speed": 1.25,
+    "slate_duration_s": 1.2,
+    "cuts": [
+      {
+        "index": "01 / 03",
+        "title": "リアルタイム文字起こし → 根拠付き方針カード",
+        "subtitle": "音声認識・誤字整形から、事前資料に基づく回答方針と注意点までを自動提示。",
+        "start_s": 252.0,
+        "end_s": 261.8
+      },
+      {
+        "index": "02 / 03",
+        "title": "トピック自動分割 × 複合質問への即応",
+        "subtitle": "話題の切り替わりを自動検知し、複数の質問軸を構造化して提示。",
+        "start_s": 916.5,
+        "end_s": 925.8
+      },
+      {
+        "index": "03 / 03",
+        "title": "会話文脈を踏まえた逆質問候補",
+        "subtitle": "ここまでの面接内容を踏まえ、すぐに聞ける具体的な逆質問を提案。",
+        "start_s": 986.0,
+        "end_s": 995.8
+      }
+    ]
+  }
+}

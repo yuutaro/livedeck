@@ -1,0 +1,94 @@
+{
+  "app_name": "LiveDeck",
+  "locale": "en",
+  "input_video": "artifacts/videos/raw/demo_en_raw.mp4",
+  "output_dir": "artifacts/videos/en_highlight",
+  "highlight_filename": "demo_en_highlight_1080p60.mp4",
+  "fps": 60,
+  "pad_color": "#191e24",
+  "fade_s": 0.35,
+  "slate_duration_s": 1.6,
+  "outro_duration_s": 6.0,
+  "short_intro": {
+    "duration_s": 4.0,
+    "tagline": "Local-first real-time interview cue deck — 1x real-time highlights",
+    "meta": "Qwen3-ASR-1.7B (local)  ·  Qwen3.6-35B-A3B  ·  Uncut 1x speed clips"
+  },
+  "highlight_scenes": [
+    {
+      "index": "01 / 04",
+      "title": "Instant Fixed Script",
+      "subtitle": "Prepared self-introduction surfaces immediately as the question finishes.",
+      "start_s": 22.2,
+      "end_s": 36.5
+    },
+    {
+      "index": "02 / 04",
+      "title": "Auto Topic Split & Grounded Caution",
+      "subtitle": "Separates interviewer reaction, splits the topic, and flags unmeasured claims.",
+      "start_s": 234.5,
+      "end_s": 256.5
+    },
+    {
+      "index": "03 / 04",
+      "title": "Multi-Intent Questions",
+      "subtitle": "Detects overlapping axes (Logistics + Values) and structures both answers at once.",
+      "start_s": 880.5,
+      "end_s": 899.5
+    },
+    {
+      "index": "04 / 04",
+      "title": "Context-Aware Candidate Questions",
+      "subtitle": "Tracks the entire conversation to suggest tailored follow-up questions.",
+      "start_s": 939.5,
+      "end_s": 959.0
+    }
+  ],
+  "outro": {
+    "profile": {
+      "avatar_path": "artifacts/videos/assets/github_avatar.png",
+      "name": "Yutaro Mikasa",
+      "login": "yuutaro",
+      "bio": "Master's student in Information Sciences\nat Tokyo University of Science",
+      "location": "Japan, Saitama",
+      "profile_url": "github.com/yuutaro"
+    },
+    "repo_owner": "yuutaro",
+    "repo_name": "livedeck",
+    "repo_url": "https://github.com/yuutaro/livedeck",
+    "qr_caption": "Scan to open the GitHub repository",
+    "qr_subcaption": "Full 20-minute uncut 1x demo available\nin the description and repository README.",
+    "thanks": "Thanks for watching."
+  },
+  "readme_gif": {
+    "gif_filename": "demo_en_readme.gif",
+    "mp4_filename": "demo_en_readme_preview.mp4",
+    "width": 1080,
+    "fps": 10,
+    "speed": 1.25,
+    "slate_duration_s": 1.2,
+    "cuts": [
+      {
+        "index": "01 / 03",
+        "title": "Live Transcript -> Grounded Strategy Card",
+        "subtitle": "Real-time STT, Refiner cleanup, and doc-backed answer points with Caution.",
+        "start_s": 245.0,
+        "end_s": 253.5
+      },
+      {
+        "index": "02 / 03",
+        "title": "Auto Topic Split & Multi-Intent Detection",
+        "subtitle": "Separates topics automatically and handles multi-axis questions in one view.",
+        "start_s": 888.0,
+        "end_s": 896.0
+      },
+      {
+        "index": "03 / 03",
+        "title": "Context-Aware Candidate Questions",
+        "subtitle": "Suggests tailored reverse questions grounded in what was already discussed.",
+        "start_s": 946.5,
+        "end_s": 955.0
+      }
+    ]
+  }
+}
