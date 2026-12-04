@@ -88,3 +88,66 @@ def test_scheduler_async_applicant_refinement_discards_stale_revision(qt_app):
     scheduler.cancel_all(wait=True)
     scheduler.deleteLater()
     qt_app.processEvents()
+
+
+def test_scheduler_preemption_carries_forward_earlier_unrefined_units(qt_app):
+    """Reproduces 12:15 bug (#88): a fast follow-up chunk must not strand an earlier unrefined long chunk."""
+    import time
+
+    scheduler = TurnPipelineScheduler()
+    state = DialogueState()
+    seen_targets: list[tuple[str, ...]] = []
+
+    class TrackingMockLLMRefiner:
+        spec = RefinerSpec(id='mock_llm', label='Mock', description='Mock', requires_llm=True, timeout_s=4.0)
+
+        async def refine(self, st, speaker, *, glossary=(), products=(), target_unit_ids=()):
+            seen_targets.append(tuple(target_unit_ids))
+            await asyncio.sleep(0.06)
+            by_id = {u.unit_id: u for u in st.units}
+            new_units = tuple(
+                SpeechUnit('', speaker, by_id[uid].start_ns, by_id[uid].end_ns, by_id[uid].text, by_id[uid].source_chunk_ids, False, True)
+                for uid in target_unit_ids
+                if uid in by_id
+            )
+            return RefinementResult(
+                replace_unit_ids=tuple(target_unit_ids),
+                new_units=new_units,
+                refiner_id=self.spec.id,
+                changed=bool(new_units),
+            )
+
+    received: list[RefinementResult] = []
+    scheduler.applicant_refined.connect(lambda res: received.append(res))
+    refiner = TrackingMockLLMRefiner()
+
+    # 1. Long utterance arrives and starts background refinement (still unrefined while in flight).
+    state.record('t1', Utterance(Speaker.USER, 0, 45_000_000_000, 'Long first utterance explaining field sales experience.'))
+    u1 = state.units[-1].unit_id
+    scheduler.handle_final_unit(state, Speaker.USER, u1, backchannel=False, refiner=refiner)
+
+    # 2. Short follow-up utterance from same speaker arrives before u1 finishes, preempting worker 1.
+    state.record('t2', Utterance(Speaker.USER, 45_000_000_000, 47_500_000_000, 'It suits my personality much better.'))
+    u2 = state.units[-1].unit_id
+    scheduler.handle_final_unit(state, Speaker.USER, u2, backchannel=False, refiner=refiner)
+
+    assert scheduler.active_applicant_unit_ids == (u1, u2)
+
+    deadline = time.monotonic() + 2.0
+    while not received and time.monotonic() < deadline:
+        qt_app.processEvents()
+        time.sleep(0.01)
+
+    assert len(received) == 1
+    assert received[0].replace_unit_ids == (u1, u2)
+    state.apply_refinement(received[0])
+    assert all(u.refined for u in state.units)
+
+    # 3. Once previous units are refined, a subsequent chunk only targets itself.
+    state.record('t3', Utterance(Speaker.USER, 50_000_000_000, 52_000_000_000, 'Thank you.'))
+    u3 = state.units[-1].unit_id
+    assert scheduler._collect_unrefined_targets(state, Speaker.USER, u3) == (u3,)
+
+    scheduler.cancel_all(wait=True)
+    scheduler.deleteLater()
+    qt_app.processEvents()

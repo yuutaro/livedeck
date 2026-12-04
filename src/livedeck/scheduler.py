@@ -180,15 +180,47 @@ class TurnPipelineScheduler(QObject):
             return False
 
         # Proactively refine every finalized substantive chunk in the background (both USER & INTERVIEWER).
+        # Include any contiguous trailing unrefined same-speaker units so preempting an in-flight worker
+        # never strands an earlier long utterance in `refined=False`.
+        target_ids = self._collect_unrefined_targets(state, speaker, unit_id)
         self._schedule_bg_refinement(
             speaker,
             state,
             refiner,
             glossary=glossary,
             products=products,
-            target_unit_ids=(unit_id,),
+            target_unit_ids=target_ids,
         )
         return False
+
+    @staticmethod
+    def _collect_unrefined_targets(
+        state: DialogueState,
+        speaker: Speaker,
+        unit_id: str,
+        *,
+        max_units: int = 4,
+    ) -> tuple[str, ...]:
+        collected: list[str] = []
+        for u in reversed(state.units):
+            if u.speaker == speaker:
+                if u.backchannel:
+                    continue
+                if u.refined:
+                    if collected:
+                        break
+                    continue
+                collected.append(u.unit_id)
+                if len(collected) >= max_units:
+                    break
+            elif not u.backchannel:
+                break
+        if not collected:
+            return (unit_id,)
+        collected.reverse()
+        if unit_id not in collected and any(u.unit_id == unit_id for u in state.units):
+            collected.append(unit_id)
+        return tuple(collected[-max_units:])
 
     def _emit_lane_state(self, speaker: Speaker, running: bool, unit_ids: tuple[str, ...]) -> None:
         if speaker == Speaker.USER:
