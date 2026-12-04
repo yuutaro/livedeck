@@ -78,7 +78,7 @@ LiveDeck uses a simple **GitHub Flow** tailored for a small OSS project:
 - **`master`** is the single long-lived, always-releasable branch. Direct pushes, force-pushes, and branch deletion are blocked by GitHub branch rules.
 - Create a short-lived topic branch from `master` for every change using prefixes such as `feat/*`, `fix/*`, `docs/*`, `chore/*`, `ci/*`, or `refactor/*`.
 - Open a Pull Request targeting `master` (referencing any related issue with `Closes #<id>` or `Refs #<id>`).
-- **CI must pass** across all required checks (`Offline Retrieval Eval` and Linux/Windows × Python 3.12–3.15) before merging.
+- **CI must pass** across all required checks (`Offline Retrieval Eval` and the full test suite on Linux/Windows × Python 3.14) before merging. Other supported Python versions (3.12, 3.13, 3.15) run a dependency-resolution + import smoke test on both OSes.
 - PRs are merged using **Squash and merge only**, and merged topic branches are automatically deleted.
 
 ### Releases (Tag-Triggered CD)

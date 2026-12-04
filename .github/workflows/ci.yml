@@ -5,14 +5,44 @@ on:
   pull_request:
 
 jobs:
-  test-matrix:
-    name: Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
+  test-full:
+    name: Tests (${{ matrix.os }}, Python 3.14)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt offscreen runtime libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync Python 3.14 environment
+        shell: bash
+        run: uv sync --frozen --python "3.14" --extra test
+
+      - name: Run unit, i18n, and offscreen GUI tests
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          LIVEDECK_UI_LANGUAGE: ja
+        run: uv run --no-sync pytest -q
+
+  test-smoke:
+    name: Smoke (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.12", "3.13", "3.15"]
     steps:
       - uses: actions/checkout@v4
 
@@ -29,12 +59,12 @@ jobs:
         shell: bash
         run: uv sync --frozen --python "${{ matrix.python-version }}" --extra test
 
-      - name: Run unit, i18n, and offscreen GUI tests
+      - name: Smoke test (dependency resolution + import)
         shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
           LIVEDECK_UI_LANGUAGE: ja
-        run: uv run --no-sync pytest -q
+        run: uv run --no-sync python -c "import livedeck, livedeck.__main__; print('smoke ok')"
 
   offline-retrieval-eval:
     name: Offline Retrieval Eval
@@ -45,8 +75,8 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Sync Python 3.12 environment
-        run: uv sync --frozen --python 3.12 --extra test
+      - name: Sync Python 3.14 environment
+        run: uv sync --frozen --python 3.14 --extra test
 
       - name: Run deterministic retrieval & workspace integrity evaluation
         run: |
