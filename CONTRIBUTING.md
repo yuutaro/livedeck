@@ -69,11 +69,34 @@ All user-facing UI strings live in:
 
 Both files must keep identical key sets. `tests/unit/test_i18n.py` automatically verifies key parity.
 
+## Branching, PR & Release Workflow
+
+LiveDeck uses a simple **GitHub Flow** tailored for a small OSS project:
+
+### Branching & Pull Requests
+
+- **`master`** is the single long-lived, always-releasable branch. Direct pushes, force-pushes, and branch deletion are blocked by GitHub branch rules.
+- Create a short-lived topic branch from `master` for every change using prefixes such as `feat/*`, `fix/*`, `docs/*`, `chore/*`, `ci/*`, or `refactor/*`.
+- Open a Pull Request targeting `master` (referencing any related issue with `Closes #<id>` or `Refs #<id>`).
+- **CI must pass** across all required checks (`Offline Retrieval Eval` and Linux/Windows × Python 3.12–3.15) before merging.
+- PRs are merged using **Squash and merge only**, and merged topic branches are automatically deleted.
+
+### Releases (Tag-Triggered CD)
+
+1. Bump `version` in `pyproject.toml` (and `uv.lock` via `uv lock`) on a topic branch (e.g., `chore/release-v0.1.0`) and Squash-merge the PR into `master` once CI passes.
+2. Tag the merged `master` commit with a semantic version tag (`vX.Y.Z`) and push the tag:
+   ```bash
+   git checkout master && git pull
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+3. Pushing a `v*` tag automatically triggers the release CD workflows (GitHub Releases desktop bundles and PyPI publishing).
+
 ## Submitting Changes
 
-1. Fork the repository and create a feature branch from `master`.
+1. Fork the repository (or create a topic branch if you have write access) from `master`.
 2. Keep pull requests focused and include unit or GUI tests for behavioral changes.
-3. Ensure `pytest` passes cleanly before opening a PR.
+3. Ensure `QT_QPA_PLATFORM=offscreen uv run pytest -q` passes cleanly before opening a PR.
 4. For major architectural or UX changes, please open an issue first to discuss the design.
 
 ## License
