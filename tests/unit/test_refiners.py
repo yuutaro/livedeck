@@ -240,3 +240,35 @@ def test_refiner_eval_results_and_charts(tmp_path: Path):
 
     png = render_refiner_charts_png(loaded)
     assert png.startswith(b'\x89PNG')
+
+
+def test_llm_refiner_merge_failsafe_inserts_space_for_english():
+    from livedeck.core import Speaker
+    from livedeck.dialogue import SpeechUnit
+    from livedeck.refiners.llm_refiner_v1 import _build_units_from_llm_output
+
+    prev_en = SpeechUnit('u0001', Speaker.INTERVIEWER, 1, 2, 'Could you tell me more about', ('t0001',))
+    target_en = SpeechUnit('u0002', Speaker.INTERVIEWER, 2, 3, 'your part-time stocking job at the supermarket?', ('t0002',))
+    res_en = _build_units_from_llm_output(
+        {'units': [{'text': 'your part-time stocking job at the supermarket?', 'source_unit_ids': ['u0002'], 'merge_with_previous': True}]},
+        speaker=Speaker.INTERVIEWER,
+        prev_unit=prev_en,
+        targets=(target_en,),
+        refiner_id='llm_refiner_v1',
+        latency_ms=5,
+    )
+    assert res_en.changed is True
+    assert res_en.new_units[0].text == 'Could you tell me more about your part-time stocking job at the supermarket?'
+
+    prev_ja = SpeechUnit('u0001', Speaker.INTERVIEWER, 1, 2, 'アルバイトの品出しについて', ('t0001',))
+    target_ja = SpeechUnit('u0002', Speaker.INTERVIEWER, 2, 3, 'もう少し詳しく教えてください。', ('t0002',))
+    res_ja = _build_units_from_llm_output(
+        {'units': [{'text': 'もう少し詳しく教えてください。', 'source_unit_ids': ['u0002'], 'merge_with_previous': True}]},
+        speaker=Speaker.INTERVIEWER,
+        prev_unit=prev_ja,
+        targets=(target_ja,),
+        refiner_id='llm_refiner_v1',
+        latency_ms=5,
+    )
+    assert res_ja.changed is True
+    assert res_ja.new_units[0].text == 'アルバイトの品出しについてもう少し詳しく教えてください。'
