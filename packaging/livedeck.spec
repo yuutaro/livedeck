@@ -19,6 +19,10 @@ datas = [
     (str(SRC / 'livedeck' / 'locales'), os.path.join('livedeck', 'locales')),
     (str(SRC / 'livedeck' / 'assets'), os.path.join('livedeck', 'assets')),
 ]
+for _legal_file in ('LICENSE', 'THIRD_PARTY_LICENSES.md'):
+    _legal_path = ROOT / _legal_file
+    if _legal_path.is_file():
+        datas.append((str(_legal_path), '.'))
 
 # Copy livedeck Python sources into `<bundle_root>/src/livedeck` so the managed
 # external `stt-venv` subprocess can run `python -m livedeck.stt_worker` via PYTHONPATH.
