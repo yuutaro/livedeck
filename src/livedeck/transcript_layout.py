@@ -19,12 +19,21 @@ class Fragment:
 
 
 _ACK = re.compile(r"(?:うん+|うーん+|はい+|ああー*|あー+|ええー*|えー+|そう(?:だ|です)?(?:ね|よね)?|確かに(?:ね)?|なるほど|わかる)+")
+_EN_ACK = re.compile(
+    r"^(?:(?:oh|ah|uh|mm|well)[,.\s]+)?(?:uh[\-\s]?huh|mm[\-\s]?hmm|mhm|yeah|yep|yes|right|sure|okay|ok|got it|i see|makes sense|great|nice)(?:[,.\s]+(?:right|sure|okay|ok|got it|i see|makes sense|great|nice))*[.,!?\s]*$",
+    re.IGNORECASE,
+)
 _TAG = re.compile(r"<[^<>]*>")
-_END = re.compile(r"[。！？!?][」』）\s]*$")
+_END = re.compile(r"(?:[。！？!?]|(?<!\d)\.(?!\d))[」』）”\"\s]*$")
 
 
 def backchannel(text: str) -> bool:
-    normalized = re.sub(r"[\s、。！？!?，,.ー]+", "", _TAG.sub("", text))
+    stripped = _TAG.sub("", text).strip()
+    if not stripped:
+        return True
+    if len(stripped) <= 28 and _EN_ACK.fullmatch(stripped):
+        return True
+    normalized = re.sub(r"[\s、。！？!?，,.ー]+", "", stripped)
     return not normalized or bool(_ACK.fullmatch(normalized))
 
 

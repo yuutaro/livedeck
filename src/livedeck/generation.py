@@ -19,7 +19,7 @@ from .refiners import TranscriptRefiner, invoke_refiner
 from .responders import DEFAULT_RESPONDER, get_responder
 from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
 
-_SENTENCE = re.compile(r"[。！？!?]|[^\s]\n")
+_SENTENCE = re.compile(r"[。！？!?]|(?<!\d)\.(?!\d)(?=\s|$)|[^\s]\n")
 
 
 class Timing(NamedTuple):

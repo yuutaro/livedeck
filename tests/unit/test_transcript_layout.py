@@ -47,3 +47,13 @@ def test_sentence_offsets_caches_repeated_calls():
     assert sentence_offsets('一文目。二文目。', splitter) == (4,)
     assert sentence_offsets('一文目。二文目。', splitter) == (4,)
     assert calls == 1
+
+
+def test_english_backchannel_and_period_sentence_boundary():
+    first = turn('i', 0, 500, 'When I worked at the store')
+    ack = turn('u', 530, 680, 'Ah, I see.')
+    last = turn('i', 800, 1400, 'we noticed shoppers getting lost.')
+    assert list(layout([first, ack, last])) == [(first, False), (ack, False), (last, True)]
+
+    finished = turn('i', 0, 500, 'That makes total sense.')
+    assert list(layout([finished, ack, last]))[-1] == (last, False)

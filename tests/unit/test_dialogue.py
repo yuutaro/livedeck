@@ -758,3 +758,24 @@ def test_worker_clone_refinement_and_main_backchannel_preserve_shift_start_unit_
     assert reaction_id in main_state.topics[0].unit_ids
     assert question_id not in main_state.topics[0].unit_ids
     assert main_state.topics[1].unit_ids[0] == question_id
+
+
+def test_english_compound_backchannels_and_spoken_points():
+    from livedeck.dialogue import extract_spoken_points_local, is_backchannel
+
+    for bc in ('Ah, I see.', 'Right, makes sense.', 'Yes, of course.', 'Oh, got it.', 'Thank you.'):
+        assert is_backchannel(bc) is True, bc
+    for non_bc in (
+        "By the way, you commute to university from Wakao City, don't you?",
+        'Yes, I worked at a supermarket for two years.',
+    ):
+        assert is_backchannel(non_bc) is False, non_bc
+
+    pts = extract_spoken_points_local(
+        'Sure, I worked 1.5 years stocking beverages at a station supermarket. '
+        'I proposed directional POP signs for unsweetened tea.'
+    )
+    assert len(pts) == 2
+    assert '1.5 years' in pts[0]
+    assert not pts[0].startswith('Sure')
+    assert 'directional POP signs' in pts[1]

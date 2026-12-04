@@ -234,7 +234,14 @@ async def extract_spoken_points_llm(
                 ],
             )
         rows = json.loads(result.choices[0].message.content).get('points') or []
-        return tuple(dict.fromkeys(str(p).strip()[:36] for p in rows if str(p).strip()))[:3]
+        cleaned: list[str] = []
+        for p in rows:
+            txt = str(p).strip()
+            if not txt:
+                continue
+            limit = 96 if txt.isascii() else 36
+            cleaned.append(txt[:limit].rstrip())
+        return tuple(dict.fromkeys(cleaned))[:3]
     except (APIError, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, IndexError):
         return ()
 

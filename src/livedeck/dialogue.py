@@ -230,8 +230,14 @@ _BACKCHANNEL_TOKEN = (
 _BACKCHANNEL_RE = re.compile(
     rf'^(?:{_BACKCHANNEL_LEAD}[、,\s]*)?(?:{_BACKCHANNEL_TOKEN}(?:[、,\s]*{_BACKCHANNEL_TOKEN})*)[。！!？?\s]*$'
 )
+_EN_BACKCHANNEL_LEAD = r'(?:oh|ah|uh|mm|well)'
+_EN_BACKCHANNEL_TOKEN = (
+    r'(?:uh[\-\s]?huh|mm[\-\s]?hmm|mhm|yeah|yep|yes|of course|right|sure|okay|ok|'
+    r'got it|i see|makes sense|that makes sense|totally|great|nice|'
+    r'thank you|thanks|sounds good|sounds great)'
+)
 _EN_BACKCHANNEL_RE = re.compile(
-    r'^(?:uh[\-\s]?huh|mm[\-\s]?hmm|mhm|yeah|yep|yes|right|sure|okay|ok|got it|i see|makes sense|totally|great|nice)[.,!?\s]*$',
+    rf'^(?:{_EN_BACKCHANNEL_LEAD}[,.\s]+)?(?:{_EN_BACKCHANNEL_TOKEN}(?:[,.\s]+{_EN_BACKCHANNEL_TOKEN})*)[.,!?\s]*$',
     re.IGNORECASE,
 )
 
@@ -244,11 +250,29 @@ def is_backchannel(text: str) -> bool:
     return bool(_BACKCHANNEL_RE.fullmatch(stripped) or _EN_BACKCHANNEL_RE.fullmatch(stripped))
 
 
-_SENTENCE_SPLIT_RE = re.compile(r'[。！？!?]+|\n+')
+_SENTENCE_SPLIT_RE = re.compile(r'[。！？!?]+|\n+|(?<!\d)\.(?!\d)(?=\s|$)')
 _LEAD_FILLER_RE = re.compile(
-    r'^(?:(?:はい|ええ|あ|あー|えーと|ええと|あの|まあ|そうですね|ありがとうございます|よろしくお願いいたします)[、,\s]+)+'
+    r'^(?:'
+    r'(?:はい|ええ|あ|あー|えーと|ええと|あの|まあ|そうですね|ありがとうございます|よろしくお願いいたします)[、,\s]+'
+    r'|(?:sure|well|um|uh|yes|yeah|actually|honestly|oh|so|right)[,\s]+'
+    r')+',
+    re.IGNORECASE,
 )
 _MAX_SPOKEN_POINTS = 12
+
+
+def _compact_spoken_point(text: str) -> str:
+    """Shorten a spoken point using a language-appropriate character limit."""
+    is_ascii_like = text.isascii()
+    limit = 84 if is_ascii_like else 42
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    if is_ascii_like and ' ' in cut:
+        word_cut = cut.rsplit(' ', 1)[0]
+        if len(word_cut) >= limit // 2:
+            cut = word_cut
+    return cut.rstrip('、, ') + '…'
 
 
 def extract_spoken_points_local(text: str, *, max_points: int = 3) -> tuple[str, ...]:
@@ -261,7 +285,7 @@ def extract_spoken_points_local(text: str, *, max_points: int = 3) -> tuple[str,
         cleaned = _LEAD_FILLER_RE.sub('', segment).strip('、, ')
         if not cleaned or len(cleaned) < 8 or is_backchannel(cleaned):
             continue
-        compact = cleaned if len(cleaned) <= 42 else cleaned[:41].rstrip('、, ') + '…'
+        compact = _compact_spoken_point(cleaned)
         if compact not in points:
             points.append(compact)
         if len(points) >= max_points:
