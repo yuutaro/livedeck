@@ -2,7 +2,7 @@
   "app_name": "LiveDeck",
   "locale": "en",
   "input_video": "artifacts/videos/raw/demo_en_raw.mp4",
-  "session_dir": "/home/yuutaro/.local/share/LiveDeck/workspaces/niihama-beverage-en/sessions/2027-04-15_05-30-00-demo1",
+  "session_dir": "artifacts/videos/assets/sessions/niihama-beverage-en/2027-04-15_05-30-00-demo1",
   "output_dir": "artifacts/videos/en_full",
   "output_filename": "demo_en_full_1080p60.mp4",
   "trim_start_s": 5.5,
