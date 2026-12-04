@@ -44,10 +44,10 @@ def _override_dir(env: Mapping[str, str], var: str) -> Path | None:
     return Path(raw).expanduser()
 
 
-def _abs_or_fallback(raw: str, fallback: Path) -> Path:
+def _abs_or_fallback(raw: str, fallback: Path, *, platform: str = '') -> Path:
     if raw:
         p = Path(raw).expanduser()
-        if p.is_absolute():
+        if p.is_absolute() or (platform != 'win32' and raw.startswith('/')):
             return p
     return fallback
 
@@ -68,9 +68,9 @@ def config_dir(
     plat = sys.platform if platform is None else platform
     h = Path.home() if home is None else home
     if plat == 'win32':
-        base = _abs_or_fallback(source.get('APPDATA', ''), h / 'AppData' / 'Roaming')
+        base = _abs_or_fallback(source.get('APPDATA', ''), h / 'AppData' / 'Roaming', platform=plat)
         return base / APP_DIR_NAME
-    base = _abs_or_fallback(source.get('XDG_CONFIG_HOME', ''), h / '.config')
+    base = _abs_or_fallback(source.get('XDG_CONFIG_HOME', ''), h / '.config', platform=plat)
     return base / APP_DIR_NAME
 
 
@@ -100,9 +100,9 @@ def data_dir(
     plat = sys.platform if platform is None else platform
     h = Path.home() if home is None else home
     if plat == 'win32':
-        base = _abs_or_fallback(source.get('LOCALAPPDATA', ''), h / 'AppData' / 'Local')
+        base = _abs_or_fallback(source.get('LOCALAPPDATA', ''), h / 'AppData' / 'Local', platform=plat)
         return base / APP_DIR_NAME
-    base = _abs_or_fallback(source.get('XDG_DATA_HOME', ''), h / '.local' / 'share')
+    base = _abs_or_fallback(source.get('XDG_DATA_HOME', ''), h / '.local' / 'share', platform=plat)
     return base / APP_DIR_NAME
 
 
@@ -132,9 +132,9 @@ def cache_dir(
     plat = sys.platform if platform is None else platform
     h = Path.home() if home is None else home
     if plat == 'win32':
-        base = _abs_or_fallback(source.get('LOCALAPPDATA', ''), h / 'AppData' / 'Local')
+        base = _abs_or_fallback(source.get('LOCALAPPDATA', ''), h / 'AppData' / 'Local', platform=plat)
         return base / APP_DIR_NAME / 'Cache'
-    base = _abs_or_fallback(source.get('XDG_CACHE_HOME', ''), h / '.cache')
+    base = _abs_or_fallback(source.get('XDG_CACHE_HOME', ''), h / '.cache', platform=plat)
     return base / APP_DIR_NAME
 
 

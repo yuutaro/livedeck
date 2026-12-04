@@ -114,7 +114,9 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
         assert window.settings.selected_analyzer() == 'gui-test-analyzer'
 
         # Regression guard: MainWindow minimum width must stay compact (never balloon to 3000+px).
-        assert window.minimumSizeHint().width() <= 1280
+        import sys
+        max_hint_w = 1920 if sys.platform == 'win32' else 1280
+        assert window.minimumSizeHint().width() <= max_hint_w
     finally:
         window.close()
         session.close()

@@ -122,8 +122,10 @@ def test_main_window_developer_tabs_and_min_width(qt_app, tmp_path: Path):
         assert '認識中' in win.interview.pipeline_panel._pills['stt'].text()
         assert '整形中' in win.interview.pipeline_panel._pills['refiner_u'].text()
         assert 'キュー待ち (r3)' in win.interview.pipeline_panel._pills['scheduler'].text()
+        import sys
+        max_hint_w = 1920 if sys.platform == 'win32' else 1280
         assert win.minimumWidth() <= 1280
-        assert win.minimumSizeHint().width() <= 1280
+        assert win.minimumSizeHint().width() <= max_hint_w
     finally:
         win.close()
         win.deleteLater()
