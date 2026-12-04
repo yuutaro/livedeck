@@ -15,6 +15,12 @@ import re
 
 from .core import Cutoff, Speaker, Utterance
 from .taxonomy import TagRegistry
+from .text_rules import (
+    is_backchannel,
+    split_sentences,
+    strip_lead_fillers,
+    truncate_spoken_point,
+)
 
 
 class TurnAction(StrEnum):
@@ -219,74 +225,20 @@ class RecordedUtterance:
     first_token_prob: float | None = None
 
 
-# Layer 0 (0ms deterministic filter): short backchannels that must not break an interviewer's question
-# or trigger answer generation when spoken by the interviewer during the applicant's answer.
-_BACKCHANNEL_LEAD = r'(?:ああ|あー|あ)'
-_BACKCHANNEL_TOKEN = (
-    r'(?:はい|はいはい|ええ|うんうん|なるほど|なるほどですね|そうですね|そうなんですね|'
-    r'承知しました|分かりました|わかりました|'
-    r'ありがとうございます|ありがとうございました|よろしくお願いいたします|よろしくお願いします)'
-)
-_BACKCHANNEL_RE = re.compile(
-    rf'^(?:{_BACKCHANNEL_LEAD}[、,\s]*)?(?:{_BACKCHANNEL_TOKEN}(?:[、,\s]*{_BACKCHANNEL_TOKEN})*)[。！!？?\s]*$'
-)
-_EN_BACKCHANNEL_LEAD = r'(?:oh|ah|uh|mm|well)'
-_EN_BACKCHANNEL_TOKEN = (
-    r'(?:uh[\-\s]?huh|mm[\-\s]?hmm|mhm|yeah|yep|yes|of course|right|sure|okay|ok|'
-    r'got it|i see|makes sense|that makes sense|totally|great|nice|'
-    r'thank you|thanks|sounds good|sounds great)'
-)
-_EN_BACKCHANNEL_RE = re.compile(
-    rf'^(?:{_EN_BACKCHANNEL_LEAD}[,.\s]+)?(?:{_EN_BACKCHANNEL_TOKEN}(?:[,.\s]+{_EN_BACKCHANNEL_TOKEN})*)[.,!?\s]*$',
-    re.IGNORECASE,
-)
-
-
-def is_backchannel(text: str) -> bool:
-    """Return True only for short, content-free backchannels."""
-    stripped = text.strip()
-    if not stripped or len(stripped) > 28:
-        return False
-    return bool(_BACKCHANNEL_RE.fullmatch(stripped) or _EN_BACKCHANNEL_RE.fullmatch(stripped))
-
-
-_SENTENCE_SPLIT_RE = re.compile(r'[。！？!?]+|\n+|(?<!\d)\.(?!\d)(?=\s|$)')
-_LEAD_FILLER_RE = re.compile(
-    r'^(?:'
-    r'(?:はい|ええ|あ|あー|えーと|ええと|あの|まあ|そうですね|ありがとうございます|よろしくお願いいたします)[、,\s]+'
-    r'|(?:sure|well|um|uh|yes|yeah|actually|honestly|oh|so|right)[,\s]+'
-    r')+',
-    re.IGNORECASE,
-)
 _MAX_SPOKEN_POINTS = 12
-
-
-def _compact_spoken_point(text: str) -> str:
-    """Shorten a spoken point using a language-appropriate character limit."""
-    is_ascii_like = text.isascii()
-    limit = 84 if is_ascii_like else 42
-    if len(text) <= limit:
-        return text
-    cut = text[: limit - 1]
-    if is_ascii_like and ' ' in cut:
-        word_cut = cut.rsplit(' ', 1)[0]
-        if len(word_cut) >= limit // 2:
-            cut = word_cut
-    return cut.rstrip('、, ') + '…'
 
 
 def extract_spoken_points_local(text: str, *, max_points: int = 3) -> tuple[str, ...]:
     """0ms deterministic extraction of concise spoken points from an applicant's finalized utterance."""
     points: list[str] = []
-    for raw in _SENTENCE_SPLIT_RE.split(text.strip()):
-        segment = raw.strip()
-        if not segment or is_backchannel(segment):
+    for segment in split_sentences(text):
+        if is_backchannel(segment):
             continue
-        cleaned = _LEAD_FILLER_RE.sub('', segment).strip('、, ')
+        cleaned = strip_lead_fillers(segment)
         if not cleaned or len(cleaned) < 8 or is_backchannel(cleaned):
             continue
-        compact = _compact_spoken_point(cleaned)
-        if compact not in points:
+        compact = truncate_spoken_point(cleaned, source='local')
+        if compact and compact not in points:
             points.append(compact)
         if len(points) >= max_points:
             break

@@ -8,11 +8,9 @@ import re
 from ..core import InterviewSettings
 from ..dialogue import AnalyzedPart, DialogueState, TurnAction, TurnAnalysis
 from ..taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
+from ..text_rules import has_question_cue
 from . import AnalyzerSpec, register_analyzer
 
-_QUESTION_END_RE = re.compile(
-    r'(?:[？?]|(?:ですか|ますか|でしょうか|ませんか|ください|教えて|聞かせて|お聞き|伺え|どうですか|ありますか|いかがですか|お願いします)[。！!\s]*)$'
-)
 _CONNECTIVITY_RE = re.compile(r'(?:音声|映像|カメラ|マイク|聞こえ|届いて|映って).*(?:問題なく|大丈夫|聞こえ|届いて|映って)')
 _CLOSING_RE = re.compile(r'(?:本日は|お時間になりました|ありがとうございました|失礼いたします).*(?:ありがとう|ご案内|ご連絡|頑張ってください)')
 
@@ -65,7 +63,7 @@ class HeuristicDialogueAnalyzer:
                 parts=(AnalyzedPart('closing'),),
                 utterance_ids=tuple(u.unit_id for u in pending),
             )
-        if not _QUESTION_END_RE.search(latest_text):
+        if not has_question_cue(latest_text):
             return TurnAnalysis(action=TurnAction.WAIT)
 
         combined = '\n'.join(u.text.strip() for u in pending)

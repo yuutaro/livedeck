@@ -18,8 +18,7 @@ from .llm import LLMError, OpenAIAnswerModel
 from .refiners import TranscriptRefiner, invoke_refiner
 from .responders import DEFAULT_RESPONDER, get_responder
 from .taxonomy import DEFAULT_TAG_REGISTRY, TagRegistry
-
-_SENTENCE = re.compile(r"[。！？!?]|(?<!\d)\.(?!\d)(?=\s|$)|[^\s]\n")
+from .text_rules import contains_sentence_boundary
 
 
 class Timing(NamedTuple):
@@ -76,7 +75,7 @@ async def generate_answer(interview, cutoff, settings, search, model, started_ns
         async with asyncio.timeout(30), aclosing(interview.propose(cutoff, settings, search, model)) as proposals:
             async for proposal in proposals:
                 seen = True
-                if first_sentence is None and _SENTENCE.search(proposal.text):
+                if first_sentence is None and contains_sentence_boundary(proposal.text):
                     first_sentence = elapsed(monotonic_ns())
                 update(_enrich_proposal(proposal, responder))
         if not seen:

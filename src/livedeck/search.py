@@ -15,6 +15,7 @@ from .glossary import (
     extract_glossary_candidates,
     format_glossary_hints,
 )
+from .text_rules import has_question_cue, split_sentences
 
 
 _KINDS = frozenset(
@@ -28,10 +29,6 @@ _TOKEN_RE = re.compile(
     r"|[\u30a1-\u30fc]+"
     r"|[\u4e00-\u9fff々]+"
     r"|[\u3041-\u3096]+"
-)
-_SENT_SPLIT = re.compile(r"(?<=[。！？?!\n])\s*")
-_QUESTION_CUE = re.compile(
-    r"[？?]|(?:ですか|ますか|でしょうか|ませんか|ください|教えて|聞かせて|お聞き|伺え|知りたい)[。！!\s]*$"
 )
 
 
@@ -59,16 +56,16 @@ def _content_terms(text: str) -> set[str]:
 
 
 def _query_weights(question: str, history: tuple, use_history: bool) -> dict[str, float]:
-    sents = [s.strip() for s in _SENT_SPLIT.split(question.strip()) if s.strip()] or [question]
+    sents = split_sentences(question, keep_punctuation=True) or [question]
     weights: dict[str, float] = {}
     n = len(sents)
-    has_q_sent = any(_QUESTION_CUE.search(s) for s in sents)
+    has_q_sent = any(has_question_cue(s) for s in sents)
     for idx, sent in enumerate(sents):
         if n == 1:
             pos_w = 1.0
         else:
             base = 0.25 + 0.75 * (idx / (n - 1))
-            pos_w = base * 0.45 if (has_q_sent and not _QUESTION_CUE.search(sent)) else base
+            pos_w = base * 0.45 if (has_q_sent and not has_question_cue(sent)) else base
         for term, tw in _tokenize(sent).items():
             # Avoid squaring document-side hiragana down-weighting.
             w = pos_w * (1.0 if tw >= 0.5 else 0.5)
@@ -85,7 +82,7 @@ def _query_weights(question: str, history: tuple, use_history: bool) -> dict[str
 
     # Scale history contribution by topic continuity and question brevity:
     # short/elliptical follow-ups rely on prior turns, while self-contained topic shifts damp them.
-    q_sents = [s for s in sents if _QUESTION_CUE.search(s)] or [sents[-1]]
+    q_sents = [s for s in sents if has_question_cue(s)] or [sents[-1]]
     q_content = set().union(*( _content_terms(s) for s in q_sents ))
     last_content = _content_terms(prior[-1].text)
     overlap_ratio = len(q_content & last_content) / max(1, len(q_content))

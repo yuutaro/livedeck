@@ -14,6 +14,7 @@ from openai import APIError, APIStatusError, APITimeoutError, AsyncOpenAI, Defau
 
 from .core import AnswerDelta, AnswerRequest
 from .i18n import load_prompt
+from .text_rules import truncate_spoken_point
 
 
 _MARKER = re.compile(r"\[\[(S[0-9]{1,9})\]\]")
@@ -234,14 +235,8 @@ async def extract_spoken_points_llm(
                 ],
             )
         rows = json.loads(result.choices[0].message.content).get('points') or []
-        cleaned: list[str] = []
-        for p in rows:
-            txt = str(p).strip()
-            if not txt:
-                continue
-            limit = 96 if txt.isascii() else 36
-            cleaned.append(txt[:limit].rstrip())
-        return tuple(dict.fromkeys(cleaned))[:3]
+        cleaned = [truncate_spoken_point(str(p), source='llm') for p in rows]
+        return tuple(dict.fromkeys(p for p in cleaned if p))[:3]
     except (APIError, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, IndexError):
         return ()
 

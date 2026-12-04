@@ -6,6 +6,8 @@ import re
 
 from bunkai import Bunkai
 
+from .text_rules import has_sentence_end, is_backchannel
+
 
 @dataclass(frozen=True)
 class Fragment:
@@ -18,23 +20,15 @@ class Fragment:
     stage: str = 'refined'
 
 
-_ACK = re.compile(r"(?:うん+|うーん+|はい+|ああー*|あー+|ええー*|えー+|そう(?:だ|です)?(?:ね|よね)?|確かに(?:ね)?|なるほど|わかる)+")
-_EN_ACK = re.compile(
-    r"^(?:(?:oh|ah|uh|mm|well)[,.\s]+)?(?:uh[\-\s]?huh|mm[\-\s]?hmm|mhm|yeah|yep|yes|right|sure|okay|ok|got it|i see|makes sense|great|nice)(?:[,.\s]+(?:right|sure|okay|ok|got it|i see|makes sense|great|nice))*[.,!?\s]*$",
-    re.IGNORECASE,
-)
 _TAG = re.compile(r"<[^<>]*>")
-_END = re.compile(r"(?:[。！？!?]|(?<!\d)\.(?!\d))[」』）”\"\s]*$")
+_PUNCT_ONLY = re.compile(r"^[\s、。！？!?，,.ー]+$")
 
 
 def backchannel(text: str) -> bool:
     stripped = _TAG.sub("", text).strip()
-    if not stripped:
+    if not stripped or _PUNCT_ONLY.fullmatch(stripped):
         return True
-    if len(stripped) <= 28 and _EN_ACK.fullmatch(stripped):
-        return True
-    normalized = re.sub(r"[\s、。！？!?，,.ー]+", "", stripped)
-    return not normalized or bool(_ACK.fullmatch(normalized))
+    return is_backchannel(stripped)
 
 
 def joined(previous: Fragment, current: Fragment, between: list[Fragment]) -> bool:
@@ -43,7 +37,7 @@ def joined(previous: Fragment, current: Fragment, between: list[Fragment]) -> bo
     gap = current.start_ns - previous.end_ns
     if between:
         return (gap <= 1_800_000_000 and all(backchannel(turn.text) for turn in between)
-                and not _END.search(_TAG.sub("", previous.text).strip()) and not backchannel(previous.text))
+                and not has_sentence_end(previous.text, strip_tags=True) and not backchannel(previous.text))
     return gap <= 1_200_000_000
 
 

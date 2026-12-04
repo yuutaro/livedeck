@@ -14,6 +14,7 @@ from ..core import Speaker
 from ..dialogue import ChunkSpan, DialogueState, RefinementResult, SpeechUnit, align_source_spans, is_backchannel
 from ..i18n import load_prompt
 from ..llm import LLMConfig, LLMError, chat_create_with_thinking_fallback
+from ..text_rules import join_fragments
 from . import RefinerSpec, register_refiner
 
 _MAX_PREV_GAP_NS = 6_000_000_000  # 6.0 seconds
@@ -187,12 +188,7 @@ def _build_units_from_llm_output(
             prev_head = prev_txt[:8]
             already_has_prev = bool(prev_head and prev_head in text[: max(24, len(prev_head) * 3)])
             if prev_txt and not already_has_prev and len(text) < int((len(prev_txt) + src_total_len) * 0.72):
-                sep = (
-                    ' '
-                    if prev_txt[-1].isascii() and text[:1].isascii() and text[:1] not in '.,!?;:)'
-                    else ''
-                )
-                text = f'{prev_txt}{sep}{text}'
+                text = join_fragments(prev_txt, text)
             chunk_ids = tuple(
                 dict.fromkeys((*prev_unit.source_chunk_ids, *(cid for u in src_units for cid in u.source_chunk_ids)))
             )
