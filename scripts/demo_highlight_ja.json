@@ -11,7 +11,7 @@
   "outro_duration_s": 6.0,
   "short_intro": {
     "duration_s": 4.0,
-    "tagline": "ローカル完結・リアルタイム面接支援 — 1倍速ハイライト（日本語）",
+    "tagline": "ローカルファースト・リアルタイム面接支援 — 1倍速ハイライト（日本語）",
     "meta": "Qwen3-ASR-1.7B（ローカル）  ·  Qwen3.6-35B-A3B  ·  すべて1倍速ノーカット抜粋"
   },
   "highlight_scenes": [
