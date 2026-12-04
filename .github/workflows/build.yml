@@ -34,33 +34,21 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Create Python 3.12 environment and install build dependencies
+      - name: Sync Python 3.12 build environment
         shell: bash
-        run: |
-          uv venv --python 3.12 .venv
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            PY=".venv/Scripts/python.exe"
-          else
-            PY=".venv/bin/python"
-          fi
-          uv pip install --python "$PY" -e ".[build]"
+        run: uv sync --frozen --python 3.12 --extra build
 
       - name: Build PyInstaller bundle and archive
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            PY=".venv/Scripts/python.exe"
-          else
-            PY=".venv/bin/python"
-          fi
           VERSION="${{ github.event.inputs.version }}"
           if [ -z "$VERSION" ] && [[ "${{ github.ref }}" == refs/tags/* ]]; then
             VERSION="${GITHUB_REF#refs/tags/}"
           fi
           if [ -n "$VERSION" ]; then
-            "$PY" packaging/build.py --version "$VERSION"
+            uv run --no-sync python packaging/build.py --version "$VERSION"
           else
-            "$PY" packaging/build.py
+            uv run --no-sync python packaging/build.py
           fi
 
       - name: Smoke-test frozen binary (--stt-worker --help & GUI --smoke-test)

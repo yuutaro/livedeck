@@ -4,13 +4,12 @@ Thank you for your interest in contributing to **LiveDeck**!
 
 ## Development Setup
 
-LiveDeck targets **Python 3.12** and uses [`uv`](https://github.com/astral-sh/uv) for environment management.
+LiveDeck supports **Python 3.12–3.15** and uses [`uv`](https://github.com/astral-sh/uv) (`uv.lock` + `uv sync`) for environment management.
 
 ```bash
 git clone https://github.com/yuutaro/livedeck.git
 cd livedeck
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e '.[test]'
+uv sync --extra test
 ```
 
 ### Developer Mode (`LIVEDECK_ENV=dev`) vs. In-App Developer Views
@@ -29,7 +28,7 @@ Launch in isolated Developer Mode:
 ```bash
 ./launch.sh
 # or directly:
-LIVEDECK_ENV=dev PYTHONPATH=src .venv/bin/python -m livedeck
+LIVEDECK_ENV=dev uv run livedeck
 ```
 
 ### `.dev/` Directory Layout (Git-Ignored)
@@ -58,7 +57,7 @@ Starter templates (git-tracked outside `.dev/`):
 Run the test suite (unit + headless Qt GUI tests):
 
 ```bash
-PYTHONPATH=.:src QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q
+QT_QPA_PLATFORM=offscreen uv run pytest -q
 ```
 
 ### Localization Parity

@@ -7,7 +7,7 @@
 English | [日本語](README.ja.md)
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](pyproject.toml)
+[![Python 3.12–3.15](https://img.shields.io/badge/Python-3.12--3.15-3776AB.svg)](pyproject.toml)
 [![Platform: Linux | Windows](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey.svg)](#quick-start)
 
 <br>
@@ -65,14 +65,13 @@ flowchart LR
 
 ### Option B: Run from Source
 
-Requires **Python 3.12** and [`uv`](https://github.com/astral-sh/uv). On Linux, `pactl` and `parecord` (PipeWire/PulseAudio) are used for live audio capture.
+Requires **Python 3.12–3.15** and [`uv`](https://github.com/astral-sh/uv). On Linux, `pactl` and `parecord` (PipeWire/PulseAudio) are used for live audio capture.
 
 ```bash
 git clone https://github.com/yuutaro/livedeck.git
 cd livedeck
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e .
-PYTHONPATH=src .venv/bin/python -m livedeck
+uv sync
+uv run livedeck
 ```
 
 ### Try the Built-in Demo (No Microphone Needed)
@@ -129,8 +128,8 @@ Choose between two modes in **Settings → Speech-to-Text**:
 Install test dependencies and run the unit + headless Qt GUI test suite:
 
 ```bash
-uv pip install --python .venv/bin/python -e '.[test]'
-PYTHONPATH=.:src QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q
+uv sync --extra test
+QT_QPA_PLATFORM=offscreen uv run pytest -q
 ```
 
 Enabling **Developer Views** in Settings unlocks the **Conversation Replay & Evaluation** views for replaying recorded sessions, comparing prompts/models side-by-side, and running offline retrieval/intent benchmarks.

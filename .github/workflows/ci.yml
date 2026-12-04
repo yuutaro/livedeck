@@ -6,12 +6,13 @@ on:
 
 jobs:
   test-matrix:
-    name: Tests (${{ matrix.os }})
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v4
 
@@ -24,29 +25,16 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Create Python 3.12 environment and install dependencies
+      - name: Sync Python ${{ matrix.python-version }} environment
         shell: bash
-        run: |
-          uv venv --python 3.12 .venv
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            PY=".venv/Scripts/python.exe"
-          else
-            PY=".venv/bin/python"
-          fi
-          uv pip install --python "$PY" -e ".[test]"
+        run: uv sync --frozen --python "${{ matrix.python-version }}" --extra test
 
       - name: Run unit, i18n, and offscreen GUI tests
         shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
           LIVEDECK_UI_LANGUAGE: ja
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            PY=".venv/Scripts/python.exe"
-          else
-            PY=".venv/bin/python"
-          fi
-          "$PY" -m pytest -q
+        run: uv run --no-sync pytest -q
 
   offline-retrieval-eval:
     name: Offline Retrieval Eval
@@ -57,14 +45,12 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Create Python 3.12 environment and install dependencies
-        run: |
-          uv venv --python 3.12 .venv
-          uv pip install --python .venv/bin/python -e ".[test]"
+      - name: Sync Python 3.12 environment
+        run: uv sync --frozen --python 3.12 --extra test
 
       - name: Run deterministic retrieval & workspace integrity evaluation
         run: |
-          .venv/bin/python -m eval.runners.run_eval \
+          uv run --no-sync python -m eval.runners.run_eval \
             --stage retrieval \
             --gate \
             --output artifacts/eval/ci-retrieval.json \

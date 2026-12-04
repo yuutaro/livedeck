@@ -7,7 +7,7 @@
 [English](README.md) | 日本語
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](pyproject.toml)
+[![Python 3.12–3.15](https://img.shields.io/badge/Python-3.12--3.15-3776AB.svg)](pyproject.toml)
 [![Platform: Linux | Windows](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey.svg)](#クイックスタート)
 
 <br>
@@ -65,14 +65,13 @@ flowchart LR
 
 ### 方法 B：ソースコードから起動
 
-**Python 3.12** と [`uv`](https://github.com/astral-sh/uv) が必要です（Linux でリアルタイム音声取得を使う場合は `pactl` / `parecord` を使用します）。
+**Python 3.12〜3.15** と [`uv`](https://github.com/astral-sh/uv) が必要です（Linux でリアルタイム音声取得を使う場合は `pactl` / `parecord` を使用します）。
 
 ```bash
 git clone https://github.com/yuutaro/livedeck.git
 cd livedeck
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e .
-PYTHONPATH=src .venv/bin/python -m livedeck
+uv sync
+uv run livedeck
 ```
 
 ### マイク不要でライブデモを体験する
@@ -129,8 +128,8 @@ PYTHONPATH=src .venv/bin/python -m livedeck
 テスト依存を導入し、単体テストおよびヘッドレス Qt GUI テストを実行できます：
 
 ```bash
-uv pip install --python .venv/bin/python -e '.[test]'
-PYTHONPATH=.:src QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q
+uv sync --extra test
+QT_QPA_PLATFORM=offscreen uv run pytest -q
 ```
 
 設定で **開発者ウィンドウ表示** を有効にすると **会話リプレイ＆評価** 機能が解放され、保存済みセッションのリプレイ、プロンプト・モデルの横並び比較、オフライン検索・意図分類ベンチマークを実行できます。
