@@ -10,7 +10,8 @@ from ..paths import models_dir
 
 
 def _find_local_model_dir(name: str) -> Path | None:
-    for root in (models_dir(), Path(__file__).resolve().parents[3] / 'models'):
+    repo = Path(__file__).resolve().parents[3]
+    for root in (models_dir(), repo / '.dev' / 'models', repo / 'models'):
         candidate = root / name
         if candidate.is_dir():
             return candidate.resolve()

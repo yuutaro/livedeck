@@ -74,7 +74,7 @@ def test_refiner_eval_page_renders_three_column_table_and_kpi(qt_app, tmp_path: 
 
 def test_main_window_developer_tabs_and_min_width(qt_app, tmp_path: Path):
     storage = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
-    storage.setValue('ui/developer_mode', True)
+    storage.setValue('ui/show_developer_views', True)
 
     class _DummySignal:
         def connect(self, *_): pass

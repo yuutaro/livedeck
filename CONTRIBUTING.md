@@ -13,11 +13,45 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e '.[test]'
 ```
 
-Launch the desktop app from source:
+### Developer Mode (`LIVEDECK_ENV=dev`) vs. In-App Developer Views
+
+LiveDeck intentionally separates two concepts:
+
+1. **Developer Mode (`LIVEDECK_ENV=dev`)** — **Environment isolation** controlled by an environment variable.
+   - Isolates all runtime files under `<repo>/.dev/` so development never touches your production `~/.config/LiveDeck` or `~/.local/share/LiveDeck`.
+   - Isolates OS Keyring secrets under the `LiveDeck-dev` service name.
+   - Appends `[DEV]` to the main window title.
+2. **Developer Views (`ui/show_developer_views`)** — **In-app UI toggle** in **Settings → Developer Views** (default: **OFF** so you can verify the production UI appearance first).
+   - Reveals evaluation tabs (STT / Refiner / Analyzer / Answer / Replay) and the live pipeline status panel.
+
+Launch in isolated Developer Mode:
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m livedeck
+./launch.sh
+# or directly:
+LIVEDECK_ENV=dev PYTHONPATH=src .venv/bin/python -m livedeck
 ```
+
+### `.dev/` Directory Layout (Git-Ignored)
+
+All development runtime data and external dependencies are consolidated under `.dev/` (entirely git-ignored so `rm -rf .dev` safely resets your local dev state):
+
+```text
+.dev/
+├── config/config.toml      # LIVEDECK_CONFIG_DIR
+├── data/
+│   ├── workspaces/         # Working dev workspaces (isolated from examples/workspaces/)
+│   └── stt-venv/           # Managed local STT venv (LIVEDECK_STT_VENV_DIR)
+├── cache/                  # LIVEDECK_CACHE_DIR
+└── models/                 # Downloaded local STT models (LIVEDECK_MODELS_DIR)
+```
+
+Starter templates (git-tracked outside `.dev/`):
+
+- [`.env.example`](.env.example) — environment variables and path overrides
+- [`examples/dev/config.toml.example`](examples/dev/config.toml.example) — copy to `.dev/config/config.toml` if you want a pre-filled dev config
+
+`examples/workspaces/` holds the immutable sample workspace templates shipped to users. During development, always work on copies inside `.dev/data/workspaces/`.
 
 ## Running Tests
 

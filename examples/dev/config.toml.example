@@ -1,0 +1,28 @@
+# Sample development config.toml for LiveDeck (LIVEDECK_ENV=dev)
+# Copy to: .dev/config/config.toml
+#
+# Note: Never put API keys in config.toml. Use the Settings UI (OS Keyring)
+# or set LIVEDECK_LLM_API_KEY / LIVEDECK_STT_API_KEY environment variables.
+
+[ui]
+language = "auto"
+# Show evaluation tabs and pipeline status panel (default: false)
+show_developer_views = false
+
+[llm]
+base_url = "https://openrouter.ai/api/v1"
+model = "qwen/qwen3-30b-a3b"
+refiner_temperature = 0.1
+analyzer_temperature = 0.1
+responder_temperature = 0.5
+
+[stt]
+# "openai_api" (no local GPU required) or "qwen_asr" / "faster_whisper" / "kotoba"
+backend = "openai_api"
+api_base_url = "https://openrouter.ai/api/v1"
+api_model = "qwen/qwen3-asr-1.7b"
+language = "auto"
+
+[interview]
+auto_answer = true
+avoid_repetition = true

@@ -133,7 +133,7 @@ uv pip install --python .venv/bin/python -e '.[test]'
 PYTHONPATH=.:src QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q
 ```
 
-Enabling **Developer Mode** in Settings unlocks the **Conversation Replay & Evaluation** views for replaying recorded sessions, comparing prompts/models side-by-side, and running offline retrieval/intent benchmarks.
+Enabling **Developer Views** in Settings unlocks the **Conversation Replay & Evaluation** views for replaying recorded sessions, comparing prompts/models side-by-side, and running offline retrieval/intent benchmarks.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
 

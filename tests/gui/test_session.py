@@ -106,7 +106,7 @@ def test_main_navigation_shares_workspace_and_keeps_reports_read_only(session, t
         window.workspace_buttons[0].click()
         assert tabs.currentWidget() is window.workspace_page
 
-        window.settings.developer_mode.setChecked(True)
+        window.settings.show_developer_views.setChecked(True)
         assert tabs.isTabVisible(review)
         tabs.setCurrentWidget(window.review)
         window.workspace_buttons[1].click()
@@ -122,7 +122,7 @@ def test_main_navigation_shares_workspace_and_keeps_reports_read_only(session, t
         tabs.setCurrentWidget(window.review)
         assert window.replay.conversation is None and not window.replay_open.isEnabled()
         assert all(widget.text() == 'ワークスペース未選択' for widget in window.workspace_labels)
-        window.settings.developer_mode.setChecked(False)
+        window.settings.show_developer_views.setChecked(False)
         assert not tabs.isTabVisible(review) and tabs.currentWidget() is window.settings
     finally:
         window.close()
@@ -316,9 +316,9 @@ def test_gui_two_turns_settings_and_screenshots(session, tmp_path):
         assert view.sources.count() == 1 and "実績.md" in view.sources.item(0).text()
         assert "演習と手順書" in view.excerpt.toPlainText()
         assert view.timing.text().startswith("生成 ")
-        view.set_developer_mode(True)
+        view.set_show_developer_views(True)
         assert "1文目" in view.timing.text() and "完了" in view.timing.text()
-        view.set_developer_mode(False)
+        view.set_show_developer_views(False)
         assert view.timing.text().startswith("生成 ")
         # Verify live keyboard navigation: Up steps to previous answer, Down returns to latest, Esc clears selection
         # Also verify manual Enter (ask(force=True) emitting question="") never wipes previous answers!

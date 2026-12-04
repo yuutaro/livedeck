@@ -12,9 +12,17 @@ from __future__ import annotations
 
 import os
 
+from .paths import is_dev_env
+
 SERVICE_NAME = 'LiveDeck'
+DEV_SERVICE_NAME = 'LiveDeck-dev'
 LLM_API_KEY_NAME = 'llm_api_key'
 STT_API_KEY_NAME = 'stt_api_key'
+
+
+def service_name() -> str:
+    """Return the OS keyring service name, isolated when `LIVEDECK_ENV=dev`."""
+    return DEV_SERVICE_NAME if is_dev_env() else SERVICE_NAME
 
 
 def _keyring_disabled() -> bool:
@@ -32,7 +40,7 @@ def load_secret(name: str) -> str:
     try:
         import keyring
 
-        val = keyring.get_password(SERVICE_NAME, name)
+        val = keyring.get_password(service_name(), name)
         return (val or '').strip()
     except Exception:
         return ''
@@ -48,7 +56,7 @@ def save_secret(name: str, value: str) -> bool:
     try:
         import keyring
 
-        keyring.set_password(SERVICE_NAME, name, cleaned)
+        keyring.set_password(service_name(), name, cleaned)
         return True
     except Exception:
         return False
@@ -61,7 +69,7 @@ def delete_secret(name: str) -> bool:
     try:
         import keyring
 
-        keyring.delete_password(SERVICE_NAME, name)
+        keyring.delete_password(service_name(), name)
         return True
     except Exception:
         return False

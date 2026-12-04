@@ -130,7 +130,7 @@ def test_main_window_shows_stt_eval_tab_in_developer_mode(qt_app, tmp_path):
         stt_idx = window.tabs.indexOf(window.stt_eval_page)
         assert stt_idx >= 0
         assert not window.tabs.isTabVisible(stt_idx)
-        window.settings.developer_mode.setChecked(True)
+        window.settings.show_developer_views.setChecked(True)
         assert window.tabs.isTabVisible(stt_idx)
     finally:
         window.close()

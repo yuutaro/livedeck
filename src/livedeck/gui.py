@@ -41,7 +41,7 @@ from .llm import (
 )
 from .model_manager import get_model_spec, is_model_installed, list_models
 from .model_manager_view import ModelManagerWidget
-from .paths import TomlSettings, config_file
+from .paths import TomlSettings, config_file, is_dev_env
 from .refiner_eval_view import RefinerEvalPage
 from .refiners import DEFAULT_REFINER, build_refiner, list_refiners
 from .replay import cutoff_at, gold_labels, replay_turns
@@ -524,10 +524,15 @@ class SettingsPage(QWidget):
         self.avoid_repetition = QCheckBox(tr('settings.avoid_repetition_check'))
         self.avoid_repetition.setChecked(storage.value("interview/avoid_repetition", True, type=bool))
         _add_tip_row(tr('settings.avoid_repetition_label'), self.avoid_repetition, tr('settings.avoid_repetition_tooltip'))
-        self.developer_mode = QCheckBox(tr('settings.developer_mode_check'))
-        self.developer_mode.setChecked(storage.value('ui/developer_mode', False, type=bool))
-        self.developer_mode.toggled.connect(lambda enabled: storage.setValue('ui/developer_mode', enabled))
-        _add_tip_row(tr('settings.developer_mode_label'), self.developer_mode, tr('settings.developer_mode_tooltip'))
+        self.show_developer_views = QCheckBox(tr('settings.developer_views_check'))
+        _saved_dev_views = storage.value('ui/show_developer_views', None)
+        if _saved_dev_views is None:
+            _saved_dev_views = storage.value('ui/developer_mode', False, type=bool)
+        else:
+            _saved_dev_views = storage.value('ui/show_developer_views', False, type=bool)
+        self.show_developer_views.setChecked(bool(_saved_dev_views))
+        self.show_developer_views.toggled.connect(lambda enabled: storage.setValue('ui/show_developer_views', enabled))
+        _add_tip_row(tr('settings.developer_views_label'), self.show_developer_views, tr('settings.developer_views_tooltip'))
         sample_row = QHBoxLayout()
         sample_row.setSpacing(8)
         self.sample_import_buttons: dict[str, QPushButton] = {}
@@ -1457,7 +1462,7 @@ class InterviewPage(QWidget):
         self.timing.hide()
         answer_layout.addWidget(self.timing)
         self._citations = ()
-        self._developer_mode = False
+        self._show_developer_views = False
         self._last_timing = None
         self._answers = {}
         self._selected = None
@@ -1587,8 +1592,8 @@ class InterviewPage(QWidget):
         if self._selected in (None, self._latest_key):
             self._refresh_answer()
 
-    def set_developer_mode(self, enabled: bool) -> None:
-        self._developer_mode = bool(enabled)
+    def set_show_developer_views(self, enabled: bool) -> None:
+        self._show_developer_views = bool(enabled)
         if self._last_timing is not None:
             self.show_timing(self._last_timing)
 
@@ -1649,7 +1654,7 @@ class InterviewPage(QWidget):
             self.timing.clear()
             return
         total_s = f"{timing.completion_ms / 1000:.2f}"
-        if not self._developer_mode:
+        if not self._show_developer_views:
             self.timing.setText(tr('interview.timing_simple', total_s=total_s))
             return
         first = "—" if timing.first_sentence_ms is None else f"{timing.first_sentence_ms / 1000:.2f}s"
@@ -1996,7 +2001,8 @@ class MainWindow(QMainWindow):
         self.model_factory = model_factory
         storage = storage if storage is not None else TomlSettings(config_file())
         set_language(str(storage.value('ui/language', 'auto') or 'auto'))
-        self.setWindowTitle(tr('nav.window_title'))
+        title = tr('nav.window_title')
+        self.setWindowTitle(f'{title} [DEV]' if is_dev_env() else title)
         self.resize(*DESIGN_WINDOW_SIZE)
         palette = self.palette()
         for role, color in {
@@ -2057,10 +2063,10 @@ class MainWindow(QMainWindow):
         self.workspace_page.changed.connect(self._sync_workspace)
         self.tabs.currentChanged.connect(self._workspace_tab_changed)
         self._sync_workspace()
-        self.settings.developer_mode.toggled.connect(self._developer_mode)
+        self.settings.show_developer_views.toggled.connect(self._toggle_developer_views)
         self.settings.stt_options_changed.connect(self._apply_stt_options)
         self.settings.import_sample_requested.connect(self._import_sample_from_settings)
-        self._developer_mode(self.settings.developer_mode.isChecked())
+        self._toggle_developer_views(self.settings.show_developer_views.isChecked())
         self._apply_stt_options(
             self.settings.selected_stt_backend(),
             self.settings.selected_stt_segmenter(),
@@ -2318,7 +2324,7 @@ class MainWindow(QMainWindow):
             write_snapshot=False,
         )
 
-    def _developer_mode(self, enabled):
+    def _toggle_developer_views(self, enabled):
         if not enabled and self.tabs.currentWidget() in (
             self.stt_eval_page, self.refiner_eval_page, self.dialogue_eval_page, self.review,
         ):
@@ -2329,7 +2335,7 @@ class MainWindow(QMainWindow):
         self.tabs.setTabVisible(self.tabs.indexOf(self.review), enabled)
         self.interview.pipeline_panel.setVisible(enabled)
         self.interview.replay_e2e.setVisible(enabled)
-        self.interview.set_developer_mode(enabled)
+        self.interview.set_show_developer_views(enabled)
         if not enabled:
             self.interview.replay_progress_label.hide()
         self._apply_stt_options(
@@ -2363,7 +2369,7 @@ class MainWindow(QMainWindow):
             )
 
     def _open_replay(self):
-        if not self.settings.developer_mode.isChecked():
+        if not self.settings.show_developer_views.isChecked():
             return
         session_id = self.replay_sessions.currentData()
         ws = self.workspace_page.workspace

@@ -40,7 +40,7 @@ def test_main_window_omits_non_cue_card_ui_and_uses_cue_card_default(tmp_path, q
         assert not hasattr(window.replay, 'compare_responders_btn')
         assert not hasattr(window, 'eval_page')
 
-        window.settings.developer_mode.setChecked(True)
+        window.settings.show_developer_views.setChecked(True)
         qt_app.processEvents()
         assert window.settings.selected_responder() == 'strategy_card'
     finally:

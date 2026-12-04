@@ -91,7 +91,7 @@ def test_http_streams_before_completion_and_validates_citations(endpoint, temper
     assert path == "/v1/chat/completions"
     assert body["stream"] is True and body["model"] == "test"
     if temperature is None:
-        assert 'temperature' not in body
+        assert body['temperature'] == 0.5
     else:
         assert body['temperature'] == temperature
     payload = json.loads(body["messages"][1]["content"])

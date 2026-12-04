@@ -85,7 +85,7 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
         assert window.settings.selected_analyzer() == DEFAULT_ANALYZER
 
         # Developer mode ON: all 3 dev tabs appear and all 3 analyzer selectors sync.
-        window.settings.developer_mode.setChecked(True)
+        window.settings.show_developer_views.setChecked(True)
         qt_app.processEvents()
         assert window.tabs.isTabVisible(stt_index)
         assert window.tabs.isTabVisible(dialogue_index)
@@ -107,7 +107,7 @@ def test_main_window_toggles_three_stage_eval_tabs_and_syncs_analyzer(tmp_path, 
 
         # Developer mode OFF again: dev tabs hidden, selected analyzer preserved.
         window.settings.analyzer.setCurrentIndex(idx)
-        window.settings.developer_mode.setChecked(False)
+        window.settings.show_developer_views.setChecked(False)
         qt_app.processEvents()
         assert not window.tabs.isTabVisible(review_index)
         assert not window.settings.analyzer.isHidden()

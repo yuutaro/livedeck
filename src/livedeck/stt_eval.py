@@ -800,8 +800,10 @@ def run_stt_session_eval(
                 on_progress(end, total_frames, f'{end / SAMPLE_RATE:.1f}s / {total_frames / SAMPLE_RATE:.1f}s')
         seg.flush(total_frames, 1)
     else:
+        from .paths import models_dir as _models_dir
+
         py = _resolve_worker_python(root, python_exe)
-        resolved_model_dir = model_dir or (root / 'models' / 'kotoba-whisper-v2.0')
+        resolved_model_dir = model_dir or (_models_dir() / 'kotoba-whisper-v2.0')
         cmd = [
             str(py), '-m', 'livedeck.stt_worker',
             '--backend', backend,

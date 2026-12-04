@@ -150,7 +150,7 @@ def models_dir(
     if override is not None:
         return override
     if is_dev_env(source):
-        return (repo if repo is not None else repo_root()) / 'models'
+        return (repo if repo is not None else repo_root()) / '.dev' / 'models'
     return cache_dir(source, platform=platform, repo=repo, home=home) / 'models'
 
 
