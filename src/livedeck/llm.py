@@ -51,6 +51,11 @@ def read_thinking_mode_from_storage(storage) -> str:
     return "off"
 
 
+DEFAULT_REFINER_TEMPERATURE = 0.1
+DEFAULT_ANALYZER_TEMPERATURE = 0.1
+DEFAULT_RESPONDER_TEMPERATURE = 0.5
+
+
 @dataclass(frozen=True, slots=True)
 class LLMConfig:
     base_url: str
@@ -60,14 +65,18 @@ class LLMConfig:
     disable_qwen_thinking: bool = False
     temperature: float | None = None
     thinking_mode: str = ""
+    refiner_temperature: float = DEFAULT_REFINER_TEMPERATURE
+    analyzer_temperature: float = DEFAULT_ANALYZER_TEMPERATURE
+    responder_temperature: float = DEFAULT_RESPONDER_TEMPERATURE
 
     def __post_init__(self) -> None:
         url = urlsplit(self.base_url)
         if (url.scheme not in {"http", "https"} or not url.hostname or url.username is not None
                 or url.query or url.fragment or not self.model.strip() or not 0 < self.timeout_s < float("inf")):
             raise ValueError("Invalid LLM base_url, model, or timeout_s.")
-        if self.temperature is not None and not 0 <= self.temperature <= 2:
-            raise ValueError("LLM temperature must be between 0 and 2.")
+        for temp in (self.temperature, self.refiner_temperature, self.analyzer_temperature, self.responder_temperature):
+            if temp is not None and not 0 <= temp <= 2:
+                raise ValueError("LLM temperature must be between 0 and 2.")
         if self.thinking_mode and self.thinking_mode.strip().lower() not in THINKING_MODES:
             raise ValueError(f"Invalid LLM thinking_mode: {self.thinking_mode}")
 
@@ -256,11 +265,12 @@ class OpenAIAnswerModel:
             async with AsyncOpenAI(base_url=config.base_url, api_key=config.api_key or "EMPTY",
                                    max_retries=0, timeout=config.timeout_s,
                                    http_client=DefaultAsyncHttpxClient(follow_redirects=False)) as client:
+                resp_temp = config.temperature if config.temperature is not None else config.responder_temperature
                 stream = await chat_create_with_thinking_fallback(
                     client,
                     config,
                     model=config.model, stream=True,
-                    **({'temperature': config.temperature} if config.temperature is not None else {}),
+                    temperature=resp_temp,
                     messages=[{"role": "system", "content": system_prompt},
                               {"role": "user", "content": _payload(request)}],
                 )

@@ -136,7 +136,7 @@ class LLMDialogueAnalyzer:
                     client,
                     self.config,
                     model=self.config.model,
-                    temperature=0,
+                    temperature=self.config.analyzer_temperature,
                     max_tokens=300,
                     response_format={'type': 'json_schema', 'json_schema': schema},
                     messages=[
