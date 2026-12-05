@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +15,8 @@ import traceback
 from PySide6.QtCore import QThread, Signal
 
 from .paths import models_dir
+
+LOG = logging.getLogger(__name__)
 
 _DOWNLOADING_MARKER = '.livedeck_downloading'
 _WEIGHT_PATTERNS = ('*.safetensors', 'model.bin', 'pytorch_model*.bin', '*.onnx')
@@ -209,7 +212,18 @@ def _make_progress_tqdm_class(
                     has_byte_bar[0] = True
                 done = sum(int(b.n or 0) for b in byte_bars)
                 total = sum(int(b.total or 0) for b in byte_bars)
-                desc = byte_bars[-1].desc
+                raw_desc = str(byte_bars[-1].desc or '')
+                low = raw_desc.lower()
+                if 'reconstruct' in low or 'incomplete total' in low or low.startswith('downloading bytes'):
+                    has_dual_xet = (
+                        len(byte_bars) >= 2
+                        and any('reconstruct' in str(b.desc or '').lower() for b in byte_bars)
+                        and any('download' in str(b.desc or '').lower() for b in byte_bars)
+                    )
+                    divisor = 2 if has_dual_xet else 1
+                    desc = f'{format_size_mb(done // divisor)} / {format_size_mb(total // divisor)}'
+                else:
+                    desc = raw_desc
             else:
                 if prefer_disk_poll is not None and prefer_disk_poll[0]:
                     return
@@ -354,9 +368,25 @@ def download_model_sync(
 
     has_byte_bar = [False]
     prefer_disk_poll = [False]
+    last_log_bucket = [-1]
+    last_log_t = [0.0]
+
+    def _logged_progress(done: int, total: int, detail: str) -> None:
+        if total > 0:
+            pct = max(0, min(100, int(done * 100 // total)))
+            bucket = pct // 10
+            now = time.monotonic()
+            if bucket > last_log_bucket[0] or (now - last_log_t[0] >= 5.0 and pct < 100):
+                last_log_bucket[0] = max(last_log_bucket[0], bucket)
+                last_log_t[0] = now
+                LOG.info('[model-dl] %s: %d%% (%s)', model_id, pct, detail)
+        if on_progress is not None:
+            on_progress(done, total, detail)
+
+    LOG.info('[model-dl] Starting download: %s (%s) -> %s', model_id, spec.repo_id, target)
     tqdm_cls = _make_progress_tqdm_class(
         ev,
-        on_progress,
+        _logged_progress,
         has_byte_bar=has_byte_bar,
         prefer_disk_poll=prefer_disk_poll,
     )
@@ -378,7 +408,7 @@ def download_model_sync(
                     clamped = min(done, max(1, total_bytes - 1))
                     done_gb = clamped / (1024 ** 3)
                     total_gb = total_bytes / (1024 ** 3)
-                    on_progress(clamped, total_bytes, f'{done_gb:.2f} / {total_gb:.2f} GB')
+                    _logged_progress(clamped, total_bytes, f'{done_gb:.2f} / {total_gb:.2f} GB')
 
         poll_thread = threading.Thread(target=_poll_disk_progress, daemon=True)
         poll_thread.start()
@@ -390,17 +420,20 @@ def download_model_sync(
             tqdm_class=tqdm_cls,
         )
     except ModelDownloadCancelled:
+        LOG.info('[model-dl] Cancelled: %s', model_id)
         raise
     finally:
         stop_poll.set()
         if poll_thread is not None:
             poll_thread.join(timeout=1.0)
     if ev.is_set():
+        LOG.info('[model-dl] Cancelled: %s', model_id)
         raise ModelDownloadCancelled('Download cancelled.')
     if on_progress is not None and prefer_disk_poll[0] and not has_byte_bar[0] and total_bytes > 0:
         total_gb = total_bytes / (1024 ** 3)
-        on_progress(total_bytes, total_bytes, f'{total_gb:.2f} / {total_gb:.2f} GB')
+        _logged_progress(total_bytes, total_bytes, f'{total_gb:.2f} / {total_gb:.2f} GB')
     marker.unlink(missing_ok=True)
+    LOG.info('[model-dl] Completed: %s -> %s', model_id, target)
     return target
 
 

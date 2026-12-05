@@ -158,17 +158,24 @@ def test_cancelable_progress_tqdm_exposes_format_dict_for_hf_xet():
         has_byte_bar=has_byte_bar,
     )
     # Simulate huggingface_hub >= 1.33 Xet reporter: starts with total=0, then mutates bar.total directly.
-    bar = cls(total=0, unit='B', unit_scale=True, desc='Downloading bytes')
-    bar.total = 3_400_000_000
-    bar.refresh()
-    bar.update(1_700_000_000)
+    transfer = cls(total=0, unit='B', unit_scale=True, desc='Downloading bytes')
+    reconstruct = cls(total=0, unit='B', unit_scale=True, desc='Reconstructing (incomplete total...)')
+    transfer.total = 3_400_000_000
+    reconstruct.total = 3_400_000_000
+    reconstruct.refresh()
+    transfer.update(1_700_000_000)
+    reconstruct.update(1_700_000_000)
 
     assert has_byte_bar[0] is True
-    assert events[-1] == (1_700_000_000, 3_400_000_000, 'Downloading bytes')
+    done, total, desc = events[-1]
+    assert done == 3_400_000_000
+    assert total == 6_800_000_000
+    assert 'Reconstructing' not in desc
+    assert 'GB' in desc
 
-    fd = bar.format_dict
+    fd = transfer.format_dict
     assert fd['n'] == 1_700_000_000
     assert fd['total'] == 3_400_000_000
     assert fd['unit'] == 'B'
     assert 'rate' in fd
-    bar.set_postfix_str('1.0 MB/s', refresh=False)
+    transfer.set_postfix_str('1.0 MB/s', refresh=False)
