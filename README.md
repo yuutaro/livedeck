@@ -4,15 +4,15 @@
 
 **Local-first real-time interview cue deck with speaker-separated transcription and grounded talking points.**
 
-English | [日本語](README.ja.md)
+English | [日本語](https://github.com/yuutaro/livedeck/blob/master/README.ja.md)
 
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
-[![Python 3.12–3.15](https://img.shields.io/badge/Python-3.12--3.15-3776AB.svg)](pyproject.toml)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://github.com/yuutaro/livedeck/blob/master/LICENSE)
+[![Python 3.12–3.15](https://img.shields.io/badge/Python-3.12--3.15-3776AB.svg)](https://github.com/yuutaro/livedeck/blob/master/pyproject.toml)
 [![Platform: Linux | Windows](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-lightgrey.svg)](#quick-start)
 
 <br>
 
-![LiveDeck real-time demo](docs/assets/demo_en_readme.gif)
+![LiveDeck real-time demo](https://raw.githubusercontent.com/yuutaro/livedeck/master/docs/assets/demo_en_readme.gif)
 
 **[Watch 90s Highlight Demo (YouTube)](https://youtu.be/powx3Ib3SyU)** · **[Watch Full 20-min Uncut Mock Interview (YouTube)](https://youtu.be/yS8BnaSJNBU)**
 
@@ -127,7 +127,7 @@ Choose between two modes in **Settings → Speech-to-Text**:
 1. Open the **Workspaces** tab and create a new workspace (e.g., per company or role).
 2. Drop your UTF-8 `.md` or `.txt` preparation notes (resume, STAR stories, project metrics, company research) into the workspace's `documents/` folder.
 3. Edit the interview policy / persona settings if needed.
-4. Click **Prepare Materials** to build the citation index — or use the bundled agent skill in [`skills/livedeck-prepare`](skills/livedeck-prepare) with your coding agent for curated, high-precision records.
+4. Click **Prepare Materials** to build the citation index — or use the bundled agent skill in [`skills/livedeck-prepare`](https://github.com/yuutaro/livedeck/tree/master/skills/livedeck-prepare) with your coding agent for curated, high-precision records.
 
 ---
 
@@ -150,12 +150,12 @@ QT_QPA_PLATFORM=offscreen uv run pytest -q
 
 Enabling **Developer Views** in Settings unlocks the **Conversation Replay & Evaluation** views for replaying recorded sessions, comparing prompts/models side-by-side, and running offline retrieval/intent benchmarks.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
+See [CONTRIBUTING.md](https://github.com/yuutaro/livedeck/blob/master/CONTRIBUTING.md) for contribution guidelines.
 
 ---
 
 ## License
 
-LiveDeck is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for the full text.
+LiveDeck is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](https://github.com/yuutaro/livedeck/blob/master/LICENSE) for the full text.
 
-Third-party library attributions (including **PySide6 / Qt 6** LGPL-3.0 compliance notices) are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+Third-party library attributions (including **PySide6 / Qt 6** LGPL-3.0 compliance notices) are listed in [THIRD_PARTY_LICENSES.md](https://github.com/yuutaro/livedeck/blob/master/THIRD_PARTY_LICENSES.md).
