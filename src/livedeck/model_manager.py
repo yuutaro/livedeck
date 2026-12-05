@@ -195,29 +195,30 @@ def _make_progress_tqdm_class(
 ):
     """Build a tqdm-compatible progress class for `huggingface_hub.snapshot_download`."""
     lock = threading.Lock()
-    bars: dict[int, list] = {}  # id -> [done, total, desc, is_bytes]
+    bars: dict[int, object] = {}  # id -> _CancelableProgressTqdm instance
     next_id = [0]
 
     def _emit() -> None:
         if on_progress is None:
             return
         with lock:
-            byte_bars = [b for b in bars.values() if b[3] and b[1] > 0]
+            instances = list(bars.values())
+            byte_bars = [b for b in instances if b._is_bytes and int(b.total or 0) > 0]
             if byte_bars:
                 if has_byte_bar is not None:
                     has_byte_bar[0] = True
-                done = sum(b[0] for b in byte_bars)
-                total = sum(b[1] for b in byte_bars)
-                desc = byte_bars[-1][2]
+                done = sum(int(b.n or 0) for b in byte_bars)
+                total = sum(int(b.total or 0) for b in byte_bars)
+                desc = byte_bars[-1].desc
             else:
                 if prefer_disk_poll is not None and prefer_disk_poll[0]:
                     return
-                file_bars = [b for b in bars.values() if b[1] > 0]
+                file_bars = [b for b in instances if int(b.total or 0) > 0]
                 if not file_bars:
                     return
-                done = sum(b[0] for b in file_bars)
-                total = sum(b[1] for b in file_bars)
-                desc = file_bars[-1][2]
+                done = sum(int(b.n or 0) for b in file_bars)
+                total = sum(int(b.total or 0) for b in file_bars)
+                desc = file_bars[-1].desc
         on_progress(int(done), int(total), str(desc or ''))
 
     class _CancelableProgressTqdm:
@@ -239,7 +240,7 @@ def _make_progress_tqdm_class(
             with lock:
                 self._id = next_id[0]
                 next_id[0] += 1
-                bars[self._id] = [self.n, self.total, self.desc, self._is_bytes]
+                bars[self._id] = self
             _emit()
 
         def __enter__(self):
@@ -258,21 +259,16 @@ def _make_progress_tqdm_class(
                 yield item
                 self.update(1)
 
-        def update(self, n: int = 1):
+        def update(self, n: int | float | None = 1):
             if cancel_event.is_set():
                 raise ModelDownloadCancelled('Download cancelled.')
-            self.n += int(n)
-            with lock:
-                if self._id in bars:
-                    bars[self._id][0] = self.n
+            if n:
+                self.n += int(n)
             _emit()
 
         def set_description(self, desc: str = '', refresh: bool = True):
             del refresh
             self.desc = str(desc or '')
-            with lock:
-                if self._id in bars:
-                    bars[self._id][2] = self.desc
             _emit()
 
         def set_description_str(self, desc: str = '', refresh: bool = True):
@@ -300,14 +296,11 @@ def _make_progress_tqdm_class(
             self.n = 0
             if total is not None:
                 self.total = int(total)
-            with lock:
-                if self._id in bars:
-                    bars[self._id][0] = self.n
-                    bars[self._id][1] = self.total
             _emit()
 
         def refresh(self, nolock: bool = False, lock_args=None):
             del nolock, lock_args
+            _emit()
 
         def clear(self, nolock: bool = False):
             del nolock
@@ -414,7 +407,7 @@ def download_model_sync(
 class ModelDownloadWorker(QThread):
     """Background QThread running `download_model_sync` with PySide6 progress/cancel signals."""
 
-    progress = Signal(str, int, int, str)  # (model_id, done, total, detail)
+    progress = Signal(str, object, object, str)  # (model_id, done, total, detail) — object avoids 32-bit int overflow (>2.1GB)
     finished_ok = Signal(str, str)         # (model_id, local_dir_str)
     cancelled = Signal(str)                # (model_id,)
     failed = Signal(str, str)              # (model_id, error_message)

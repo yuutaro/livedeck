@@ -150,12 +150,25 @@ def test_stt_backends_resolve_from_models_dir(tmp_path: Path, monkeypatch):
 def test_cancelable_progress_tqdm_exposes_format_dict_for_hf_xet():
     from livedeck.model_manager import _make_progress_tqdm_class
 
-    cls = _make_progress_tqdm_class(threading.Event(), None)
-    bar = cls(total=1000, unit='B', unit_scale=True)
-    bar.update(250)
+    events: list[tuple[int, int, str]] = []
+    has_byte_bar = [False]
+    cls = _make_progress_tqdm_class(
+        threading.Event(),
+        lambda done, total, desc: events.append((done, total, desc)),
+        has_byte_bar=has_byte_bar,
+    )
+    # Simulate huggingface_hub >= 1.33 Xet reporter: starts with total=0, then mutates bar.total directly.
+    bar = cls(total=0, unit='B', unit_scale=True, desc='Downloading bytes')
+    bar.total = 3_400_000_000
+    bar.refresh()
+    bar.update(1_700_000_000)
+
+    assert has_byte_bar[0] is True
+    assert events[-1] == (1_700_000_000, 3_400_000_000, 'Downloading bytes')
+
     fd = bar.format_dict
-    assert fd['n'] == 250
-    assert fd['total'] == 1000
+    assert fd['n'] == 1_700_000_000
+    assert fd['total'] == 3_400_000_000
     assert fd['unit'] == 'B'
     assert 'rate' in fd
     bar.set_postfix_str('1.0 MB/s', refresh=False)
