@@ -35,6 +35,15 @@ from build_demo_video import (  # noqa: E402
     render_outro_card,
 )
 
+# Dark-mode palette matching LiveDeck's native Qt UI (`src/livedeck/gui.py`)
+DARK_BG = "#191e24"
+DARK_INK_PRIMARY = "#f1f3f6"
+DARK_INK_SECONDARY = "#aab3bf"
+DARK_INK_WATERMARK = "#525d6b"
+DARK_RULE = "#343d48"
+DARK_ACCENT = "#605dff"
+DARK_INDEX_TEXT = "#9b99ff"
+
 
 def render_short_intro_card(cfg: dict, out_path: Path) -> None:
     sans = "Noto Sans CJK JP" if cfg.get("locale", "ja") == "ja" else "Noto Sans"
@@ -69,7 +78,15 @@ def render_short_intro_card(cfg: dict, out_path: Path) -> None:
     img.save(str(out_path))
 
 
-def render_slate_card(cfg: dict, index_str: str, title: str, subtitle: str, out_path: Path) -> None:
+def render_slate_card(
+    cfg: dict,
+    index_str: str,
+    title: str,
+    subtitle: str,
+    out_path: Path,
+    *,
+    dark: bool = False,
+) -> None:
     sans = "Noto Sans CJK JP" if cfg.get("locale", "ja") == "ja" else "Noto Sans"
     mono = "monospace"
 
@@ -77,25 +94,66 @@ def render_slate_card(cfg: dict, index_str: str, title: str, subtitle: str, out_
     p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-    p.fillRect(0, 0, WIDTH, HEIGHT, QColor(BG_BEIGE))
 
     mx = 140
     content_w = WIDTH - 2 * mx
 
-    p.setFont(_font(mono, 24, QFont.Weight.DemiBold))
-    p.setPen(QColor(INK_MUTED))
-    p.drawText(QRectF(mx, 360, content_w, 44), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, index_str)
+    if dark:
+        p.fillRect(0, 0, WIDTH, HEIGHT, QColor(DARK_BG))
 
-    p.setFont(_font(sans, 44, QFont.Weight.Bold))
-    p.setPen(QColor(INK_PRIMARY))
-    p.drawText(QRectF(mx, 420, content_w, 84), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title)
+        # Subtle brand label top-right
+        p.setFont(_font(sans, 18, QFont.Weight.DemiBold))
+        p.setPen(QColor(DARK_INK_WATERMARK))
+        p.drawText(
+            QRectF(mx, 64, content_w, 36),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            cfg.get("app_name", "LiveDeck"),
+        )
 
-    _hline(p, mx, WIDTH - mx, 526, RULE_HAIRLINE, 1.5)
+        # Index text (clean, no pill border)
+        p.setFont(_font(mono, 24, QFont.Weight.DemiBold))
+        p.setPen(QColor(DARK_INDEX_TEXT))
+        p.drawText(
+            QRectF(mx, 356, content_w, 44),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            index_str,
+        )
 
-    if subtitle:
-        p.setFont(_font(sans, 23, QFont.Weight.Normal))
-        p.setPen(QColor(INK_SECONDARY))
-        p.drawText(QRectF(mx, 554, content_w, 56), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, subtitle)
+        # Title
+        p.setFont(_font(sans, 46, QFont.Weight.Bold))
+        p.setPen(QColor(DARK_INK_PRIMARY))
+        p.drawText(QRectF(mx, 412, content_w, 88), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title)
+
+        # Hairline divider + brand accent bar
+        _hline(p, mx, WIDTH - mx, 524, DARK_RULE, 1.5)
+        _hline(p, mx, mx + 96, 524, DARK_ACCENT, 3.5)
+
+        # Subtitle
+        if subtitle:
+            p.setFont(_font(sans, 24, QFont.Weight.Normal))
+            p.setPen(QColor(DARK_INK_SECONDARY))
+            p.drawText(
+                QRectF(mx, 554, content_w, 64),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                subtitle,
+            )
+    else:
+        p.fillRect(0, 0, WIDTH, HEIGHT, QColor(BG_BEIGE))
+
+        p.setFont(_font(mono, 24, QFont.Weight.DemiBold))
+        p.setPen(QColor(INK_MUTED))
+        p.drawText(QRectF(mx, 360, content_w, 44), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, index_str)
+
+        p.setFont(_font(sans, 44, QFont.Weight.Bold))
+        p.setPen(QColor(INK_PRIMARY))
+        p.drawText(QRectF(mx, 420, content_w, 84), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title)
+
+        _hline(p, mx, WIDTH - mx, 526, RULE_HAIRLINE, 1.5)
+
+        if subtitle:
+            p.setFont(_font(sans, 23, QFont.Weight.Normal))
+            p.setPen(QColor(INK_SECONDARY))
+            p.drawText(QRectF(mx, 554, content_w, 56), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, subtitle)
 
     p.end()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -214,7 +272,7 @@ def build_readme_gif(cfg: dict, out_dir: Path) -> tuple[Path, Path]:
     seg_files: list[Path] = []
     for i, cut in enumerate(gif_cfg["cuts"], 1):
         slate_png = cards_dir / f"gif_slate_{i:02d}.png"
-        render_slate_card(cfg, cut["index"], cut["title"], cut.get("subtitle", ""), slate_png)
+        render_slate_card(cfg, cut["index"], cut["title"], cut.get("subtitle", ""), slate_png, dark=True)
         s_seg = segs_dir / f"{i:02d}a_slate.mp4"
         _run_ffmpeg([
             "ffmpeg", "-y", "-loglevel", "warning",
