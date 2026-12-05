@@ -10,7 +10,7 @@ import sys
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
 from .i18n import tr
-from .paths import is_frozen, models_dir, stt_venv_python
+from .paths import is_frozen, models_dir, stt_venv_python, stt_worker_pythonpath
 from .stt_engine import DEFAULT_INTERVIEWER_SILENCE_MS, Event, MAX_CHUNK, SPEAKERS
 
 LOG = logging.getLogger(__name__)
@@ -69,7 +69,7 @@ class LocalSTT(QObject):
 
     def _apply_process_env(self) -> None:
         env = QProcessEnvironment.systemEnvironment()
-        env.insert("PYTHONPATH", str(self.root / "src"))
+        env.insert("PYTHONPATH", str(stt_worker_pythonpath(self.root)))
         env.insert("PYTHONUTF8", "1")
         env.insert("PYTHONIOENCODING", "utf-8")
         if self._api_key:

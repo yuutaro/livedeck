@@ -1,14 +1,39 @@
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
 [project]
 name = "livedeck"
 version = "0.1.0"
 description = "Local-first real-time interview cue deck with live speaker-separated transcription and grounded talking points"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
+authors = [{ name = "yuutaro" }]
 requires-python = ">=3.12,<3.16"
+keywords = [
+    "interview",
+    "transcription",
+    "stt",
+    "llm",
+    "cue-deck",
+    "local-first",
+    "pyside6",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Communications",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
 dependencies = [
     "bunkai>=1.5.7,<2",
     "openai>=1.70,<3",
@@ -22,6 +47,12 @@ dependencies = [
     "PyAudioWPatch>=0.2.12; sys_platform == 'win32'",
 ]
 
+[project.urls]
+Homepage = "https://github.com/yuutaro/livedeck"
+Repository = "https://github.com/yuutaro/livedeck"
+Issues = "https://github.com/yuutaro/livedeck/issues"
+Changelog = "https://github.com/yuutaro/livedeck/releases"
+
 [project.scripts]
 livedeck = "livedeck.__main__:main"
 
@@ -31,8 +62,33 @@ build = ["pyinstaller>=6.10,<7"]
 stt-qwen = ["torch", "torchaudio", "qwen-asr", "silero-vad", "soundfile"]
 stt-whisper = ["faster-whisper>=1.0", "silero-vad"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.hatch.build.targets.wheel]
+packages = ["src/livedeck"]
+exclude = [
+    "**/__pycache__",
+    "**/*.pyc",
+]
+
+[tool.hatch.build.targets.wheel.force-include]
+"examples/workspaces/niihama-beverage-ja" = "livedeck/sample_workspaces/niihama-beverage-ja"
+"examples/workspaces/niihama-beverage-en" = "livedeck/sample_workspaces/niihama-beverage-en"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/livedeck",
+    "/examples/workspaces/niihama-beverage-ja",
+    "/examples/workspaces/niihama-beverage-en",
+    "/README.md",
+    "/README.ja.md",
+    "/LICENSE",
+    "/THIRD_PARTY_LICENSES.md",
+    "/pyproject.toml",
+]
+exclude = [
+    "**/__pycache__",
+    "**/*.pyc",
+    "examples/**/*.wav",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

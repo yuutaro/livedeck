@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 import hashlib
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -15,6 +16,8 @@ import httpx
 from PySide6.QtCore import QThread, Signal
 
 from .paths import cache_dir, repo_root, workspaces_dir
+
+LOG = logging.getLogger(__name__)
 
 DEFAULT_DEMO_ASSETS_BASE_URL = (
     'https://github.com/yuutaro/livedeck/releases/download/demo-assets-v1'
@@ -133,8 +136,15 @@ def sample_workspace_source_dir(sample_id: str, *, root: Path | None = None) -> 
     spec = get_sample_workspace(sample_id)
     if spec is None:
         raise ValueError(f'Unknown sample workspace: {sample_id}')
-    base = repo_root() if root is None else Path(root)
-    return base / spec.source_relpath
+    if root is not None:
+        return Path(root) / spec.source_relpath
+    repo_candidate = repo_root() / spec.source_relpath
+    if repo_candidate.is_dir():
+        return repo_candidate
+    pkg_candidate = Path(__file__).resolve().parent / 'sample_workspaces' / spec.default_dirname
+    if pkg_candidate.is_dir():
+        return pkg_candidate
+    return repo_candidate
 
 
 def import_sample_workspace(
@@ -353,4 +363,5 @@ class DemoAudioDownloadWorker(QThread):
         except DemoAudioDownloadCancelled:
             self.failed.emit('Cancelled')
         except Exception as exc:
+            LOG.exception('[demo-audio] Download failed for %s/%s: %s', self._sample_id, self._preset_id, exc)
             self.failed.emit(f'{type(exc).__name__}: {exc}')

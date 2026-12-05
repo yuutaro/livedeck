@@ -61,6 +61,38 @@ def test_archive_name_formatting():
 
 def test_github_workflows_are_valid_yaml():
     root = Path(__file__).resolve().parents[2]
-    for name in ('ci.yml', 'build.yml'):
+    for name in ('ci.yml', 'build.yml', 'publish.yml'):
         data = yaml.safe_load((root / '.github' / 'workflows' / name).read_text(encoding='utf-8'))
         assert isinstance(data, dict) and 'jobs' in data
+
+
+def test_sample_workspace_source_dir_falls_back_to_wheel_package_data(tmp_path: Path, monkeypatch):
+    from livedeck import sample_catalog
+
+    # Simulate wheel install: repo_root has no `examples/workspaces`, while package dir has `sample_workspaces/`
+    fake_repo = tmp_path / 'site-parent'
+    fake_repo.mkdir()
+    fake_pkg = tmp_path / 'site-packages' / 'livedeck'
+    bundled_ja = fake_pkg / 'sample_workspaces' / 'niihama-beverage-ja'
+    bundled_ja.mkdir(parents=True)
+    (bundled_ja / 'workspace.json').write_text('{}', encoding='utf-8')
+
+    monkeypatch.setattr(sample_catalog, 'repo_root', lambda: fake_repo)
+    monkeypatch.setattr(sample_catalog, '__file__', str(fake_pkg / 'sample_catalog.py'))
+
+    resolved = sample_catalog.sample_workspace_source_dir('niihama-beverage-ja')
+    assert resolved == bundled_ja
+
+
+def test_stt_worker_pythonpath_uses_clean_shim_for_wheel_install(tmp_path: Path):
+    fake_site = tmp_path / 'site-packages'
+    fake_pkg = fake_site / 'livedeck'
+    fake_pkg.mkdir(parents=True)
+    (fake_pkg / '__init__.py').write_text('"""pkg"""\n', encoding='utf-8')
+    (fake_site / 'numpy').mkdir()
+    shim_root = tmp_path / 'cache' / 'stt-pythonpath'
+
+    pp = paths.stt_worker_pythonpath(root=tmp_path / 'nonexistent', pkg_dir=fake_pkg, shim_root=shim_root)
+    assert pp == shim_root
+    assert (pp / 'livedeck' / '__init__.py').is_file()
+    assert not (pp / 'numpy').exists()

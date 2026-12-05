@@ -145,3 +145,37 @@ def test_stt_backends_resolve_from_models_dir(tmp_path: Path, monkeypatch):
     target.mkdir(parents=True)
     resolved = _resolve_qwen3_model_id(ASRConfig(model='0.6b'))
     assert resolved == str(target.resolve())
+
+
+def test_cancelable_progress_tqdm_exposes_format_dict_for_hf_xet():
+    from livedeck.model_manager import _make_progress_tqdm_class
+
+    events: list[tuple[int, int, str]] = []
+    has_byte_bar = [False]
+    cls = _make_progress_tqdm_class(
+        threading.Event(),
+        lambda done, total, desc: events.append((done, total, desc)),
+        has_byte_bar=has_byte_bar,
+    )
+    # Simulate huggingface_hub >= 1.33 Xet reporter: starts with total=0, then mutates bar.total directly.
+    transfer = cls(total=0, unit='B', unit_scale=True, desc='Downloading bytes')
+    reconstruct = cls(total=0, unit='B', unit_scale=True, desc='Reconstructing (incomplete total...)')
+    transfer.total = 3_400_000_000
+    reconstruct.total = 3_400_000_000
+    reconstruct.refresh()
+    transfer.update(1_700_000_000)
+    reconstruct.update(1_700_000_000)
+
+    assert has_byte_bar[0] is True
+    done, total, desc = events[-1]
+    assert done == 3_400_000_000
+    assert total == 6_800_000_000
+    assert 'Reconstructing' not in desc
+    assert 'GB' in desc
+
+    fd = transfer.format_dict
+    assert fd['n'] == 1_700_000_000
+    assert fd['total'] == 3_400_000_000
+    assert fd['unit'] == 'B'
+    assert 'rate' in fd
+    transfer.set_postfix_str('1.0 MB/s', refresh=False)

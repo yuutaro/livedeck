@@ -4,15 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 import shutil
 import threading
+import time
 import traceback
 
 from PySide6.QtCore import QThread, Signal
 
 from .paths import models_dir
+
+LOG = logging.getLogger(__name__)
 
 _DOWNLOADING_MARKER = '.livedeck_downloading'
 _WEIGHT_PATTERNS = ('*.safetensors', 'model.bin', 'pytorch_model*.bin', '*.onnx')
@@ -194,29 +198,41 @@ def _make_progress_tqdm_class(
 ):
     """Build a tqdm-compatible progress class for `huggingface_hub.snapshot_download`."""
     lock = threading.Lock()
-    bars: dict[int, list] = {}  # id -> [done, total, desc, is_bytes]
+    bars: dict[int, object] = {}  # id -> _CancelableProgressTqdm instance
     next_id = [0]
 
     def _emit() -> None:
         if on_progress is None:
             return
         with lock:
-            byte_bars = [b for b in bars.values() if b[3] and b[1] > 0]
+            instances = list(bars.values())
+            byte_bars = [b for b in instances if b._is_bytes and int(b.total or 0) > 0]
             if byte_bars:
                 if has_byte_bar is not None:
                     has_byte_bar[0] = True
-                done = sum(b[0] for b in byte_bars)
-                total = sum(b[1] for b in byte_bars)
-                desc = byte_bars[-1][2]
+                done = sum(int(b.n or 0) for b in byte_bars)
+                total = sum(int(b.total or 0) for b in byte_bars)
+                raw_desc = str(byte_bars[-1].desc or '')
+                low = raw_desc.lower()
+                if 'reconstruct' in low or 'incomplete total' in low or low.startswith('downloading bytes'):
+                    has_dual_xet = (
+                        len(byte_bars) >= 2
+                        and any('reconstruct' in str(b.desc or '').lower() for b in byte_bars)
+                        and any('download' in str(b.desc or '').lower() for b in byte_bars)
+                    )
+                    divisor = 2 if has_dual_xet else 1
+                    desc = f'{format_size_mb(done // divisor)} / {format_size_mb(total // divisor)}'
+                else:
+                    desc = raw_desc
             else:
                 if prefer_disk_poll is not None and prefer_disk_poll[0]:
                     return
-                file_bars = [b for b in bars.values() if b[1] > 0]
+                file_bars = [b for b in instances if int(b.total or 0) > 0]
                 if not file_bars:
                     return
-                done = sum(b[0] for b in file_bars)
-                total = sum(b[1] for b in file_bars)
-                desc = file_bars[-1][2]
+                done = sum(int(b.n or 0) for b in file_bars)
+                total = sum(int(b.total or 0) for b in file_bars)
+                desc = file_bars[-1].desc
         on_progress(int(done), int(total), str(desc or ''))
 
     class _CancelableProgressTqdm:
@@ -231,12 +247,14 @@ def _make_progress_tqdm_class(
             self.n = int(kwargs.get('initial') or 0)
             self.desc = str(kwargs.get('desc') or '')
             unit = str(kwargs.get('unit') or '')
+            self._unit = unit or 'it'
+            self._start_t = time.monotonic()
             self._is_bytes = unit.upper() in ('B', 'BYTES') or bool(kwargs.get('unit_scale'))
             self.disable = bool(kwargs.get('disable', False))
             with lock:
                 self._id = next_id[0]
                 next_id[0] += 1
-                bars[self._id] = [self.n, self.total, self.desc, self._is_bytes]
+                bars[self._id] = self
             _emit()
 
         def __enter__(self):
@@ -255,21 +273,16 @@ def _make_progress_tqdm_class(
                 yield item
                 self.update(1)
 
-        def update(self, n: int = 1):
+        def update(self, n: int | float | None = 1):
             if cancel_event.is_set():
                 raise ModelDownloadCancelled('Download cancelled.')
-            self.n += int(n)
-            with lock:
-                if self._id in bars:
-                    bars[self._id][0] = self.n
+            if n:
+                self.n += int(n)
             _emit()
 
         def set_description(self, desc: str = '', refresh: bool = True):
             del refresh
             self.desc = str(desc or '')
-            with lock:
-                if self._id in bars:
-                    bars[self._id][2] = self.desc
             _emit()
 
         def set_description_str(self, desc: str = '', refresh: bool = True):
@@ -281,18 +294,27 @@ def _make_progress_tqdm_class(
         def set_postfix_str(self, s: str = '', refresh: bool = True):
             del s, refresh
 
+        @property
+        def format_dict(self) -> dict:
+            elapsed = max(0.0, time.monotonic() - self._start_t)
+            rate = (self.n / elapsed) if elapsed > 0 and self.n > 0 else None
+            return {
+                'n': self.n,
+                'total': self.total,
+                'elapsed': elapsed,
+                'rate': rate,
+                'unit': self._unit,
+            }
+
         def reset(self, total: int | None = None):
             self.n = 0
             if total is not None:
                 self.total = int(total)
-            with lock:
-                if self._id in bars:
-                    bars[self._id][0] = self.n
-                    bars[self._id][1] = self.total
             _emit()
 
         def refresh(self, nolock: bool = False, lock_args=None):
             del nolock, lock_args
+            _emit()
 
         def clear(self, nolock: bool = False):
             del nolock
@@ -346,9 +368,25 @@ def download_model_sync(
 
     has_byte_bar = [False]
     prefer_disk_poll = [False]
+    last_log_bucket = [-1]
+    last_log_t = [0.0]
+
+    def _logged_progress(done: int, total: int, detail: str) -> None:
+        if total > 0:
+            pct = max(0, min(100, int(done * 100 // total)))
+            bucket = pct // 10
+            now = time.monotonic()
+            if bucket > last_log_bucket[0] or (now - last_log_t[0] >= 5.0 and pct < 100):
+                last_log_bucket[0] = max(last_log_bucket[0], bucket)
+                last_log_t[0] = now
+                LOG.info('[model-dl] %s: %d%% (%s)', model_id, pct, detail)
+        if on_progress is not None:
+            on_progress(done, total, detail)
+
+    LOG.info('[model-dl] Starting download: %s (%s) -> %s', model_id, spec.repo_id, target)
     tqdm_cls = _make_progress_tqdm_class(
         ev,
-        on_progress,
+        _logged_progress,
         has_byte_bar=has_byte_bar,
         prefer_disk_poll=prefer_disk_poll,
     )
@@ -370,7 +408,7 @@ def download_model_sync(
                     clamped = min(done, max(1, total_bytes - 1))
                     done_gb = clamped / (1024 ** 3)
                     total_gb = total_bytes / (1024 ** 3)
-                    on_progress(clamped, total_bytes, f'{done_gb:.2f} / {total_gb:.2f} GB')
+                    _logged_progress(clamped, total_bytes, f'{done_gb:.2f} / {total_gb:.2f} GB')
 
         poll_thread = threading.Thread(target=_poll_disk_progress, daemon=True)
         poll_thread.start()
@@ -382,24 +420,27 @@ def download_model_sync(
             tqdm_class=tqdm_cls,
         )
     except ModelDownloadCancelled:
+        LOG.info('[model-dl] Cancelled: %s', model_id)
         raise
     finally:
         stop_poll.set()
         if poll_thread is not None:
             poll_thread.join(timeout=1.0)
     if ev.is_set():
+        LOG.info('[model-dl] Cancelled: %s', model_id)
         raise ModelDownloadCancelled('Download cancelled.')
     if on_progress is not None and prefer_disk_poll[0] and not has_byte_bar[0] and total_bytes > 0:
         total_gb = total_bytes / (1024 ** 3)
-        on_progress(total_bytes, total_bytes, f'{total_gb:.2f} / {total_gb:.2f} GB')
+        _logged_progress(total_bytes, total_bytes, f'{total_gb:.2f} / {total_gb:.2f} GB')
     marker.unlink(missing_ok=True)
+    LOG.info('[model-dl] Completed: %s -> %s', model_id, target)
     return target
 
 
 class ModelDownloadWorker(QThread):
     """Background QThread running `download_model_sync` with PySide6 progress/cancel signals."""
 
-    progress = Signal(str, int, int, str)  # (model_id, done, total, detail)
+    progress = Signal(str, object, object, str)  # (model_id, done, total, detail) — object avoids 32-bit int overflow (>2.1GB)
     finished_ok = Signal(str, str)         # (model_id, local_dir_str)
     cancelled = Signal(str)                # (model_id,)
     failed = Signal(str, str)              # (model_id, error_message)
@@ -437,6 +478,7 @@ class ModelDownloadWorker(QThread):
         except ModelDownloadCancelled:
             self.cancelled.emit(self.model_id)
         except Exception as exc:
+            LOG.exception('[model-dl] Download failed for %s: %s', self.model_id, exc)
             self.last_error_details = [
                 f'Model ID: {self.model_id}',
                 f'Error: {exc}',

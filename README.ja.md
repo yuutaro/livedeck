@@ -63,7 +63,23 @@ flowchart LR
 2. 展開して `LiveDeck`（Windows は `LiveDeck.exe`）を起動します。
 3. 初回起動時の **セットアップウィザード** に沿って、LLM 接続先・STT 方式（API / ローカル）・サンプルワークスペースを設定すれば完了です。
 
-### 方法 B：ソースコードから起動
+### 方法 B：`pip` / `uv`（PyPI）からインストール
+
+**Python 3.12〜3.15**（推奨: 3.14）が必要です（Linux でリアルタイム音声取得を使う場合は `pactl` / `parecord` を使用します）。
+
+```bash
+# uv を使う場合（推奨・分離環境へ導入）
+uv tool install livedeck
+livedeck
+
+# pip を使う場合
+pip install livedeck
+livedeck
+```
+
+> PyPI 版でもアプリ内からローカル STT ランタイム（`stt-venv`）とモデルの導入が可能です（`PATH` 上に `uv` が必要です）。
+
+### 方法 C：ソースコードから起動
 
 **Python 3.12〜3.15**（推奨: 3.14）と [`uv`](https://github.com/astral-sh/uv) が必要です（Linux でリアルタイム音声取得を使う場合は `pactl` / `parecord` を使用します）。
 
