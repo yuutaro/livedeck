@@ -315,6 +315,7 @@ class SttRuntimeSetupWorker(QThread):
         except RuntimeSetupCancelled:
             self.cancelled.emit()
         except Exception as exc:
+            LOG.exception('[stt-runtime] Setup failed for profile %s: %s', self._profile_id, exc)
             self._record_log(f'ERROR: {exc}')
             self.failed.emit(str(exc))
 

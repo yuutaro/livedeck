@@ -478,6 +478,7 @@ class ModelDownloadWorker(QThread):
         except ModelDownloadCancelled:
             self.cancelled.emit(self.model_id)
         except Exception as exc:
+            LOG.exception('[model-dl] Download failed for %s: %s', self.model_id, exc)
             self.last_error_details = [
                 f'Model ID: {self.model_id}',
                 f'Error: {exc}',
