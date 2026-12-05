@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import importlib.util
 import json
+import logging
 import os
 from pathlib import Path
 import shlex
@@ -20,6 +21,8 @@ import httpx
 from PySide6.QtCore import QObject, QProcess, QThread, QTimer, Signal
 
 from .paths import bundle_root, bundled_uv_path, is_frozen, repo_root, stt_venv_dir, stt_venv_python, stt_worker_pythonpath
+
+LOG = logging.getLogger(__name__)
 
 RUNTIME_READY_MARKER = '.livedeck_runtime_ready'
 STT_VENV_PYTHON_VERSION = '3.14'
@@ -153,6 +156,7 @@ def _default_run_subprocess(
                 cleaned = line.rstrip()
                 if cleaned:
                     lines.append(cleaned)
+                    LOG.info('[stt-runtime] %s', cleaned)
                     if log_cb is not None:
                         log_cb(cleaned)
             elif proc.poll() is not None:
@@ -213,6 +217,7 @@ def setup_stt_runtime_sync(
     def _run(cmd: list[str]) -> None:
         if is_cancelled is not None and is_cancelled():
             raise RuntimeSetupCancelled('STT runtime setup cancelled by user.')
+        LOG.info('[stt-runtime] $ %s', ' '.join(cmd))
         if log_cb is not None:
             log_cb(f'$ {" ".join(cmd)}')
         if runner is not None:

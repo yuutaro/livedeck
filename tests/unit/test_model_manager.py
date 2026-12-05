@@ -145,3 +145,17 @@ def test_stt_backends_resolve_from_models_dir(tmp_path: Path, monkeypatch):
     target.mkdir(parents=True)
     resolved = _resolve_qwen3_model_id(ASRConfig(model='0.6b'))
     assert resolved == str(target.resolve())
+
+
+def test_cancelable_progress_tqdm_exposes_format_dict_for_hf_xet():
+    from livedeck.model_manager import _make_progress_tqdm_class
+
+    cls = _make_progress_tqdm_class(threading.Event(), None)
+    bar = cls(total=1000, unit='B', unit_scale=True)
+    bar.update(250)
+    fd = bar.format_dict
+    assert fd['n'] == 250
+    assert fd['total'] == 1000
+    assert fd['unit'] == 'B'
+    assert 'rate' in fd
+    bar.set_postfix_str('1.0 MB/s', refresh=False)

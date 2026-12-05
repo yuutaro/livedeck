@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import threading
+import time
 import traceback
 
 from PySide6.QtCore import QThread, Signal
@@ -231,6 +232,8 @@ def _make_progress_tqdm_class(
             self.n = int(kwargs.get('initial') or 0)
             self.desc = str(kwargs.get('desc') or '')
             unit = str(kwargs.get('unit') or '')
+            self._unit = unit or 'it'
+            self._start_t = time.monotonic()
             self._is_bytes = unit.upper() in ('B', 'BYTES') or bool(kwargs.get('unit_scale'))
             self.disable = bool(kwargs.get('disable', False))
             with lock:
@@ -280,6 +283,18 @@ def _make_progress_tqdm_class(
 
         def set_postfix_str(self, s: str = '', refresh: bool = True):
             del s, refresh
+
+        @property
+        def format_dict(self) -> dict:
+            elapsed = max(0.0, time.monotonic() - self._start_t)
+            rate = (self.n / elapsed) if elapsed > 0 and self.n > 0 else None
+            return {
+                'n': self.n,
+                'total': self.total,
+                'elapsed': elapsed,
+                'rate': rate,
+                'unit': self._unit,
+            }
 
         def reset(self, total: int | None = None):
             self.n = 0
